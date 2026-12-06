@@ -6,6 +6,7 @@ import (
 	"time"
 
 	. "github.com/logdyhq/logdy-core/models"
+	"github.com/logdyhq/logdy-core/ring"
 
 	"github.com/stretchr/testify/assert"
 )
@@ -326,42 +327,43 @@ func TestClientPeekLog(t *testing.T) {
 }
 
 func TestClientLoad(t *testing.T) {
-	ch := make(chan Message)
-	c := NewClients(ch, 1000)
-	client := c.Join(0, true)
-	closed := false
+	for _, tc := range []struct {
+		name         string
+		startCount   int
+		includeStart bool
+		firstID      string
+		lastID       string
+	}{
+		{"include start", 10, true, "10", "34"},
+		{"exclude start", 100, false, "101", "125"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Test Load without concurrent producers or the background buffer flush loop.
+			client := &Client{
+				id:           "test-client",
+				ch:           make(chan []Message, 1),
+				cursorStatus: CURSOR_FOLLOWING,
+			}
+			c := &ClientsStruct{
+				clients: map[string]*Client{client.id: client},
+				ring:    ring.NewRingQueue[Message](1000),
+			}
+			for i := 1; i <= 125; i++ {
+				id := strconv.Itoa(i)
+				if err := c.ring.PushSafe(Message{Content: id, Id: id}); err != nil {
+					t.Fatal(err)
+				}
+			}
 
-	i := 0
-	go func() {
-		for {
-			if closed {
+			c.Load(client.id, tc.startCount, 25, tc.includeStart)
+
+			messages := <-client.ch
+			if !assert.Len(t, messages, 25) {
 				return
 			}
-			i++
-			time.Sleep(1 * time.Millisecond / 10)
-			ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
-		}
-	}()
-	time.Sleep(10 * time.Millisecond)
-
-	BULK_WINDOW_MS = 1
-	defer func() {
-		BULK_WINDOW_MS = 100
-		closed = true
-	}()
-
-	c.PauseFollowing(client.id)
-
-	assert.Equal(t, len(client.buffer), 0)
-
-	c.Load(client.id, 10, 25, true)
-	assert.Equal(t, len(client.buffer), 25)
-	assert.Equal(t, client.buffer[0].Id, "10")
-	assert.Equal(t, client.buffer[24].Id, "34")
-
-	c.Load(client.id, 100, 25, false)
-	assert.Equal(t, len(client.buffer), 25)
-	assert.Equal(t, client.buffer[0].Id, "101")
-	assert.Equal(t, client.buffer[24].Id, "125")
-
+			assert.Equal(t, tc.firstID, messages[0].Id)
+			assert.Equal(t, tc.lastID, messages[24].Id)
+			assert.Equal(t, CURSOR_STOPPED, client.cursorStatus)
+		})
+	}
 }
