@@ -9,6 +9,7 @@ import { formatThousands, getUrlParam } from "./utils";
 import { SortPropName } from "./components/Facet.vue";
 import { BreserFilterData, BreserSetQuery } from "./breser";
 import moment from "moment";
+import { rowMatchesSelectedFacets } from "./facets";
 
 export interface Notification {
     id?: string;
@@ -392,16 +393,7 @@ export const useMainStore = defineStore("main", () => {
                 return ret
             }
 
-            if (Object.keys(selectedFacets).length === 0) return true
-            let sel = { ...selectedFacets }
-            let cnt = Object.keys(sel).length
-
-            r.facets.forEach(f => {
-                if (sel[f.name] && sel[f.name].includes(f.value)) {
-                    cnt--
-                }
-            })
-            return cnt === 0
+            return rowMatchesSelectedFacets(r.facets, selectedFacets)
         }).filter(r => {
             if (breserQuery.value.length > 0) {
                 return true
