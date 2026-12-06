@@ -29,3 +29,10 @@ npm run build
 ```
 
 The source files will be compiled into `dist` folder. After building is complete, you need to manually move the contents of `dist` directory to `assets` directory in logdy-core source in order for the UI to be embedded into the binary.
+
+## Testing
+Use Node.js 22.12+ LTS for the test runner.
+
+```bash
+npm test
+```
