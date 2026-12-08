@@ -1,7 +1,7 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { storageApp } from "./storage";
-import { logStorage } from "./log_storage";
+import { background, logStorage } from "./log_storage";
 import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
@@ -170,7 +170,7 @@ export const useMainStore = defineStore("main", () => {
         row.open = true;
         row.opened = true;
         drawer.value.row = row;
-        void logStorage.update(row.id, { id: row.id, message: row.msg, opened: true, starred: row.starred })
+        background(logStorage.update(row.id, { id: row.id, message: row.msg, opened: true, starred: row.starred }))
     }
 
     const closeLogDrawer = () => {
@@ -185,7 +185,7 @@ export const useMainStore = defineStore("main", () => {
     const toggleRowMark = (row: Row) => {
         row.starred = !row.starred
         useFilterStore().changeFilter('starred', row.starred ? 1 : -1)
-        void logStorage.update(row.id, { id: row.id, message: row.msg, opened: row.opened, starred: row.starred })
+        background(logStorage.update(row.id, { id: row.id, message: row.msg, opened: row.opened, starred: row.starred }))
     }
 
     const channel = new BroadcastChannel('tab-activity');
@@ -306,7 +306,7 @@ export const useMainStore = defineStore("main", () => {
         facets.value = {}
         rowsIds.value = {}
         useFilterStore().reset()
-        void logStorage.removeAll()
+        background(logStorage.removeAll())
     }
 
     const clearRowIds = () => {

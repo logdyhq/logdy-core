@@ -5,6 +5,7 @@ import {
     LogStorage,
     isQuotaExceededError,
     retryOnQuotaExceeded,
+    toPlainEntry,
 } from "./log_storage";
 import { StoredMessage } from "./types";
 
@@ -389,5 +390,52 @@ describe("log_storage: localStorage fallback", () => {
 
         await storage.removeAll();
         expect(await storage.load()).toEqual([]);
+    });
+});
+
+describe("log_storage: plain data conversion", () => {
+    it("converts a proxy wrapped entry into plain data", async () => {
+        const storage = newStorage();
+        await storage.init();
+
+        const target = message("a");
+        const proxied = new Proxy(target, {
+            get(obj, prop, receiver) {
+                return Reflect.get(obj, prop, receiver);
+            },
+        });
+
+        // structured clone (used by IndexedDB) rejects proxies
+        expect(() => structuredClone(proxied)).toThrow();
+
+        await storage.add(proxied);
+
+        const loaded = await storage.load();
+        expect(loaded).toHaveLength(1);
+        expect(loaded[0].message.id).toBe("a");
+    });
+
+    it("updates through a proxy wrapped message", async () => {
+        const storage = newStorage();
+        await storage.init();
+        await storage.add(message("a"));
+
+        const proxied = new Proxy({ ...message("a"), opened: true }, {});
+        await storage.update("a", proxied);
+
+        const loaded = await storage.load();
+        expect(loaded[0].opened).toBe(true);
+        expect(loaded).toHaveLength(1);
+    });
+
+    it("toPlainEntry leaves primitives alone and copies objects", () => {
+        expect(toPlainEntry("text")).toBe("text");
+        expect(toPlainEntry(undefined)).toBeUndefined();
+
+        const original = { a: 1, nested: { b: 2 } };
+        const copy = toPlainEntry(original);
+        expect(copy).toEqual(original);
+        expect(copy).not.toBe(original);
+        expect(copy.nested).not.toBe(original.nested);
     });
 });
