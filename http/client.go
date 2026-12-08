@@ -119,8 +119,15 @@ func NewClient() *Client {
 }
 
 type ClientsStruct struct {
-	started            bool
-	mu                 sync.Mutex
+	started bool
+	mu      sync.Mutex
+	// ringMu guards the message ring: producers (Start) push while readers
+	// (client loads, peeks and log exports) scan it. It is never held while
+	// acquiring a client's bufferOpMu, to keep the lock order acyclic.
+	ringMu sync.RWMutex
+	// statsMu guards the counters below; they are written by Start while HTTP
+	// handlers read them via Stats(). Always acquired after ringMu, never before.
+	statsMu            sync.Mutex
 	mainChan           <-chan Message
 	clients            map[string]*Client
 	ring               *ring.RingQueue[Message]
@@ -165,6 +172,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 
 	seen := false
 	sent := 0
+	c.ringMu.RLock()
 	c.ring.Scan(func(msg Message, i int) bool {
 		if i+1 == startCount {
 			seen = true
@@ -186,6 +194,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 		}
 		return false
 	})
+	c.ringMu.RUnlock()
 
 	cl.flushBuffer()
 
@@ -193,6 +202,9 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 
 func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 	msgs := []Message{}
+
+	c.ringMu.RLock()
+	defer c.ringMu.RUnlock()
 
 	for _, idx := range idxs {
 		if c.ring.Size()-1 < idx {
@@ -208,7 +220,25 @@ func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 	return msgs
 }
 
+// Messages returns a snapshot of the messages currently held in the buffer,
+// oldest first. It is used by the log download endpoint.
+func (c *ClientsStruct) Messages() []Message {
+	c.ringMu.RLock()
+	defer c.ringMu.RUnlock()
+
+	msgs := make([]Message, 0, c.ring.Size())
+	c.ring.Scan(func(msg Message, _ int) bool {
+		msgs = append(msgs, msg)
+		return false
+	})
+
+	return msgs
+}
+
 func (c *ClientsStruct) Stats() Stats {
+	c.statsMu.Lock()
+	defer c.statsMu.Unlock()
+
 	return c.stats
 }
 func (c *ClientsStruct) ClientStats(clientId string) ClientStats {
@@ -219,6 +249,9 @@ func (c *ClientsStruct) ClientStats(clientId string) ClientStats {
 	}
 
 	stats.LastDeliveredId = cl.cursorPosition
+
+	c.ringMu.RLock()
+	defer c.ringMu.RUnlock()
 
 	c.ring.Scan(func(m Message, idx int) bool {
 		if m.Id == cl.cursorPosition {
@@ -240,6 +273,7 @@ func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
 	c.clients[clientId].bufferOpMu.Lock()
 	if sinceCursor {
 		seen := false
+		c.ringMu.RLock()
 		c.ring.Scan(func(msg Message, _ int) bool {
 			if msg.Id == c.clients[clientId].cursorPosition {
 				seen = true
@@ -253,6 +287,7 @@ func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
 			c.clients[clientId].handleMessage(msg, true)
 			return false
 		})
+		c.ringMu.RUnlock()
 
 	}
 	c.clients[clientId].flushBuffer()
@@ -275,16 +310,20 @@ func (c *ClientsStruct) Start() {
 	c.started = true
 	for {
 		msg := <-c.mainChan
+
+		c.ringMu.Lock()
+		c.ring.PushSafe(msg)
+		c.ringMu.Unlock()
+
+		c.statsMu.Lock()
 		if c.stats.FirstMessageAt.IsZero() {
 			c.stats.FirstMessageAt = time.Now()
 		}
-
-		c.ring.PushSafe(msg)
 		if c.stats.Count < int(c.stats.MaxCount) {
 			c.stats.Count++
 		}
-
 		c.stats.LastMessageAt = time.Now()
+		c.statsMu.Unlock()
 
 		for _, ch := range c.clients {
 			ch.bufferOpMu.Lock()
@@ -300,11 +339,13 @@ func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
 	c.currentlyConnected++
 
 	// deliver last N messages from a buffer upon connection
+	c.ringMu.RLock()
 	idx := 0
 	if c.ring.Size() > tailLen {
 		idx = c.ring.Size() - tailLen
 	}
 	sl, err := c.ring.PeekSlice(idx)
+	c.ringMu.RUnlock()
 
 	if err != nil {
 		panic(err)

@@ -172,26 +172,56 @@ Available Commands:
   utils       A set of utility commands that help working with large files
 
 Flags:
-      --api-key string                API key (send as a header Authorization)
-      --append-to-file string         Path to a file where message logs will be appended, the file will be created if it doesn't exist
+      --api-key string                API key (send as a header Authorization) (env: LOGDY_API_KEY)
+      --append-to-file string         Path to a file where message logs will be appended, the file will be created if it doesn't exist (env: LOGDY_APPEND_TO_FILE)
       --append-to-file-raw            When 'append-to-file' is set, raw lines without metadata will be saved to a file
       --bulk-window int               A time window during which log messages are gathered and send in a bulk to a client. Decreasing this window will improve the 'real-time' feeling of messages presented on the screen but could decrease UI performance (default 100)
-      --config string                 Path to a file where a config (json) for the UI is located
+      --config string                 Path to a file where a config (json) for the UI is located (env: LOGDY_CONFIG)
       --disable-ansi-code-stripping   Use this flag to disable Logdy from stripping ANSI sequence codes
   -t, --fallthrough                   Will fallthrough all of the stdin received to the terminal as is (will display incoming messages)
   -h, --help                          help for logdy
       --max-message-count int         Max number of messages that will be stored in a buffer for further retrieval. On buffer overflow, oldest messages will be removed. (default 100000)
   -n, --no-analytics                  Opt-out from sending anonymous analytical data that helps improve Logdy
   -u, --no-updates                    Opt-out from checking updates on program startup
-  -p, --port string                   Port on which the Web UI will be served (default "8080")
+  -p, --port string                   Port on which the Web UI will be served (env: LOGDY_PORT) (default "8080")
       --rotate-file-size string       If set, how big the file can grow before being rotated, used K/M/G to describe the size, example: 15M -> 15 megabytes (env: LOGDY_ROTATE_FILE_SIZE)
-      --ui-ip string                  Bind Web UI server to a specific IP address (default "127.0.0.1")
-      --ui-pass string                Password that will be used to authenticate in the UI
+      --ui-ip string                  Bind Web UI server to a specific IP address (env: LOGDY_UI_IP) (default "127.0.0.1")
+      --ui-pass string                Password that will be used to authenticate in the UI (env: LOGDY_UI_PASS)
+      --ui-path string                Serve the Web UI under a subpath, for example /logdy (env: LOGDY_UI_PATH)
   -v, --verbose                       Verbose logs
       --version                       version for logdy
 ```
 
 **It is possible to also provide some of the options as ENV variables, read more in the docs**
+
+## HTTP API
+
+### Insert logs
+`POST /api/log` accepts a batch of messages. Requires `--api-key` to be set; send it as `Authorization: Bearer <key>`.
+
+```bash
+curl -X POST http://localhost:8080/api/log \
+  -H "Authorization: Bearer my-key" \
+  -H "Content-Type: application/json" \
+  -d '{"source":"my-app","logs":[{"ts":"2026-12-08T19:00:00Z","log":"hello"}]}'
+```
+
+`ts` accepts either an RFC 3339 timestamp or a UNIX timestamp in milliseconds; `log` can be any JSON value.
+
+### Download buffered logs
+`GET /api/log/download` exports what the server currently holds in its message buffer (`--max-message-count`).
+
+| Query parameter | Description |
+| --- | --- |
+| `format` | `jsonl` (default, one JSON message per line) or `csv` |
+| `limit` | export only the `N` most recent messages (default: all) |
+| `password` | UI password, required when `--ui-pass` is set (an `Authorization: Bearer <password>` header also works) |
+
+```bash
+curl -OJ "http://localhost:8080/api/log/download?format=csv"
+```
+
+When the UI is served under a subpath, the endpoint follows it (`--ui-path /logdy` → `/logdy/api/log/download`).
 
 ## Development
 For development, we recommend running `demo` mode
