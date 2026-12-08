@@ -223,6 +223,7 @@ func init() {
 	listenSocketCmd.PersistentFlags().StringP("ip", "", "", "IP address to listen to, leave empty to listen on all IP addresses")
 	rootCmd.AddCommand(listenSocketCmd)
 
+	forwardCmd.PersistentFlags().StringP("ip", "", "", "IP address to forward to, leave empty to forward to the local system")
 	rootCmd.AddCommand(forwardCmd)
 
 	demoSocketCmd.PersistentFlags().BoolP("sample-text", "", true, "By default demo data will produce JSON, use this flag to produce raw text")
