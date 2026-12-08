@@ -141,6 +141,7 @@ type Config struct {
 
 	ServerPort string
 	ServerIp   string
+	UiTitle    string
 
 	AppendToFile              string
 	AppendToFileRotateMaxSize string

@@ -67,6 +67,7 @@ func handleStatus(config *Config) func(w http.ResponseWriter, r *http.Request) {
 			AuthRequired:     config.UiPass != "",
 			ConfigStr:        configStr,
 			ApiPrefix:        config.HttpPathPrefix,
+			UiTitle:          config.UiTitle,
 			UpdateVersion:    newVersion,
 		})
 

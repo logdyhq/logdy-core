@@ -69,5 +69,6 @@ type InitMessage struct {
 	AuthRequired     bool                       `json:"authRequired"`
 	ConfigStr        string                     `json:"configStr"`
 	ApiPrefix        string                     `json:"apiPrefix"`
+	UiTitle          string                     `json:"uiTitle"`
 	UpdateVersion    LogdyVersionUpdateResponse `json:"updateVersion"`
 }
