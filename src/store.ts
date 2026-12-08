@@ -24,6 +24,8 @@ export interface InitSettings {
     analyticsEnabled: boolean;
     authRequired: boolean;
     apiPrefix: string;
+    // configured by the backend `--ui-title` flag, if any
+    uiTitle?: string;
 
     // this will hold a Layout JSON to load from the backend
     configStr: string;

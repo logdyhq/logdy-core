@@ -147,3 +147,13 @@ export function parseJsonSafe(text: string | undefined | null): any {
         return undefined
     }
 }
+
+/**
+ * Resolves the browser tab title. The backend can configure a title per
+ * instance (see #101), which makes it possible to tell several Logdy tabs
+ * apart; otherwise the historical default is used.
+ */
+export function pageTitle(configured?: string | null): string {
+    const title = (configured ?? "").trim()
+    return title.length > 0 ? title : "Logdy"
+}
