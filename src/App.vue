@@ -3,7 +3,7 @@ import { StyleValue, computed, onMounted, ref, watch } from 'vue';
 import { Row, Facet, Message, Column, Settings, Middleware, StoredMessage } from "./types"
 import { Layout } from "./config"
 import { storageLayout } from "./storage"
-import { logStorage } from "./log_storage"
+import { background, logStorage } from "./log_storage"
 import Drawer from "./components/Drawer.vue"
 import SettingsDrawer from "./components/SettingsDrawer.vue"
 import FacetComponent from "./components/Facet.vue"
@@ -216,7 +216,7 @@ const removeMessage = (count: number = 1): string[] => {
     store.rows[i].starred && storeFilter.changeFilter('starred', -1)
     ids.push(store.rows[i].id)
     removeFromFacet(store.rows[i])
-    void logStorage.removeFirst()
+    background(logStorage.removeFirst())
   }
   store.rows.splice(0, count)
 
@@ -264,7 +264,7 @@ const loadStorage = async () => {
   if (staleIds.length > 0) {
     // messages that are no longer rendered (dropped by middlewares or trimmed)
     // should not be restored on the next page load
-    void logStorage.removeMany(staleIds)
+    background(logStorage.removeMany(staleIds))
   }
 }
 
@@ -395,7 +395,7 @@ const connectToWs = () => {
         let msgs = tryAddMessage(m.messages, store.layout.settings);
         storeFilter.changeFilter('unread', msgs.length);
         msgs.forEach(msg => {
-          void logStorage.add({ id: msg.id, message: msg }, msg.id)
+          background(logStorage.add({ id: msg.id, message: msg }, msg.id))
           if (msg.origin?.file) {
             storeFilter.changeFilter('origin_file_' + msg.origin.file, 1)
           }

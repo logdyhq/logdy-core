@@ -88,6 +88,32 @@ const transactionDone = (tx: IDBTransaction): Promise<void> =>
         tx.onabort = () => reject(tx.error ?? new Error("transaction aborted"));
     });
 
+/**
+ * IndexedDB stores values with the structured clone algorithm, which rejects
+ * Proxies. The UI hands us Vue reactive objects (row.msg is a proxy), so every
+ * entry is reduced to plain data before it is written. Log messages are
+ * JSON-derived, which makes this round trip lossless for everything we store.
+ */
+export const toPlainEntry = <T>(entry: T): T => {
+    if (entry === null || typeof entry !== "object") {
+        return entry;
+    }
+
+    try {
+        return JSON.parse(JSON.stringify(entry)) as T;
+    } catch {
+        return entry;
+    }
+};
+
+/**
+ * Fire-and-forget persistence: buffered log bookkeeping must never surface as
+ * an unhandled rejection or break rendering.
+ */
+export const background = (op: Promise<unknown>): void => {
+    op.catch(e => console.warn("Buffered logs: persistence error", e));
+};
+
 const safeParse = (raw: string | null): LogEntry | undefined => {
     if (!raw) {
         return undefined;
@@ -386,12 +412,14 @@ export class LogStorage {
     }
 
     protected async putEntry(entry: StoredMessage): Promise<void> {
+        const plain = toPlainEntry(entry);
+
         if (this.fallback) {
-            this.fallbackPut(entry);
+            this.fallbackPut(plain);
             return;
         }
 
-        await this.withQuotaRetry(() => this.writeEntry(entry));
+        await this.withQuotaRetry(() => this.writeEntry(plain));
     }
 
     /** Performs the actual IndexedDB write; `protected` so tests can inject quota failures. */
