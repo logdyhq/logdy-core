@@ -35,7 +35,7 @@ import Close from './components/icon/Close.vue';
 import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
 import { useNotificationBarStore } from './stores/notificationBar';
-import { hashStringToRgb } from './utils';
+import { hashStringToRgb, pageTitle } from './utils';
 import { uniqueFacets } from "./facets"
 
 const store = useMainStore()
@@ -568,6 +568,7 @@ const initWs = async (): Promise<boolean> => {
   let init = await client.sendGet<InitSettings>("status")
 
   store.initSettings = init.json!
+  document.title = pageTitle(init.json?.uiTitle)
 
   if (init.json) {
     useNotificationBarStore().processNotification(init.json?.updateVersion)

@@ -130,3 +130,12 @@ function stringToRGBMD5(str: string, opacity: number): string {
 
     return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}` + opacity.toString().padStart(2, "0")
 }
+/**
+ * Resolves the browser tab title. The backend can configure a title per
+ * instance (see #101), which makes it possible to tell several Logdy tabs
+ * apart; otherwise the historical default is used.
+ */
+export function pageTitle(configured?: string | null): string {
+    const title = (configured ?? "").trim()
+    return title.length > 0 ? title : "Logdy"
+}
