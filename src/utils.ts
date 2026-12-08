@@ -130,3 +130,20 @@ function stringToRGBMD5(str: string, opacity: number): string {
 
     return `#${r.toString(16).padStart(2, '0')}${g.toString(16).padStart(2, '0')}${b.toString(16).padStart(2, '0')}` + opacity.toString().padStart(2, "0")
 }
+
+/**
+ * Parses a string that is expected to contain JSON for pretty-printing in the
+ * drawer. Returns `undefined` when the value is not valid JSON so the UI can
+ * fall back to rendering the raw text instead of blowing up (see #94).
+ */
+export function parseJsonSafe(text: string | undefined | null): any {
+    if (text === undefined || text === null) {
+        return undefined
+    }
+
+    try {
+        return JSON.parse(text)
+    } catch {
+        return undefined
+    }
+}

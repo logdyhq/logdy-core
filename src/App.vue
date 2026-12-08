@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { StyleValue, computed, onMounted, ref, watch } from 'vue';
-import { Row, Facet, Message, CellHandler, Column, Settings, Middleware, StoredMessage } from "./types"
+import { Row, Facet, Message, Column, Settings, Middleware, StoredMessage } from "./types"
 import { Layout } from "./config"
 import { storageLayout, storageLogs } from "./storage"
 import Drawer from "./components/Drawer.vue"
@@ -36,7 +36,7 @@ import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
 import { useNotificationBarStore } from './stores/notificationBar';
 import { hashStringToRgb } from './utils';
-import { uniqueFacets } from "./facets"
+import { buildRowContent } from "./rows"
 
 const store = useMainStore()
 const storeFilter = useFilterStore()
@@ -157,50 +157,19 @@ const addMessages = (msgs: Message[]): Message[] => {
   }
 
   let toAdd: Row[] = []
-  let correlationIdIdx: number = -1
-  if(store.layout.settings.correlationIdField){
-    correlationIdIdx = store.layout.columns.findIndex(c => c.name === store.layout.settings.correlationIdField)
-  }
   msgs.forEach(m => {
+    const { cells, fields, facets: rowFacets, correlationId } = buildRowContent(
+      store.layout.columns,
+      m,
+      store.layout.settings.correlationIdField,
+    )
 
-    let cells = store.layout.columns.filter(c => !c.hidden).map((l): CellHandler => {
-      try {
-        let h = l.handler!(m)
-        if (l.faceted && h.text !== undefined) {
-          h.facets = (h.facets || [])
-          h.facets.push({
-            name: l.name,
-            value: h.text
-          })
-        }
-        return h
-      } catch (e) {
-        console.log("Error while running handler", { message: m, error: e })
-        return { text: "error" }
-      }
-    })
-    let fields = store.layout.columns.filter(c => c.hidden).map((l): CellHandler => {
-      try {
-        let h = l.handler!(m)
-        if (l.faceted && h.text !== undefined) {
-          h.facets = (h.facets || [])
-          h.facets.push({
-            name: l.name,
-            value: h.text
-          })
-        }
-        return h
-      } catch (e) {
-        console.log("Error while running handler", { message: m, error: e })
-        return { text: "error" }
-      }
-    })
-
-    if(store.layout.settings.correlationIdField && !m.correlation_id){
-      m.correlation_id = cells[correlationIdIdx].text
+    // the correlation id is resolved by column name, so hiding a column cannot
+    // shift it onto a different value anymore (#113)
+    if (!m.correlation_id && correlationId) {
+      m.correlation_id = correlationId
     }
 
-    const rowFacets = uniqueFacets(cells.map(c => c.facets || []).flat().concat(fields.map(c => c.facets || []).flat()))
     rowFacets.forEach(addToFacet)
 
     store.rowsIds[m.id] = true
