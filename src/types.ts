@@ -156,7 +156,7 @@ export type Facet = {
 
 type RowHandlerFn = (line: Message) => Message | void
 
-type CellHandlerWithError = CellHandler & { error?: string }
+export type CellHandlerWithError = CellHandler & { error?: string }
 
 type CellHandlerFn = (line: Message) => CellHandlerWithError
 

@@ -7,6 +7,7 @@ import ArrowDown from './icon/ArrowDown.vue'
 import Clipboard from './icon/Clipboard.vue'
 import { startDraggingDrawer } from '../dragging';
 import { useMainStore } from '../store';
+import { parseJsonSafe } from '../utils';
 import VueJsonPretty from 'vue-json-pretty';
 import 'vue-json-pretty/lib/styles.css';
 
@@ -56,24 +57,25 @@ const copyToClipboard = (value: string | undefined) => {
             <h3>Table columns</h3>
             <div v-for="col, k in layout?.columns.filter(c => !c.hidden)">
                 <h4 v-tooltip="'Click to copy'" style="display: inline;"
-                    @click="copyToClipboard(row.cells[k].text || row.cells[k].error)">{{
+                    @click="copyToClipboard(row.cells[k]?.text || row.cells[k]?.error)">{{
                         col.name }}
                     <Clipboard :class="'clipboard'" />
                 </h4>
-                <pre v-if="row.cells[k] && !row.cells[k].isJson">{{ row.cells[k].text || row.cells[k].error }}</pre>
-                <pre
-                    v-else-if="row.cells[k].text"><VueJsonPretty :theme="'dark'" :data="JSON.parse(row.cells[k].text!)"></VueJsonPretty></pre>
-
+                <pre v-if="!row.cells[k] || !row.cells[k].isJson || parseJsonSafe(row.cells[k].text) === undefined">{{
+                    row.cells[k]?.text || row.cells[k]?.error }}</pre>
+                <pre v-else><VueJsonPretty :theme="'dark'" :data="parseJsonSafe(row.cells[k].text)"></VueJsonPretty></pre>
             </div>
             <h3>Non-table fields</h3>
             <div v-for="col, k in layout?.columns.filter(c => c.hidden)">
                 <h4 v-tooltip="'Click to copy'" style="display: inline;"
-                    @click="copyToClipboard(row.fields[k].text || row.cells[k].error)">{{
+                    @click="copyToClipboard(row.fields[k]?.text || row.fields[k]?.error)">{{
                         col.name }}
                     <Clipboard :class="'clipboard'" />
                 </h4>
-                <pre v-if="!row.fields[k].isJson">{{ row.fields[k].text }}</pre>
-                <pre v-else><VueJsonPretty  :theme="'dark'" :data="row.fields[k].text"></VueJsonPretty></pre>
+                <pre
+                    v-if="!row.fields[k] || !row.fields[k].isJson || parseJsonSafe(row.fields[k].text) === undefined">{{
+                        row.fields[k]?.text || row.fields[k]?.error }}</pre>
+                <pre v-else><VueJsonPretty :theme="'dark'" :data="parseJsonSafe(row.fields[k].text)"></VueJsonPretty></pre>
             </div>
             <hr />
             <button @click="showRaw = !showRaw">Show/hide raw message</button>
