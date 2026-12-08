@@ -17,8 +17,55 @@ export const BreserSetQuery = (query: string): string | undefined => {
     }
 }
 
-export const BreserFilterData = (data: object[]) => {
+export type BreserFilterResponse = {
+    result?: boolean[]
+    error?: string
+    index?: number
+}
+
+export const BreserFilterData = (data: object[]): BreserFilterResponse => {
     //@ts-expect-error
-    let res = GO_EXPR_runQuery(JSON.stringify(data)) as { result: boolean[], error?: string }
+    let res = GO_EXPR_runQuery(JSON.stringify(data)) as BreserFilterResponse
     return res
+}
+
+export type BreserFilterOutcome = {
+    /** Set when the query failed while being evaluated (not a syntax error). */
+    error?: string
+    /** Indices of the matching records; undefined means "no usable result". */
+    indices?: number[]
+}
+
+/**
+ * Turns the raw result of the evaluation into something the table can apply.
+ *
+ * A query can parse and still fail at runtime (for example a function receiving
+ * a field that does not exist). The response then carries only an `error` and
+ * no `result`, which used to fall through the "result length" guard and leave
+ * the table unfiltered without telling the user anything.
+ */
+export const interpretFilterResult = (
+    res: BreserFilterResponse | undefined,
+    length: number,
+): BreserFilterOutcome => {
+    if (!res) {
+        return {}
+    }
+
+    if (res.error) {
+        return { error: res.error }
+    }
+
+    if (!res.result || res.result.length !== length) {
+        return {}
+    }
+
+    const indices: number[] = []
+    res.result.forEach((matched, idx) => {
+        if (matched) {
+            indices.push(idx)
+        }
+    })
+
+    return { indices }
 }
