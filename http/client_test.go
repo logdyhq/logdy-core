@@ -2,6 +2,8 @@ package http
 
 import (
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -9,36 +11,91 @@ import (
 	"github.com/logdyhq/logdy-core/ring"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
+
+const defaultBulkWindowMs int64 = 100
+
+// setBulkWindow pins the flush window for the duration of a test. The window is
+// a package level variable, so leaking a value into the next test (which used
+// to happen on failure) is what made several of these tests order dependent.
+func setBulkWindow(t *testing.T, ms int64) {
+	t.Helper()
+
+	previous := BULK_WINDOW_MS
+	BULK_WINDOW_MS = ms
+	t.Cleanup(func() { BULK_WINDOW_MS = previous })
+}
+
+// waitForBuffered polls until the ring holds the expected message ids. Sends to
+// the input channel only guarantee that ClientsStruct received the value, not
+// that it was pushed into the ring yet, so tests must not sleep a fixed amount.
+func waitForBuffered(t *testing.T, c *ClientsStruct, count int, lastID string) []Message {
+	t.Helper()
+
+	var msgs []Message
+	require.Eventually(t, func() bool {
+		msgs = c.Messages()
+		return len(msgs) == count && (lastID == "" || msgs[len(msgs)-1].Id == lastID)
+	}, 2*time.Second, time.Millisecond, "timed out waiting for %d buffered messages (last id %q)", count, lastID)
+
+	return msgs
+}
+
+// drainUntilQuiet collects batches until the channel stayed empty for `quiet`,
+// which catches flushes that were already in flight when following was paused.
+func drainUntilQuiet(ch chan []Message, quiet time.Duration) []Message {
+	var out []Message
+	last := time.Now()
+	for {
+		select {
+		case batch := <-ch:
+			out = append(out, batch...)
+			last = time.Now()
+		default:
+			if time.Since(last) >= quiet {
+				return out
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
+
+// drainBatches collects every batch that is available on the client channel
+// right now and returns them flattened.
+func drainBatches(ch chan []Message) []Message {
+	var out []Message
+	for {
+		select {
+		case batch := <-ch:
+			out = append(out, batch...)
+		default:
+			return out
+		}
+	}
+}
 
 func TestClientStartAddToBuffer(t *testing.T) {
 	ch := make(chan Message)
 	c := NewClients(ch, 1000)
 
-	assert.Equal(t, c.ring.Size(), 0)
+	assert.Len(t, c.Messages(), 0)
 	ch <- Message{}
-	time.Sleep(1 * time.Millisecond)
-	assert.Equal(t, c.ring.Size(), 1)
+	assert.Len(t, waitForBuffered(t, c, 1, ""), 1)
 }
 
 func TestClientStartAddToBufferOverSize(t *testing.T) {
 	ch := make(chan Message)
 	c := NewClients(ch, 100)
 
-	assert.Equal(t, c.ring.Size(), 0)
+	assert.Len(t, c.Messages(), 0)
 	for i := 0; i <= 1000; i++ {
 		ch <- Message{Id: strconv.Itoa(i)}
 	}
-	assert.Equal(t, c.ring.Size(), 100)
-	time.Sleep(1 * time.Millisecond)
 
-	msg, err := c.ring.PeekIdx(0)
-	assert.Equal(t, err, nil)
-	assert.Equal(t, msg.Id, "901")
-
-	msg, err = c.ring.PeekIdx(99)
-	assert.Equal(t, err, nil)
-	assert.Equal(t, msg.Id, "1000")
+	msgs := waitForBuffered(t, c, 100, "1000")
+	assert.Equal(t, "901", msgs[0].Id)
+	assert.Equal(t, "1000", msgs[99].Id)
 }
 
 func TestClientJoinSingle(t *testing.T) {
@@ -74,7 +131,7 @@ func TestClientJoinSingleTailLen(t *testing.T) {
 	for i := 0; i < 20; i++ {
 		ch <- Message{Content: strconv.Itoa(i)}
 	}
-	time.Sleep(1 * time.Millisecond)
+	waitForBuffered(t, c, 20, "")
 	client := c.Join(10, true)
 
 	msg := <-client.ch
@@ -107,6 +164,8 @@ func TestClientJoinMultiple(t *testing.T) {
 }
 
 func TestClientBulkWindow(t *testing.T) {
+	setBulkWindow(t, defaultBulkWindowMs)
+
 	ch := make(chan Message)
 	c := NewClients(ch, 1000)
 	client1 := c.Join(10, true)
@@ -141,69 +200,80 @@ func TestClientCloseError(t *testing.T) {
 }
 
 func TestClientStopFollowAndResume(t *testing.T) {
+	setBulkWindow(t, 1)
+
 	ch := make(chan Message)
 	c := NewClients(ch, 1000)
 	client := c.Join(0, true)
-	closed := false
 
-	i := 0
+	var produced atomic.Int64
+	stop := make(chan struct{})
+	var producer sync.WaitGroup
+
+	producer.Add(1)
 	go func() {
+		defer producer.Done()
 		for {
-			i++
-			time.Sleep(1 * time.Millisecond)
-			if closed {
+			select {
+			case <-stop:
 				return
+			case <-time.After(time.Millisecond):
+				id := produced.Add(1)
+				select {
+				case ch <- Message{Content: strconv.FormatInt(id, 10), Id: strconv.FormatInt(id, 10)}:
+				case <-stop:
+					return
+				}
 			}
-			ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
 		}
 	}()
-	time.Sleep(10 * time.Millisecond)
 
-	delivered := 0
-
-	lastMsgContent := ""
-	BULK_WINDOW_MS = 1
-
-L:
-	for {
+	// wait for the first delivery instead of assuming a fixed sleep is enough
+	var batch []Message
+	require.Eventually(t, func() bool {
 		select {
-		case msg := <-client.ch:
-			delivered += len(msg)
-			lastMsgContent = msg[len(msg)-1].Content
-			c.PauseFollowing(client.id)
+		case batch = <-client.ch:
+			return len(batch) > 0
 		default:
-			//once drained, stop listening
-			if delivered > 0 {
-				assert.Less(t, i, delivered+5)
-				// log.Println("Lasg seen", lastMsgContent)
-				break L
-			}
+			return false
 		}
-	}
+	}, 2*time.Second, time.Millisecond, "no messages were delivered while following")
 
-	// assert channel is empty bec following is stopped
-	assert.Equal(t, len(client.ch), 0)
-	time.Sleep(10 * time.Millisecond)
+	c.PauseFollowing(client.id)
 
-	// after some time, assert channel is empty bec following is stopped
-	assert.Equal(t, len(client.ch), 0)
+	// a batch may have been flushed just before the pause took effect, so collect
+	// what was already on its way and take the cursor from the last of those
+	delivered := append(append([]Message{}, batch...), drainUntilQuiet(client.ch, 20*time.Millisecond)...)
+	require.NotEmpty(t, delivered)
+	lastMsgContent := delivered[len(delivered)-1].Content
 
-	// resume
+	// following is now stopped: nothing else may be delivered even though the
+	// producer keeps pushing messages
+	assert.Empty(t, drainUntilQuiet(client.ch, 50*time.Millisecond), "channel should stay empty while paused")
+	deliveredAtPause := c.Stats().Count
+
+	// make sure new messages actually reached the buffer, otherwise there is
+	// nothing to replay and this test would race with the producer
+	require.Eventually(t, func() bool {
+		return c.Stats().Count > deliveredAtPause
+	}, 2*time.Second, time.Millisecond, "producer did not buffer new messages")
+
 	c.ResumeFollowing(client.id, true)
-	time.Sleep(10 * time.Millisecond)
-	// after some time, assert channel has messages
-	assert.Greater(t, len(client.ch), 0)
 
-	msg := <-client.ch
-	i1, _ := strconv.Atoi(lastMsgContent)
-	i2, _ := strconv.Atoi(msg[0].Content)
+	var resumed []Message
+	require.Eventually(t, func() bool {
+		resumed = append(resumed, drainBatches(client.ch)...)
+		return len(resumed) > 0
+	}, 2*time.Second, time.Millisecond, "resuming following did not replay messages")
 
-	assert.Equal(t, i1+1, i2)
+	i1, err := strconv.Atoi(lastMsgContent)
+	require.NoError(t, err)
+	i2, err := strconv.Atoi(resumed[0].Content)
+	require.NoError(t, err)
+	assert.Equal(t, i1+1, i2, "resume should replay the message that follows the last delivered one")
 
-	BULK_WINDOW_MS = 100
-
-	closed = true
-	close(ch)
+	close(stop)
+	producer.Wait()
 }
 
 func TestClientsStats(t *testing.T) {
@@ -211,68 +281,51 @@ func TestClientsStats(t *testing.T) {
 	c := NewClients(ch, 1000)
 	c.Join(0, true)
 
-	i := 0
 	st := time.Now()
-	for {
-		if i >= 100 {
-			break
-		}
-		i++
+	for i := 1; i <= 100; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
 	}
-	time.Sleep(1 * time.Millisecond)
+	waitForBuffered(t, c, 100, "100")
 	stop := time.Now()
-	time.Sleep(10 * time.Millisecond)
 
-	assert.Equal(t, c.Stats().Count, 100)
-	assert.Less(t, st.UnixMicro(), c.Stats().FirstMessageAt.UnixMicro())
-	assert.GreaterOrEqual(t, stop.UnixMicro(), c.Stats().LastMessageAt.UnixMicro())
+	stats := c.Stats()
+	assert.Equal(t, 100, stats.Count)
+	assert.Less(t, st.UnixMicro(), stats.FirstMessageAt.UnixMicro())
+	assert.GreaterOrEqual(t, stop.UnixMicro(), stats.LastMessageAt.UnixMicro())
 }
 
 func TestClientStats(t *testing.T) {
+	setBulkWindow(t, 1)
+
 	ch := make(chan Message)
 	c := NewClients(ch, 1000)
 	client := c.Join(0, true)
 
-	BULK_WINDOW_MS = 1
-	defer func() {
-		BULK_WINDOW_MS = 100
-	}()
-
-	i := 0
-	for {
-		if i >= 100 {
-			break
-		}
-		i++
+	for i := 1; i <= 100; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
 	}
 
-	i2 := 0
-	for {
-		msg := <-client.ch
-		i2 += len(msg)
-
-		if i2 > 80 {
-			c.PauseFollowing(client.id)
-			break
-		}
+	delivered := 0
+	for delivered <= 80 {
+		batch := <-client.ch
+		delivered += len(batch)
 	}
+	c.PauseFollowing(client.id)
 
-	for {
-		if i >= 200 {
-			break
-		}
-		i++
+	// batches that were flushed before the pause were already queued
+	delivered += len(drainUntilQuiet(client.ch, 20*time.Millisecond))
+
+	for i := 101; i <= 200; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
 	}
-	time.Sleep(time.Millisecond)
-	assert.Equal(t, c.Stats().Count, 200)
+	waitForBuffered(t, c, 200, "200")
 
 	stats := c.ClientStats(client.id)
-	assert.Equal(t, stats.LastDeliveredIdIdx+1, i2) //adding 1 to reflect count instead of index which starts at 0
-	assert.Equal(t, stats.CountToTail, 200-i2+1)    // adding 1 to index to reflect count which is returned from stats
-
+	// the cursor points at the last delivered message, whose id equals the
+	// number of delivered messages (they are sequential); the ring index of
+	// that message is therefore id-1
+	assert.Equal(t, delivered, stats.LastDeliveredIdIdx+1)
+	assert.Equal(t, 200-(delivered-1), stats.CountToTail)
 }
 
 func TestClientStatsWithLoading(t *testing.T) {
@@ -280,23 +333,15 @@ func TestClientStatsWithLoading(t *testing.T) {
 	c := NewClients(ch, 1000)
 	client := c.Join(0, false)
 
-	BULK_WINDOW_MS = 1
-	defer func() {
-		BULK_WINDOW_MS = 100
-	}()
+	setBulkWindow(t, 1)
 
-	i := 0
-	for {
-		if i >= 100 {
-			break
-		}
-		i++
+	for i := 1; i <= 100; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
 	}
-	time.Sleep(time.Millisecond)
+	waitForBuffered(t, c, 100, "100")
 	c.Load(client.id, 20, 20, true) // we're including the first element
 
-	assert.Equal(t, c.Stats().Count, 100)
+	assert.Equal(t, 100, c.Stats().Count)
 
 	stats := c.ClientStats(client.id)
 	assert.Equal(t, stats.LastDeliveredIdIdx, 38) //started at idx 19 inclusive, plus 19 elems is 38
@@ -309,14 +354,10 @@ func TestClientPeekLog(t *testing.T) {
 	c := NewClients(ch, 1000)
 	c.Join(0, true)
 
-	i := 0
-	for {
-		if i > 100 {
-			break
-		}
-		i++
+	for i := 1; i <= 101; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
 	}
+	waitForBuffered(t, c, 101, "101")
 
 	msgs := c.PeekLog([]int{2, 5, 8, 9999999999}) // 99999 will not be found
 
