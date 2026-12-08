@@ -8,7 +8,7 @@ import { useFilterStore } from "./stores/filter";
 import { client } from "./api";
 import { formatThousands, getUrlParam } from "./utils";
 import { SortPropName } from "./components/Facet.vue";
-import { BreserFilterData, BreserSetQuery } from "./breser";
+import { BreserFilterData, BreserSetQuery, interpretFilterResult } from "./breser";
 import moment from "moment";
 import { rowMatchesSelectedFacets } from "./facets";
 
@@ -425,16 +425,18 @@ export const useMainStore = defineStore("main", () => {
                     origin: m.msg.origin
                 }
             }).filter(m => m))
-            if (!res.result || res.result.length != response.length) {
+            const outcome = interpretFilterResult(res, response.length)
+            if (outcome.error) {
+                // a query that parses but fails while evaluating (e.g. a function
+                // receiving a missing field) must be reported, not silently ignored
+                breserQueryError.value = outcome.error
                 return response
             }
-            if (res && res.error) {
-                breserQueryError.value = res.error
+            if (!outcome.indices) {
                 return response
             }
-            return response.filter((_, i) => {
-                return res.result[i]
-            })
+            const matches = new Set(outcome.indices)
+            return response.filter((_, idx) => matches.has(idx))
         }
 
         if (layout.value.settings.entriesOrder === 'desc') {
