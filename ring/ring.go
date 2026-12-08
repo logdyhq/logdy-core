@@ -78,24 +78,23 @@ func (r *RingQueue[T]) PeekIdx(idx int) (T, error) {
 		return res, fmt.Errorf("index out of bounds")
 	}
 
-	index := (r.start + idx) % len(r.data)
-	if index >= r.end && index < r.start {
+	if idx >= r.Size() {
 		return res, fmt.Errorf("data not available at index %d yet", idx)
 	}
 
-	return r.data[index], nil
+	return r.data[(r.start+idx)%len(r.data)], nil
 }
 
 func (r *RingQueue[T]) PeekSlice(startIdx int) ([]T, error) {
-	if startIdx < 0 || startIdx >= cap(r.data) {
+	size := r.Size()
+	if startIdx < 0 || startIdx > size {
 		return nil, fmt.Errorf("start index out of bounds")
 	}
 
-	sliceSize := r.Size() - startIdx
-	slice := make([]T, sliceSize)
+	slice := make([]T, size-startIdx)
 
-	for i := 0; i < sliceSize; i++ {
-		slice[i], _ = r.PeekIdx(startIdx + i)
+	for i := range slice {
+		slice[i] = r.data[(r.start+startIdx+i)%len(r.data)]
 	}
 
 	return slice, nil
@@ -112,9 +111,13 @@ func (r *RingQueue[T]) Scan(fn func(elem T, idx int) bool) {
 }
 
 func (r *RingQueue[T]) Size() int {
+	if r.isFull {
+		return len(r.data)
+	}
+
 	res := r.end - r.start
-	if res < 0 || (res == 0 && r.isFull) {
-		res = len(r.data) - res
+	if res < 0 {
+		res += len(r.data)
 	}
 
 	return res
