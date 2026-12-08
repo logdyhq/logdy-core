@@ -39,6 +39,10 @@ import { useNotificationBarStore } from './stores/notificationBar';
 import { hashStringToRgb, pageTitle } from './utils';
 import { buildRowContent } from "./rows"
 
+// the search bar runs Breser, so its help link points at the query language
+// chapter of the Logdy docs
+const BRESER_DOCS_URL = "https://logdy.dev/docs/breser/quick-start"
+
 const store = useMainStore()
 const storeFilter = useFilterStore()
 
@@ -618,19 +622,21 @@ const updateSampleLine = () => {
       </div>
       <div class="right">
         <input type="text" class="searchbar" id="searchbar-query" v-model="searchbar" @keyup.enter="updateSearchbar"
-          placeholder="Type query, then hit 'Enter' (powered by breser.dev)" />
+          placeholder="Type query, then hit 'Enter' (Breser syntax)" />
         <!-- <button class="btn clear" @click="updateSearchbar" style="display: flex;align-items: center;">
           Search
           <CornerRightDown
             style="margin-left: 5px; border:1px solid white; border-radius: 2px; padding: 2px; height: 10px; width:10px" />
         </button> -->
+        <a class="searchbar-docs" :href="BRESER_DOCS_URL" target="_blank" title="Breser query syntax documentation"
+          aria-label="Breser query syntax documentation">?</a>
         <button class="btn clear" @click="clearSearchbar">
           <Close />
         </button>
         <span class="search-error" v-if="store.searchbarValid.length > 0">Invalid search query: {{ store.searchbarValid
         }}.
           <br />
-          <a href="https://logdy.dev/docs" target="_blank">Visit docs</a>
+          <a :href="BRESER_DOCS_URL" target="_blank">Read the query syntax docs</a>
         </span>
       </div>
       <div class="end">

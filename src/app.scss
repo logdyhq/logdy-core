@@ -82,6 +82,28 @@
         box-sizing: border-box;
       }
       
+      .searchbar-docs {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex: 0 0 auto;
+        width: 18px;
+        height: 18px;
+        margin-right: 4px;
+        border: 1px solid #777;
+        border-radius: 50%;
+        color: #ccc;
+        font-size: 11px;
+        font-weight: bold;
+        text-decoration: none;
+
+        &:hover {
+          border-color: #fff;
+          color: #fff;
+          text-decoration: none;
+        }
+      }
+
       .search-error {
         font-family: 'Roboto mono', monospace;
         font-size: 12px;
