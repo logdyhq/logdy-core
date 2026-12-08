@@ -36,6 +36,7 @@ import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
 import { useNotificationBarStore } from './stores/notificationBar';
 import { hashStringToRgb } from './utils';
+import { uniqueFacets } from "./facets"
 
 const store = useMainStore()
 const storeFilter = useFilterStore()
@@ -172,7 +173,6 @@ const addMessages = (msgs: Message[]): Message[] => {
             value: h.text
           })
         }
-        h.facets?.forEach(addToFacet)
         return h
       } catch (e) {
         console.log("Error while running handler", { message: m, error: e })
@@ -189,7 +189,6 @@ const addMessages = (msgs: Message[]): Message[] => {
             value: h.text
           })
         }
-        h.facets?.forEach(addToFacet)
         return h
       } catch (e) {
         console.log("Error while running handler", { message: m, error: e })
@@ -201,6 +200,9 @@ const addMessages = (msgs: Message[]): Message[] => {
       m.correlation_id = cells[correlationIdIdx].text
     }
 
+    const rowFacets = uniqueFacets(cells.map(c => c.facets || []).flat().concat(fields.map(c => c.facets || []).flat()))
+    rowFacets.forEach(addToFacet)
+
     store.rowsIds[m.id] = true
     toAdd.push({
       id: m.id,
@@ -208,7 +210,7 @@ const addMessages = (msgs: Message[]): Message[] => {
       msg: m,
       cells,
       fields,
-      facets: cells.map(c => c.facets || []).flat().concat(fields.map(c => c.facets || []).flat())
+      facets: rowFacets
     })
   })
 
