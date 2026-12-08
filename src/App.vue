@@ -2,7 +2,8 @@
 import { StyleValue, computed, onMounted, ref, watch } from 'vue';
 import { Row, Facet, Message, CellHandler, Column, Settings, Middleware, StoredMessage } from "./types"
 import { Layout } from "./config"
-import { storageLayout, storageLogs } from "./storage"
+import { storageLayout } from "./storage"
+import { logStorage } from "./log_storage"
 import Drawer from "./components/Drawer.vue"
 import SettingsDrawer from "./components/SettingsDrawer.vue"
 import FacetComponent from "./components/Facet.vue"
@@ -58,8 +59,6 @@ const changeTraceResolution = (delta: number) => {
 
 const leftColHidden = ref<boolean>(false)
 console.log("Logdy version", __APP_VERSION__)
-
-storageLogs.startClearingUnknowns()
 
 const toggleLeftCol = () => {
   leftColHidden.value = !leftColHidden.value
@@ -248,15 +247,15 @@ const removeMessage = (count: number = 1): string[] => {
     store.rows[i].starred && storeFilter.changeFilter('starred', -1)
     ids.push(store.rows[i].id)
     removeFromFacet(store.rows[i])
-    storageLogs.removeFirst()
+    void logStorage.removeFirst()
   }
   store.rows.splice(0, count)
 
   return ids
 }
 
-const loadStorage = () => {
-  let msgs = storageLogs.load()
+const loadStorage = async () => {
+  let msgs = await logStorage.load()
   storeFilter.reset()
   tryAddMessage(msgs.map(sm => {
     return sm.message
@@ -292,9 +291,12 @@ const loadStorage = () => {
     delete msgId[r.id]
   })
 
-  Object.keys(msgId).forEach(mi => {
-    storageLogs.remove(mi)
-  })
+  const staleIds = Object.keys(msgId)
+  if (staleIds.length > 0) {
+    // messages that are no longer rendered (dropped by middlewares or trimmed)
+    // should not be restored on the next page load
+    void logStorage.removeMany(staleIds)
+  }
 }
 
 const loadConfig = (load?: Layout) => {
@@ -341,34 +343,34 @@ const columnEdited = (col: Column) => {
     store.layout.update(col)
   }
   storageLayout.update('main', store.layout as Layout)
-  render()
+  void render()
 }
 
 const layoutLoaded = (lt: Layout) => {
   store.layout = lt
   storageLayout.update('main', store.layout as Layout)
-  render()
+  void render()
 }
 
 const columnRemoved = (colId: string) => {
   store.layout.removeColumn(colId)
   storageLayout.update('main', store.layout as Layout)
-  render()
+  void render()
 }
 
 const settingsUpdate = (settings: Settings) => {
   store.layout.settings = settings
   store.layout.processMiddlewareHandlers()
   storageLayout.update('main', store.layout as Layout)
-  render()
+  void render()
 }
 
-const render = () => {
+const render = async () => {
   store.rows = []
   store.clearRowIds()
   store.facets = {}
   loadColumnsFromLayout()
-  loadStorage()
+  await loadStorage()
 }
 
 const connectToWs = () => {
@@ -382,7 +384,7 @@ const connectToWs = () => {
   socket.onopen = () => {
     wasOpened = true
     store.status = 'connected'
-    render()
+    void render()
   }
 
   socket.onclose = () => {
@@ -424,7 +426,7 @@ const connectToWs = () => {
         let msgs = tryAddMessage(m.messages, store.layout.settings);
         storeFilter.changeFilter('unread', msgs.length);
         msgs.forEach(msg => {
-          storageLogs.add({ id: msg.id, message: msg }, msg.id)
+          void logStorage.add({ id: msg.id, message: msg }, msg.id)
           if (msg.origin?.file) {
             storeFilter.changeFilter('origin_file_' + msg.origin.file, 1)
           }
@@ -458,7 +460,7 @@ const renderDemoMode = () => {
   store.layout = demo.getLayout(store.demoContent === 'json')
   store.layout.processMiddlewareHandlers()
   store.clearAllRows()
-  render()
+  void render()
 }
 
 const addDemoData = (count: number = 1) => {
@@ -535,10 +537,14 @@ const hideColumn = (col: Column) => {
 
 onMounted(async () => {
   // themeHandler.loadTheme()
+  // buffered logs live in IndexedDB now; init() also migrates anything that
+  // older versions left behind in localStorage
+  await logStorage.init()
+
   if (store.demoMode) {
     loadDemoMode()
     loadAnalytics(true)
-    render()
+    await render()
   } else {
     await initWs()
   }
@@ -585,7 +591,7 @@ const initWs = async (): Promise<boolean> => {
 
 const reorderColumns = (colId: string, diff: number) => {
   store.layout.move(colId, diff)
-  render()
+  void render()
 }
 
 const stickToBottom = () => {
