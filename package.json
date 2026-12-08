@@ -24,7 +24,9 @@
   "devDependencies": {
     "@types/node": "^22.9.1",
     "@vitejs/plugin-vue": "^4.5.2",
+    "@vue/test-utils": "^2.6.0",
     "fake-indexeddb": "^6.2.9",
+    "jsdom": "^29.1.1",
     "monaco-editor": "^v0.37.0-dev.20230314",
     "typescript": "^5.3.3",
     "vite": "^5.0.8",
