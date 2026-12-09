@@ -23,7 +23,12 @@ type MessageOrigin struct {
 
 type Message struct {
 	BaseMessage
-	Id          string          `json:"id"`
+	Id string `json:"id"`
+	// Seq is a monotonic sequence number assigned when the message enters the
+	// buffer. Unlike Id, which is a timestamp and can repeat, it never goes
+	// backwards and never repeats, so it is safe to use as a cursor. It survives
+	// eviction: a reader can tell exactly how many messages it missed.
+	Seq         uint64          `json:"seq"`
 	Mtype       LogType         `json:"log_type"`
 	Content     string          `json:"content"`
 	JsonContent json.RawMessage `json:"json_content"`

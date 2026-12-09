@@ -34,6 +34,9 @@ type Config struct {
 	ServerIp        string
 	MaxMessageCount int64
 
+	// Max amount of memory used by the message buffer. Zero applies the default.
+	BufferBytes int64
+
 	// Log level
 	LogLevel LOG_LEVEL
 
@@ -94,6 +97,7 @@ func translateToConfig(c *Config) http.Config {
 		ServerPort:        c.ServerPort,
 		ServerIp:          c.ServerIp,
 		MaxMessageCount:   c.MaxMessageCount,
+		BufferBytes:       c.BufferBytes,
 		LogLevel:          c.LogLevel,
 		LogInterceptor:    c.LogInterceptor,
 		ApiKey:            c.ApiKey,

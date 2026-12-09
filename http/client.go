@@ -2,7 +2,9 @@ package http
 
 import (
 	"fmt"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/logdyhq/logdy-core/models"
@@ -16,7 +18,24 @@ var Ch chan models.Message
 var Clients *ClientsStruct
 
 var BULK_WINDOW_MS int64 = 100
+
+const defaultBulkWindowMs int64 = 100
+
 var FLUSH_BUFFER_SIZE = 1000
+
+// RECORD_OVERHEAD_BYTES is the accounting overhead charged per buffered message
+// on top of its payload: the struct header plus the allocator's size-class
+// rounding. Charging it keeps --buffer-size a statement about resident memory
+// rather than about the sum of the log lines, which would under-count by
+// roughly a third.
+const RECORD_OVERHEAD_BYTES int64 = 96
+
+// ORIGIN_OVERHEAD_BYTES is the extra accounting for a message that carries an
+// origin pointer.
+const ORIGIN_OVERHEAD_BYTES int64 = 64
+
+// DEFAULT_BUFFER_BYTES is the default budget for the message buffer.
+const DEFAULT_BUFFER_BYTES int64 = 32 << 20
 
 type CursorStatus string
 
@@ -29,9 +48,17 @@ type Client struct {
 	done       chan struct{}
 	ch         chan []Message
 	buffer     []Message
+	// flushWindow is captured when the client is created. Reading the package
+	// level BULK_WINDOW_MS on every tick raced with configuration changes.
+	flushWindow time.Duration
 
-	cursorStatus   CursorStatus
-	cursorPosition string // last delivered message id
+	// cursorStatus and buffer are guarded by bufferOpMu.
+	cursorStatus CursorStatus
+	// cursorSeq is the seq of the last message handed to this client. It is
+	// atomic because status reads happen from HTTP handlers while the delivery
+	// loop is running.
+	cursorSeq atomic.Uint64
+	closeOnce sync.Once
 }
 
 func (c *Client) handleMessage(m Message, force bool) {
@@ -63,11 +90,20 @@ func (c *Client) clearBuffer() {
 }
 
 func (c *Client) close() {
-	c.done <- struct{}{}
+	c.closeOnce.Do(func() {
+		c.done <- struct{}{}
+	})
 }
 
 func (c *Client) waitForBufferDrain() {
-	for len(c.buffer) > 0 {
+	for {
+		c.bufferOpMu.Lock()
+		pending := len(c.buffer)
+		c.bufferOpMu.Unlock()
+
+		if pending == 0 {
+			return
+		}
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -76,8 +112,13 @@ func (c *Client) waitForBufferDrain() {
 // ddossing the client (browser) with too many messages produced
 // in a very short timespan
 func (c *Client) startBufferFlushLoop() {
+	window := c.flushWindow
+	if window <= 0 {
+		window = time.Duration(defaultBulkWindowMs) * time.Millisecond
+	}
+
 	for {
-		time.Sleep(time.Millisecond * time.Duration(BULK_WINDOW_MS))
+		time.Sleep(window)
 		select {
 		case <-c.done:
 			utils.Logger.Debug("Client: received done signal, quitting")
@@ -86,31 +127,32 @@ func (c *Client) startBufferFlushLoop() {
 			return
 		default:
 
+			c.bufferOpMu.Lock()
 			if len(c.buffer) == 0 {
+				c.bufferOpMu.Unlock()
 				continue
 			}
 
 			utils.Logger.WithField("count", len(c.buffer)).Debug("Client: Flushing buffer")
-			c.cursorPosition = c.buffer[len(c.buffer)-1].Id
-			c.bufferOpMu.Lock()
+			if last := c.buffer[len(c.buffer)-1].Seq; last > 0 {
+				c.cursorSeq.Store(last)
+			}
 
 			c.flushBuffer()
 			c.clearBuffer()
-
 			c.bufferOpMu.Unlock()
 		}
-
 	}
 }
 
 func NewClient() *Client {
 	c := &Client{
-		bufferOpMu:     sync.Mutex{},
-		done:           make(chan struct{}),
-		ch:             make(chan []Message, BULK_WINDOW_MS*25),
-		cursorStatus:   CURSOR_STOPPED,
-		cursorPosition: "",
-		id:             utils.RandStringRunes(6),
+		bufferOpMu:   sync.Mutex{},
+		done:         make(chan struct{}),
+		ch:           make(chan []Message, BULK_WINDOW_MS*25),
+		cursorStatus: CURSOR_STOPPED,
+		flushWindow:  time.Duration(BULK_WINDOW_MS) * time.Millisecond,
+		id:           utils.RandStringRunes(6),
 	}
 
 	go c.startBufferFlushLoop()
@@ -118,34 +160,60 @@ func NewClient() *Client {
 	return c
 }
 
+// WindowInfo describes the messages a ClientsStruct currently retains: the seq
+// range still available and how much has fallen off the back of the buffer.
+type WindowInfo struct {
+	Generation string `json:"generation"`
+	FirstSeq   uint64 `json:"first_seq"`
+	LastSeq    uint64 `json:"last_seq"`
+	Count      int    `json:"count"`
+	Bytes      int64  `json:"bytes"`
+	Dropped    uint64 `json:"dropped"`
+}
+
 type ClientsStruct struct {
 	started bool
-	mu      sync.Mutex
+	// mu guards the clients map and currentlyConnected.
+	mu sync.Mutex
 	// ringMu guards the message ring: producers (Start) push while readers
 	// (client loads, peeks and log exports) scan it. It is never held while
 	// acquiring a client's bufferOpMu, to keep the lock order acyclic.
 	ringMu sync.RWMutex
 	// statsMu guards the counters below; they are written by Start while HTTP
 	// handlers read them via Stats(). Always acquired after ringMu, never before.
-	statsMu            sync.Mutex
-	mainChan           <-chan Message
-	clients            map[string]*Client
-	ring               *ring.RingQueue[Message]
+	statsMu    sync.Mutex
+	mainChan   <-chan Message
+	clients    map[string]*Client
+	ring       *ring.Buffer[Message]
+	generation string
+	seq        atomic.Uint64
+	// clientsSnapshot is what the delivery loop reads: a published copy of the
+	// client list, replaced on join/leave. The ingest path must not take mu for
+	// every message.
+	clientsSnapshot    atomic.Pointer[[]*Client]
 	currentlyConnected int
 	stats              Stats
 }
 
+// NewClients starts a client registry whose buffer is bounded by item count
+// only. Prefer NewClientsWithBuffer, which can also bound bytes.
 func NewClients(msgs <-chan Message, maxCount int64) *ClientsStruct {
+	return NewClientsWithBuffer(msgs, maxCount, 0)
+}
+
+// NewClientsWithBuffer starts a client registry whose buffer is bounded by both
+// an item count and a byte budget (maxBytes <= 0 means no byte budget).
+func NewClientsWithBuffer(msgs <-chan Message, maxCount int64, maxBytes int64) *ClientsStruct {
 	if maxCount == 0 {
 		maxCount = 100_000
 	}
 
 	cls := &ClientsStruct{
-		mu:                 sync.Mutex{},
-		mainChan:           msgs,
-		clients:            map[string]*Client{},
-		currentlyConnected: 0,
-		ring:               ring.NewRingQueue[Message](maxCount),
+		mu:         sync.Mutex{},
+		mainChan:   msgs,
+		clients:    map[string]*Client{},
+		ring:       ring.NewBuffer[Message](int(maxCount), maxBytes, weighMessage),
+		generation: utils.RandStringRunes(12),
 		stats: Stats{
 			MaxCount: maxCount,
 			Count:    0,
@@ -157,14 +225,82 @@ func NewClients(msgs <-chan Message, maxCount int64) *ClientsStruct {
 	return cls
 }
 
+// weighMessage is how the buffer bills one message.
+func weighMessage(m Message) int64 {
+	size := int64(len(m.Content)) + int64(len(m.JsonContent)) + RECORD_OVERHEAD_BYTES
+	if m.Origin != nil {
+		size += ORIGIN_OVERHEAD_BYTES
+	}
+	return size
+}
+
+// Generation identifies this process run. A cursor that carries a different
+// generation came from a previous process and cannot be honoured by seq alone.
+func (c *ClientsStruct) Generation() string {
+	return c.generation
+}
+
+// Window reports the seq range still buffered plus the totals that let a reader
+// detect a gap.
+func (c *ClientsStruct) Window() WindowInfo {
+	c.ringMu.RLock()
+	defer c.ringMu.RUnlock()
+
+	info := WindowInfo{
+		Generation: c.generation,
+		Count:      c.ring.Len(),
+		Bytes:      c.ring.Bytes(),
+		Dropped:    c.ring.Dropped(),
+	}
+
+	if info.Count > 0 {
+		first, _ := c.ring.At(0)
+		last, _ := c.ring.At(info.Count - 1)
+		info.FirstSeq = first.Seq
+		info.LastSeq = last.Seq
+	} else {
+		info.LastSeq = c.seq.Load()
+	}
+
+	return info
+}
+
+// deliveryTargets returns the clients that should receive the next message.
+func (c *ClientsStruct) deliveryTargets() []*Client {
+	if snapshot := c.clientsSnapshot.Load(); snapshot != nil {
+		return *snapshot
+	}
+
+	return nil
+}
+
+// publishClients rebuilds the delivery snapshot. Callers must hold mu.
+func (c *ClientsStruct) publishClients() {
+	list := make([]*Client, 0, len(c.clients))
+	for _, cl := range c.clients {
+		list = append(list, cl)
+	}
+	c.clientsSnapshot.Store(&list)
+}
+
 func (c *ClientsStruct) GetClient(clientId string) (*Client, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
 	cl, ok := c.clients[clientId]
 	return cl, ok
 }
 
 func (c *ClientsStruct) Load(clientId string, startCount int, count int, includeStart bool) {
 	c.PauseFollowing(clientId)
-	cl := c.clients[clientId]
+
+	c.mu.Lock()
+	cl, ok := c.clients[clientId]
+	c.mu.Unlock()
+	if !ok {
+		return
+	}
+
 	cl.waitForBufferDrain()
 
 	cl.bufferOpMu.Lock()
@@ -173,7 +309,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	seen := false
 	sent := 0
 	c.ringMu.RLock()
-	c.ring.Scan(func(msg Message, i int) bool {
+	c.ring.Range(func(msg Message, i int) bool {
 		if i+1 == startCount {
 			seen = true
 			if !includeStart {
@@ -187,7 +323,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 
 		sent++
 		cl.handleMessage(msg, true)
-		cl.cursorPosition = msg.Id
+		cl.cursorSeq.Store(msg.Seq)
 
 		if count > 0 && sent >= count {
 			return true
@@ -197,7 +333,6 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	c.ringMu.RUnlock()
 
 	cl.flushBuffer()
-
 }
 
 func (c *ClientsStruct) PeekLog(idxs []int) []Message {
@@ -207,12 +342,9 @@ func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 	defer c.ringMu.RUnlock()
 
 	for _, idx := range idxs {
-		if c.ring.Size()-1 < idx {
+		msg, ok := c.ring.At(idx)
+		if !ok {
 			continue
-		}
-		msg, err := c.ring.PeekIdx(idx)
-		if err != nil {
-			panic(err)
 		}
 		msgs = append(msgs, msg)
 	}
@@ -220,19 +352,38 @@ func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 	return msgs
 }
 
-// Messages returns a snapshot of the messages currently held in the buffer,
-// oldest first. It is used by the log download endpoint.
-func (c *ClientsStruct) Messages() []Message {
+// Snapshot copies the messages in [from, to). A negative to means "to the end".
+// The copy happens under the ring lock and is released before the caller
+// serialises it, so a slow exporter never blocks ingest for longer than the copy.
+func (c *ClientsStruct) Snapshot(from, to int) []Message {
 	c.ringMu.RLock()
 	defer c.ringMu.RUnlock()
 
-	msgs := make([]Message, 0, c.ring.Size())
-	c.ring.Scan(func(msg Message, _ int) bool {
-		msgs = append(msgs, msg)
-		return false
-	})
+	return c.ring.Slice(from, to)
+}
 
-	return msgs
+// SnapshotTail copies at most the newest n messages (n <= 0 means "all"). It is
+// the bounded read an export or an API page needs: the cost is proportional to
+// what is returned, not to what is buffered.
+func (c *ClientsStruct) SnapshotTail(n int) []Message {
+	c.ringMu.RLock()
+	defer c.ringMu.RUnlock()
+
+	size := c.ring.Len()
+	from := 0
+	if n > 0 && size > n {
+		from = size - n
+	}
+
+	return c.ring.Slice(from, size)
+}
+
+// Messages returns a snapshot of the messages currently held in the buffer,
+// oldest first.
+//
+// Deprecated: use Snapshot or SnapshotTail, which can express a window.
+func (c *ClientsStruct) Messages() []Message {
+	return c.Snapshot(0, -1)
 }
 
 func (c *ClientsStruct) Stats() Stats {
@@ -241,6 +392,7 @@ func (c *ClientsStruct) Stats() Stats {
 
 	return c.stats
 }
+
 func (c *ClientsStruct) ClientStats(clientId string) ClientStats {
 	stats := ClientStats{}
 	cl, exists := c.GetClient(clientId)
@@ -248,56 +400,85 @@ func (c *ClientsStruct) ClientStats(clientId string) ClientStats {
 		return stats
 	}
 
-	stats.LastDeliveredId = cl.cursorPosition
+	cursor := cl.cursorSeq.Load()
 
 	c.ringMu.RLock()
-	defer c.ringMu.RUnlock()
+	size := c.ring.Len()
+	var lastSeq uint64
+	if size > 0 {
+		last, _ := c.ring.At(size - 1)
+		lastSeq = last.Seq
+	}
+	c.ringMu.RUnlock()
 
-	c.ring.Scan(func(m Message, idx int) bool {
-		if m.Id == cl.cursorPosition {
-			stats.LastDeliveredIdIdx = idx
-			return true
+	behind := 0
+	if lastSeq > cursor {
+		behind = int(lastSeq - cursor)
+	}
+
+	// CountToTail and LastDeliveredIdIdx keep the semantics the UI has always
+	// used: the count includes the message the cursor is on, and the index is
+	// its position in the retained window. A cursor that has fallen out of the
+	// window (its messages were evicted) is reported as "everything is behind
+	// you", which is the honest answer.
+	toTail := 0
+	idx := 0
+	if size > 0 {
+		toTail = size
+		if behind+1 < size {
+			toTail = behind + 1
 		}
+		idx = size - toTail
+	}
 
-		return false
-	})
-
-	stats.CountToTail = c.Stats().Count - stats.LastDeliveredIdIdx
+	stats.LastDeliveredId = strconv.FormatUint(cursor, 10)
+	stats.LastDeliveredSeq = cursor
+	stats.LastDeliveredIdIdx = idx
+	stats.CountToTail = toTail
 
 	return stats
 }
 
 func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
-	//pump back the items until last element seen
+	cl, ok := c.GetClient(clientId)
+	if !ok {
+		return
+	}
 
-	c.clients[clientId].bufferOpMu.Lock()
+	cl.bufferOpMu.Lock()
+	defer cl.bufferOpMu.Unlock()
+
 	if sinceCursor {
-		seen := false
+		cursor := cl.cursorSeq.Load()
+
 		c.ringMu.RLock()
-		c.ring.Scan(func(msg Message, _ int) bool {
-			if msg.Id == c.clients[clientId].cursorPosition {
-				seen = true
+		c.ring.Range(func(msg Message, _ int) bool {
+			if msg.Seq <= cursor {
 				return false
 			}
 
-			if !seen {
-				return false
-			}
-
-			c.clients[clientId].handleMessage(msg, true)
+			cl.handleMessage(msg, true)
+			cl.cursorSeq.Store(msg.Seq)
 			return false
 		})
 		c.ringMu.RUnlock()
-
 	}
-	c.clients[clientId].flushBuffer()
-	c.clients[clientId].cursorStatus = CURSOR_FOLLOWING
-	c.clients[clientId].bufferOpMu.Unlock()
+
+	cl.flushBuffer()
+	cl.cursorStatus = CURSOR_FOLLOWING
 }
 
 func (c *ClientsStruct) PauseFollowing(clientId string) {
-	c.clients[clientId].cursorStatus = CURSOR_STOPPED
-	c.clients[clientId].waitForBufferDrain()
+	cl, ok := c.GetClient(clientId)
+	if !ok {
+		return
+	}
+
+	cl.bufferOpMu.Lock()
+	cl.cursorStatus = CURSOR_STOPPED
+	cl.bufferOpMu.Unlock()
+
+	cl.waitForBufferDrain()
 }
 
 // starts a delivery channel to all clients
@@ -311,21 +492,29 @@ func (c *ClientsStruct) Start() {
 	for {
 		msg := <-c.mainChan
 
+		// The sequence number is assigned here, the single writer, so it is
+		// monotonic no matter how producers are scheduled.
+		msg.Seq = c.seq.Add(1)
+
 		c.ringMu.Lock()
-		c.ring.PushSafe(msg)
+		c.ring.Push(msg)
+		buffered := c.ring.Len()
+		bufferedBytes := c.ring.Bytes()
+		dropped := c.ring.Dropped()
 		c.ringMu.Unlock()
 
 		c.statsMu.Lock()
 		if c.stats.FirstMessageAt.IsZero() {
 			c.stats.FirstMessageAt = time.Now()
 		}
-		if c.stats.Count < int(c.stats.MaxCount) {
-			c.stats.Count++
-		}
+		c.stats.Count = buffered
+		c.stats.TotalCount++
+		c.stats.DroppedCount = dropped
+		c.stats.BufferBytes = bufferedBytes
 		c.stats.LastMessageAt = time.Now()
 		c.statsMu.Unlock()
 
-		for _, ch := range c.clients {
+		for _, ch := range c.deliveryTargets() {
 			ch.bufferOpMu.Lock()
 			ch.handleMessage(msg, false)
 			ch.bufferOpMu.Unlock()
@@ -335,44 +524,49 @@ func (c *ClientsStruct) Start() {
 
 func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
 	cl := NewClient()
+
+	c.mu.Lock()
 	c.clients[cl.id] = cl
 	c.currentlyConnected++
+	c.publishClients()
+	c.mu.Unlock()
 
 	// deliver last N messages from a buffer upon connection
 	c.ringMu.RLock()
-	idx := 0
-	if c.ring.Size() > tailLen {
-		idx = c.ring.Size() - tailLen
+	size := c.ring.Len()
+	from := 0
+	if tailLen > 0 && size > tailLen {
+		from = size - tailLen
 	}
-	sl, err := c.ring.PeekSlice(idx)
+	tail := c.ring.Slice(from, size)
 	c.ringMu.RUnlock()
 
-	if err != nil {
-		panic(err)
-	}
-	for _, msg := range sl {
+	cl.bufferOpMu.Lock()
+	for _, msg := range tail {
 		cl.handleMessage(msg, true)
 	}
-
 	if shouldFollow {
-		c.clients[cl.id].cursorStatus = CURSOR_FOLLOWING
+		cl.cursorStatus = CURSOR_FOLLOWING
 	}
+	cl.bufferOpMu.Unlock()
 
-	return c.clients[cl.id]
+	return cl
 }
 
 func (c *ClientsStruct) Close(id string) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if _, ok := c.clients[id]; !ok {
+	cl, ok := c.clients[id]
+	if !ok {
+		c.mu.Unlock()
 		return
 	}
 
-	cl := c.clients[id]
-	cl.close()
 	delete(c.clients, id)
 	c.currentlyConnected--
+	c.publishClients()
+	c.mu.Unlock()
+
+	cl.close()
 }
 
 func InitChannel() {
@@ -400,7 +594,13 @@ func InitializeClients(config Config) *ClientsStruct {
 	}
 
 	mainChan := utils.ProcessIncomingMessagesWithRotation(Ch, config.AppendToFile, config.AppendToFileRaw, bts, 1000)
-	Clients = NewClients(mainChan, config.MaxMessageCount)
+
+	maxBytes := config.BufferBytes
+	if maxBytes == 0 {
+		maxBytes = DEFAULT_BUFFER_BYTES
+	}
+
+	Clients = NewClientsWithBuffer(mainChan, config.MaxMessageCount, maxBytes)
 
 	return Clients
 }

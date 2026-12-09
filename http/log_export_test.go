@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -96,20 +97,46 @@ func TestParseExportRequest(t *testing.T) {
 	}
 }
 
-func TestLimitMessages(t *testing.T) {
-	msgs := []Message{testMessage(0), testMessage(1), testMessage(2)}
-
-	if got := limitMessages(msgs, 0); len(got) != 3 {
-		t.Fatalf("zero limit should not cut anything, got %d", len(got))
+// limit=10 must cost 10 messages, not a copy of the whole ring. The old
+// handler snapshotted the entire buffer and sliced afterwards, which is what
+// made a small export on a large buffer allocate tens of megabytes.
+func TestLogDownloadLimitDoesNotCopyTheRing(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping ring-sized test in short mode")
 	}
 
-	if got := limitMessages(msgs, 10); len(got) != 3 {
-		t.Fatalf("limit above the length should not cut anything, got %d", len(got))
+	ch := make(chan Message, 40_000)
+	clients := NewClients(ch, 100_000)
+
+	line := strings.Repeat("z", 256)
+	for i := 0; i < 20_000; i++ {
+		ch <- Message{Id: strconv.Itoa(i), Content: line}
+	}
+	waitForTotal(t, clients, 20_000)
+
+	handler := handleLogDownload(clients, "")
+	req := httptest.NewRequest(http.MethodGet, "/api/log/download?format=jsonl&limit=10", nil)
+
+	recorder := httptest.NewRecorder()
+	handler(recorder, req) // warm up
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	recorder = httptest.NewRecorder()
+	handler(recorder, req)
+
+	runtime.ReadMemStats(&after)
+
+	if got := strings.Count(strings.TrimSpace(recorder.Body.String()), "\n") + 1; got != 10 {
+		t.Fatalf("expected 10 exported lines, got %d", got)
 	}
 
-	got := limitMessages(msgs, 2)
-	if len(got) != 2 || got[0].Id != "1" || got[1].Id != "2" {
-		t.Fatalf("expected the two most recent messages, got %v", got)
+	allocated := after.TotalAlloc - before.TotalAlloc
+	if allocated > 1<<20 {
+		t.Fatalf("limit=10 allocated %d bytes over a 20k message ring; a full-ring copy would be ~%d",
+			allocated, 20_000*256)
 	}
 }
 

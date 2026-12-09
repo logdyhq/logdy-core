@@ -149,6 +149,9 @@ type Config struct {
 	AppendToFileRotateMaxSize string
 	AppendToFileRaw           bool
 	MaxMessageCount           int64
+	// BufferBytes caps the message buffer by accounted size; 0 means the
+	// default (DEFAULT_BUFFER_BYTES).
+	BufferBytes int64
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor

@@ -91,15 +91,6 @@ func exportContentType(format string) string {
 	}
 }
 
-// limitMessages returns at most `limit` of the most recent messages.
-func limitMessages(msgs []models.Message, limit int) []models.Message {
-	if limit <= 0 || len(msgs) <= limit {
-		return msgs
-	}
-
-	return msgs[len(msgs)-limit:]
-}
-
 // writeMessagesJSONL writes one JSON encoded message per line, mirroring the
 // messages exactly as they are delivered to the Web UI.
 func writeMessagesJSONL(w io.Writer, msgs []models.Message) error {
@@ -175,7 +166,10 @@ func handleLogDownload(clients *ClientsStruct, uiPass string) func(w http.Respon
 			return
 		}
 
-		msgs := limitMessages(clients.Messages(), req.Limit)
+		// Copy only what is about to be written: the old path copied the whole
+		// ring and then threw most of it away, so limit=10 on a 600k-line buffer
+		// allocated the entire 600k lines first.
+		msgs := clients.SnapshotTail(req.Limit)
 
 		w.Header().Set("Content-Type", exportContentType(req.Format))
 		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", exportFileName(req.Format, time.Now())))
