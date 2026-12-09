@@ -291,11 +291,18 @@ go run . demo 1
 The above command will start Logdy in `demo` mode with 1 log message produced per second.
 You can read more about [demo mode](https://logdy.dev/docs/demo-mode).
 
-If you would like to develop with UI, check [readme for logdy-ui](https://github.com/logdyhq/logdy-ui) for instructions how to run both together during development.
+If you would like to develop the Web UI, it lives in [`ui/`](ui) and is described in its [readme](ui/README.md).
 
 ## Building
 
-This repository uses static asset embedding during compilation. This way, the UI is served from a single binary. Before you build make sure you copy a compiled [UI](https://github.com/logdyhq/logdy-ui) (follow the instructions about building) in `http/assets` directory. The UI is already commited to this repository, so you don't have to do anymore actions.
+This repository uses static asset embedding during compilation, so the UI is served from a single binary. The Web UI source lives in [`ui/`](ui) and builds directly into `http/assets`, which is committed so `go build` works without a Node toolchain:
+
+```bash
+cd ui && npm ci && npm run build   # writes ../http/assets
+go build .
+```
+
+You only need to rebuild the UI when you change it.
 
 Look at `http/embed.go` for more details on how UI is embedded into the binary.
 

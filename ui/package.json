@@ -1,0 +1,40 @@
+{
+  "name": "logdy-ui",
+  "private": true,
+  "version": "0.19.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@faker-js/faker": "^8.4.0",
+    "@types/moment": "^2.13.0",
+    "floating-vue": "^5.2.2",
+    "lodash": "^4.17.21",
+    "moment": "^2.30.1",
+    "nouislider": "^15.7.1",
+    "pinia": "^2.1.7",
+    "sass": "^1.69.7",
+    "vue": "^3.3.11",
+    "vue-json-pretty": "^2.4.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.9.1",
+    "@vitejs/plugin-vue": "^4.5.2",
+    "@vue/test-utils": "^2.6.0",
+    "fake-indexeddb": "^6.2.9",
+    "jsdom": "^29.1.1",
+    "monaco-editor": "^v0.37.0-dev.20230314",
+    "typescript": "^5.3.3",
+    "vite": "^5.0.8",
+    "vite-plugin-monaco-editor": "^1.1.0",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^1.8.25"
+  },
+  "resolutions": {
+    "rollup": "npm:@rollup/wasm-node@*"
+  }
+}
