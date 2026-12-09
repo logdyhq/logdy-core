@@ -1,0 +1,40 @@
+name: UI Tests and build
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "ui/**"
+      - "http/assets/**"
+      - ".github/workflows/ui.yml"
+  pull_request:
+    paths:
+      - "ui/**"
+      - "http/assets/**"
+      - ".github/workflows/ui.yml"
+
+jobs:
+  ui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - run: npm ci
+      - run: npm test
+      - name: Build into http/assets and check the result is committed
+        run: |
+          npm run build
+          if [ -n "$(git -C .. status --porcelain http/assets)" ]; then
+            echo "http/assets is out of date: run 'cd ui && npm run build' and commit the result"
+            git -C .. status --porcelain http/assets | head -20
+            exit 1
+          fi
