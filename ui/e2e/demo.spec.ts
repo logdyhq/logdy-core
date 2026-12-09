@@ -50,12 +50,18 @@ test.describe("without a backend", () => {
         await page.goto("/?demo")
         await expect.poll(() => rowCount(page), { timeout: 30_000 }).toBeGreaterThan(0)
 
+        // string mode ships a middleware that turns the piped line into JSON and
+        // sets is_json, which is what puts the search bar into breser mode
         await page.getByRole("button", { name: "Produce string" }).click()
-
         await expect.poll(() => rowCount(page)).toBeGreaterThan(0)
 
-        const body = await page.innerText("body")
-        expect(body).toMatch(/\d+ out of \d+ logs/)
+        await search(page, '@contains(raw, "|")')
+
+        // with the middleware applied the query is evaluated by breser and
+        // matches every line; without it the query would take the regex path and
+        // match nothing
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(0)
+        await expect(page.locator(".search-error")).toHaveCount(0)
         expect(pageErrors).toHaveLength(0)
     })
 })
