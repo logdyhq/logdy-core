@@ -261,3 +261,82 @@ func BenchmarkEvaluateMany(b *testing.B) {
 		}
 	}
 }
+
+func layoutWithMiddlewares(middlewares ...map[string]any) []byte {
+	body, _ := json.Marshal(map[string]any{
+		"name":     "test layout",
+		"columns":  []map[string]any{},
+		"settings": map[string]any{"middlewares": middlewares},
+	})
+
+	return body
+}
+
+func middlewareSpec(id, name, code string) map[string]any {
+	return map[string]any{"id": id, "name": name, "handlerTsCode": code}
+}
+
+func TestMiddlewareTransformsContent(t *testing.T) {
+	set, err := Compile(layoutWithMiddlewares(middlewareSpec("up", "Upper",
+		`(line: Message): Message => { line.content = line.content.toUpperCase(); return line }`)))
+	require.NoError(t, err)
+	require.True(t, set.HasMiddlewares())
+
+	out, keep, err := set.Apply(jsonMessage(`{"level":"warn"}`))
+	require.NoError(t, err)
+	require.True(t, keep)
+
+	assert.Equal(t, `{"LEVEL":"WARN"}`, out.Content)
+}
+
+func TestMiddlewareCanDropTheLine(t *testing.T) {
+	set, err := Compile(layoutWithMiddlewares(middlewareSpec("drop", "Drop",
+		`(line: Message): Message | void => { return }`)))
+	require.NoError(t, err)
+
+	_, keep, err := set.Apply(jsonMessage(`{}`))
+	require.NoError(t, err)
+	assert.False(t, keep)
+}
+
+func TestMiddlewareCanBuildJSONContent(t *testing.T) {
+	set, err := Compile(layoutWithMiddlewares(middlewareSpec("parse", "Parse",
+		`(line: Message): Message => {
+			line.is_json = true
+			line.json_content = { level: "info", n: 1 }
+			return line
+		}`)))
+	require.NoError(t, err)
+
+	out, keep, err := set.Apply(models.Message{Content: "plain text line"})
+	require.NoError(t, err)
+	require.True(t, keep)
+
+	assert.True(t, out.IsJson)
+	assert.JSONEq(t, `{"level":"info","n":1}`, string(out.JsonContent))
+}
+
+func TestMiddlewareKeepsOriginalJSONBytesWhenItDoesNotTouchThem(t *testing.T) {
+	original := `{"b": 2, "a": 1}`
+	set, err := Compile(layoutWithMiddlewares(middlewareSpec("trim", "Trim",
+		`(line: Message): Message => { line.content = line.content.trim(); return line }`)))
+	require.NoError(t, err)
+
+	out, keep, err := set.Apply(jsonMessage(original))
+	require.NoError(t, err)
+	require.True(t, keep)
+
+	assert.Equal(t, original, string(out.JsonContent), "key order and spacing must survive")
+}
+
+func TestMiddlewareThatThrowsLeavesTheMessageAlone(t *testing.T) {
+	set, err := Compile(layoutWithMiddlewares(middlewareSpec("boom", "Boom",
+		`(line: Message): Message => { throw new Error("nope") }`)))
+	require.NoError(t, err)
+
+	msg := jsonMessage(`{"level":"warn"}`)
+	out, keep, err := set.Apply(msg)
+	require.NoError(t, err)
+	assert.True(t, keep)
+	assert.Equal(t, msg.Content, out.Content)
+}

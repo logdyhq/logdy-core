@@ -13,6 +13,7 @@ package columns
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -47,21 +48,36 @@ type handler struct {
 	fn      goja.Callable
 }
 
+// middleware transforms a whole message (it can rewrite content, json_content
+// or ts), so unlike a column it has to run before the message is buffered.
+type middleware struct {
+	name string
+	fn   goja.Callable
+}
+
 // Set is a compiled, ready to run collection of column handlers.
 //
 // A goja runtime is not safe for concurrent use, so EvaluateMany serialises on a
 // mutex. Pages are small (a few hundred records), so this is a cheap way to keep
 // one runtime instead of one per request.
 type Set struct {
-	mu       sync.Mutex
-	vm       *goja.Runtime
-	columns  []Column
-	handlers []handler
-	timeout  time.Duration
+	mu          sync.Mutex
+	vm          *goja.Runtime
+	columns     []Column
+	handlers    []handler
+	middlewares []middleware
+	timeout     time.Duration
 }
 
 // layout is the subset of the UI layout file this package needs.
 type layout struct {
+	Settings struct {
+		Middlewares []struct {
+			ID            string `json:"id"`
+			Name          string `json:"name"`
+			HandlerTsCode string `json:"handlerTsCode"`
+		} `json:"middlewares"`
+	} `json:"settings"`
 	Columns []struct {
 		ID            string `json:"id"`
 		Name          string `json:"name"`
@@ -117,11 +133,43 @@ func Compile(layoutJSON []byte) (*Set, error) {
 		})
 	}
 
-	if len(set.handlers) == 0 {
+	for _, mw := range parsed.Settings.Middlewares {
+		if strings.TrimSpace(mw.HandlerTsCode) == "" {
+			continue
+		}
+
+		js, err := transpile(mw.HandlerTsCode)
+		if err != nil {
+			return nil, fmt.Errorf("middleware %q: %w", mw.Name, err)
+		}
+
+		fn, err := compileMiddleware(set.vm, js)
+		if err != nil {
+			return nil, fmt.Errorf("middleware %q: %w", mw.Name, err)
+		}
+
+		name := mw.Name
+		if name == "" {
+			name = mw.ID
+		}
+
+		set.middlewares = append(set.middlewares, middleware{name: name, fn: fn})
+	}
+
+	if len(set.handlers) == 0 && len(set.middlewares) == 0 {
 		return nil, nil
 	}
 
 	return set, nil
+}
+
+// HasMiddlewares reports whether the layout defines line middlewares.
+func (s *Set) HasMiddlewares() bool {
+	if s == nil {
+		return false
+	}
+
+	return len(s.middlewares) > 0
 }
 
 // transpile turns the user's TypeScript into JavaScript. esbuild is the same
@@ -170,6 +218,145 @@ func compileHandler(vm *goja.Runtime, js string) (goja.Callable, error) {
 	}
 
 	return fn, nil
+}
+
+// compileMiddleware builds the UI's middleware wrapper: a throw returns the line
+// unchanged (the UI logs and keeps going), and returning null drops the line.
+func compileMiddleware(vm *goja.Runtime, js string) (goja.Callable, error) {
+	code := `(function(){return function(line){
+		try{
+			let fn = ` + js + `
+			return fn(line)
+		}catch(e){
+			return line
+		}
+	}})()`
+
+	value, err := vm.RunString(code)
+	if err != nil {
+		return nil, fmt.Errorf("compile: %w", err)
+	}
+
+	fn, ok := goja.AssertFunction(value)
+	if !ok {
+		return nil, fmt.Errorf("middleware is not a function")
+	}
+
+	return fn, nil
+}
+
+// Apply runs the layout middlewares over a message before it is buffered.
+//
+// Middlewares can rewrite content, json_content, ts or drop the line entirely,
+// so they belong on the ingest path: what the API, the download endpoint and the
+// UI see must be the transformed record, not the raw one with a client-side
+// transformation layered on top.
+func (s *Set) Apply(msg models.Message) (models.Message, bool, error) {
+	if s == nil || len(s.middlewares) == 0 {
+		return msg, true, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	line, err := lineObject(s.vm, msg)
+	if err != nil {
+		return msg, true, err
+	}
+
+	for _, mw := range s.middlewares {
+		timer := time.AfterFunc(s.timeout, func() {
+			s.vm.Interrupt("middleware timed out")
+		})
+
+		result, callErr := mw.fn(goja.Undefined(), line)
+		timer.Stop()
+
+		if callErr != nil {
+			s.vm.ClearInterrupt()
+
+			return msg, true, fmt.Errorf("middleware %q: %w", mw.name, callErr)
+		}
+
+		if result == nil || goja.IsNull(result) || goja.IsUndefined(result) {
+			return msg, false, nil
+		}
+
+		if object, ok := result.(*goja.Object); ok {
+			line = object
+		}
+	}
+
+	return messageFromLine(msg, line), true, nil
+}
+
+// messageFromLine maps the (possibly mutated) JS line back onto a message.
+func messageFromLine(original models.Message, line *goja.Object) models.Message {
+	exported, ok := line.Export().(map[string]any)
+	if !ok {
+		return original
+	}
+
+	out := original
+
+	if content, ok := exported["content"].(string); ok {
+		out.Content = content
+	}
+	if ts, ok := exported["ts"].(float64); ok {
+		out.Ts = int64(ts)
+	}
+	if logType, ok := exported["log_type"].(float64); ok {
+		out.Mtype = models.LogType(int(logType))
+	}
+	if isJSON, ok := exported["is_json"].(bool); ok {
+		out.IsJson = isJSON
+	}
+
+	if jsonContent, ok := exported["json_content"]; ok && jsonContent != nil {
+		if encoded, err := json.Marshal(jsonContent); err == nil {
+			// Keep the original bytes when the middleware did not change the
+			// document: re-marshalling would reorder keys and re-escape strings
+			// for no reason.
+			if !sameJSON(original.JsonContent, encoded) {
+				out.JsonContent = encoded
+			}
+		}
+	}
+
+	if origin, ok := exported["origin"].(map[string]any); ok {
+		out.Origin = &models.MessageOrigin{
+			File:      stringValue(origin["file"]),
+			Port:      stringValue(origin["port"]),
+			ApiSource: stringValue(origin["api_source"]),
+		}
+	}
+
+	return out
+}
+
+func stringValue(value any) string {
+	if text, ok := value.(string); ok {
+		return text
+	}
+
+	return ""
+}
+
+// sameJSON reports whether two JSON documents are equal regardless of formatting.
+func sameJSON(a, b []byte) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return len(a) == len(b)
+	}
+
+	var left, right any
+	if err := json.Unmarshal(a, &left); err != nil {
+		return false
+	}
+	if err := json.Unmarshal(b, &right); err != nil {
+		return false
+	}
+
+	return reflect.DeepEqual(left, right)
 }
 
 // Columns reports the compiled columns, in layout order.

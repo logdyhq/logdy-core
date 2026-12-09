@@ -538,8 +538,25 @@ func (c *ClientsStruct) Start() {
 	for {
 		msg := <-c.mainChan
 
+		// Middlewares transform the message itself, so they run before it is
+		// buffered: every reader must see the transformed record.
+		if loader := c.columnsLoader.Load(); loader != nil {
+			if set := loader.Current(); set != nil && set.HasMiddlewares() {
+				transformed, keep, err := set.Apply(msg)
+				switch {
+				case err != nil:
+					utils.Logger.WithField("error", err).Warn("Middleware failed, keeping the original message")
+				case !keep:
+					continue
+				default:
+					msg = transformed
+				}
+			}
+		}
+
 		// The sequence number is assigned here, the single writer, so it is
-		// monotonic no matter how producers are scheduled.
+		// monotonic no matter how producers are scheduled. Dropped messages do
+		// not consume a number, which keeps the retained seq range contiguous.
 		msg.Seq = c.seq.Add(1)
 
 		c.ringMu.Lock()

@@ -27,7 +27,7 @@ func TestStatusExposesUiTitle(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/status", nil)
 	w := httptest.NewRecorder()
-	handleStatus(cfg)(w, req)
+	handleStatus(cfg, newReadApiFixture(t, 10, 0).clients)(w, req)
 
 	if w.Code != 200 {
 		t.Fatalf("expected 200, got %d", w.Code)
@@ -45,7 +45,7 @@ func TestStatusWithoutUiTitle(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/status", nil)
 	w := httptest.NewRecorder()
-	handleStatus(cfg)(w, req)
+	handleStatus(cfg, newReadApiFixture(t, 10, 0).clients)(w, req)
 
 	init := decodeInitMessage(t, w.Body.Bytes())
 	if init.UiTitle != "" {
@@ -58,7 +58,7 @@ func TestStatusReportsAuthAndPrefix(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/logdy/api/status", nil)
 	w := httptest.NewRecorder()
-	handleStatus(cfg)(w, req)
+	handleStatus(cfg, newReadApiFixture(t, 10, 0).clients)(w, req)
 
 	init := decodeInitMessage(t, w.Body.Bytes())
 	if !init.AuthRequired {
