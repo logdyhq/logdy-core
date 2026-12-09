@@ -6,9 +6,9 @@ import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { client } from "./api";
-import { formatThousands, getUrlParam } from "./utils";
+import { formatThousands } from "./utils";
 import { SortPropName } from "./components/Facet.vue";
-import { BreserFilterData, BreserSetQuery, interpretFilterResult } from "./breser";
+import { BreserFilterData, BreserSetQuery, buildFilterPayload, interpretFilterResult } from "./breser";
 import moment from "moment";
 import { rowMatchesSelectedFacets } from "./facets";
 
@@ -57,15 +57,23 @@ interface ReceiveCounters {
 
 export const useMainStore = defineStore("main", () => {
 
+    // `?demo` is what the readme documents; `?demo_mode` is the older spelling.
+    // Both must work, and neither needs a value.
+    const urlParams = new URLSearchParams(document.location.search)
     const demoMode = ref<boolean>(
         document.location.host.indexOf('demo.logdy.dev') >= 0 ||
-        !!getUrlParam(document.location.search, 'demo_mode')
+        urlParams.has('demo_mode') ||
+        urlParams.has('demo')
     )
     const demoStatus = ref<"started" | "stopped">("started")
     const demoContent = ref<"json" | "string">("json")
 
     const breserQuery = ref<string>("")
+    // syntax errors invalidate the query (the table is emptied and the message is
+    // shown); evaluation errors do not, because the query is valid and some rows
+    // simply could not be evaluated
     const breserQueryError = ref<string>("")
+    const breserEvalError = ref<string>("")
     const datepicker = ref<{ from: number, to: number }>({ from: 0, to: 0 })
 
     const confirmMsg = ref<string>("");
@@ -328,14 +336,17 @@ export const useMainStore = defineStore("main", () => {
 
     const searchClear = () => {
         searchbar.value = ""
+        breserEvalError.value = ""
     }
 
     const isRecordJson = computed(() => {
         return rows.value[0] && rows.value[0].msg.is_json == true
     })
 
+    const searchUsesBreser = computed(() => isRecordJson.value === true)
+
     const searchbarValid = computed(() => {
-        if (isRecordJson.value) {
+        if (searchUsesBreser.value) {
             return breserQueryError.value
         } else {
             try {
@@ -420,34 +431,22 @@ export const useMainStore = defineStore("main", () => {
             return (r.msg.content || "").search(new RegExp(searchbar.value, 'i')) >= 0
         })
 
-        if (isRecordJson && breserQuery.value.length > 0) {
-            let res = BreserFilterData(response.map(m => {
-                return {
-                    data: m.msg.json_content,
-                    raw: m.msg.content,
-                    ts: m.msg.ts,
-                    origin: m.msg.origin
-                }
-            }).filter(m => m))
+        if (searchUsesBreser.value && breserQuery.value.length > 0) {
+            const res = BreserFilterData(buildFilterPayload(response.map(row => row.msg)))
             const outcome = interpretFilterResult(res, response.length)
+
             if (outcome.error) {
                 // a query that parses but fails while evaluating (e.g. a function
                 // receiving a missing field) must be reported, not silently ignored
-                breserQueryError.value = outcome.error
-                return response
+                breserEvalError.value = outcome.error
+            } else if (outcome.indices) {
+                const matches = new Set(outcome.indices)
+                response = response.filter((_, idx) => matches.has(idx))
             }
-            if (!outcome.indices) {
-                return response
-            }
-            const matches = new Set(outcome.indices)
-            return response.filter((_, idx) => matches.has(idx))
         }
 
-        if (layout.value.settings.entriesOrder === 'desc') {
-            return response.reverse()
-        } else {
-            return response
-        }
+        // ordering applies to the rows that will actually be shown, filtered or not
+        return layout.value.settings.entriesOrder === 'desc' ? response.reverse() : response
     })
 
     const getUpdate = () => {
@@ -475,25 +474,27 @@ export const useMainStore = defineStore("main", () => {
         }
     }
 
-    watch(searchbar, (newVal) => {
-        if (!isRecordJson.value) {
-            return
-        }
+    const applySearchQuery = (query: string) => {
         breserQueryError.value = ""
+        breserEvalError.value = ""
 
-        if (!newVal.length) {
+        if (!searchUsesBreser.value || !query.length) {
             breserQuery.value = ""
             return
         }
 
-        let error = BreserSetQuery(newVal)
+        const error = BreserSetQuery(query)
         if (error) {
             breserQueryError.value = error
             return
         }
 
-        breserQuery.value = newVal
-    })
+        breserQuery.value = query
+    }
+
+    // also re-runs when the first row arrives: a query typed into an empty table
+    // used to be parsed and then never applied
+    watch([searchbar, searchUsesBreser], ([query]) => applySearchQuery(query))
 
     return {
         confirm,
@@ -549,6 +550,7 @@ export const useMainStore = defineStore("main", () => {
         clearFacet,
         searchbar,
         searchbarValid,
+        breserEvalError,
         searchClear,
 
         toggleRowMark,

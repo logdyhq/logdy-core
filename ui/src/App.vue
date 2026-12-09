@@ -643,6 +643,9 @@ const updateSampleLine = () => {
           <br />
           <a :href="BRESER_DOCS_URL" target="_blank">Read the query syntax docs</a>
         </span>
+        <span class="search-error" v-if="store.breserEvalError.length > 0" style="opacity:.85">
+          Query could not be evaluated on every row: {{ store.breserEvalError }}
+        </span>
       </div>
       <div class="end">
         <TopBar />

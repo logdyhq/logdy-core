@@ -61,8 +61,20 @@ The module registers `GO_EXPR_setExpression`, `GO_EXPR_runQuery` and
 `GO_EXPR_version` (the last one reports which engine the UI is running).
 
 ## Testing
+
 Use Node.js 22.12+ LTS for the test runner.
 
 ```bash
-npm test
+npm test          # unit tests (vitest + jsdom), includes real wasm queries
+npm run test:e2e  # end-to-end (Playwright against the built app and the Go binary)
 ```
+
+The unit suite covers the filter pipeline, the wasm bridge (it boots
+`public/main.wasm` and runs real queries), server-rendered columns and the demo
+bar. The e2e suite builds the UI and the Go binary, starts the binary with a
+fixture, and drives a browser through the real app: filtering, query errors,
+server-rendered cells, the middleware being applied once, and the demo example
+chips.
+
+`npx playwright test` uses the Chrome already installed on the machine
+(`channel: "chrome"`), so `npx playwright install` is not needed.

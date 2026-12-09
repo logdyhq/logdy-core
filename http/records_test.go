@@ -494,3 +494,58 @@ func TestReadApiIsRegisteredUnderTheUiPath(t *testing.T) {
 func TestEngineVersionReportsBreser(t *testing.T) {
 	assert.Contains(t, engineVersion(), "breser")
 }
+
+// A bare field path has to work, not just the documented data. prefix: users
+// (and the docs demo) write `level == "error"`, and silently matching nothing is
+// the worst possible answer.
+func TestV1RecordsQueryAcceptsBareFieldNames(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 20)
+
+	for _, query := range []string{
+		`q=level == "error"`,
+		`q=data.level == "error"`,
+	} {
+		recorder, body := f.records(t, query+"&limit=100")
+		require.Equal(t, http.StatusOK, recorder.Code, query)
+
+		require.Len(t, body.Items, 10, "query %q should match the 10 error records", query)
+	}
+}
+
+func TestQueryObjectExposesBothRoots(t *testing.T) {
+	message := Message{Content: `{"level":"warn"}`, JsonContent: []byte(`{"level":"warn"}`), Ts: 5}
+
+	object, err := queryObject(message)
+	require.NoError(t, err)
+
+	assert.Equal(t, "warn", object["level"])
+	assert.Equal(t, map[string]any{"level": "warn"}, object["data"])
+	assert.Equal(t, int64(5), object["ts"])
+	assert.Equal(t, message.Content, object["raw"])
+}
+
+func TestQueryObjectReservedNamesWinOverLogFields(t *testing.T) {
+	message := Message{
+		Content:     "line",
+		JsonContent: []byte(`{"raw":"log raw","ts":1,"data":"nested data"}`),
+		Ts:          99,
+	}
+
+	object, err := queryObject(message)
+	require.NoError(t, err)
+
+	assert.Equal(t, "line", object["raw"], "the envelope raw wins over a log field named raw")
+	assert.Equal(t, int64(99), object["ts"])
+	assert.Equal(t, map[string]any{"raw": "log raw", "ts": float64(1), "data": "nested data"}, object["data"])
+}
+
+func TestQueryObjectWithANonObjectDocument(t *testing.T) {
+	message := Message{Content: "[1,2]", JsonContent: []byte(`[1,2]`), Ts: 1}
+
+	object, err := queryObject(message)
+	require.NoError(t, err)
+
+	assert.NotContains(t, object, "0", "array elements are not spread onto the object")
+	assert.Equal(t, []any{float64(1), float64(2)}, object["data"])
+}
