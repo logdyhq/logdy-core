@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/ring"
 	"github.com/logdyhq/logdy-core/utils"
@@ -192,7 +193,11 @@ type ClientsStruct struct {
 	// every message.
 	clientsSnapshot    atomic.Pointer[[]*Client]
 	currentlyConnected int
-	stats              Stats
+	// columnsLoader renders layout columns for messages delivered to clients. It
+	// is an atomic pointer because the delivery loop starts before the loader is
+	// attached.
+	columnsLoader atomic.Pointer[columns.Loader]
+	stats         Stats
 }
 
 // NewClients starts a client registry whose buffer is bounded by item count
@@ -232,6 +237,42 @@ func weighMessage(m Message) int64 {
 		size += ORIGIN_OVERHEAD_BYTES
 	}
 	return size
+}
+
+// SetColumnsLoader attaches the layout columns. They are evaluated when a
+// message is delivered to a connected client, never when it is buffered, so the
+// memory budget is unaffected.
+func (c *ClientsStruct) SetColumnsLoader(loader *columns.Loader) {
+	c.columnsLoader.Store(loader)
+}
+
+// ColumnsLoader returns the attached loader, if any.
+func (c *ClientsStruct) ColumnsLoader() *columns.Loader {
+	return c.columnsLoader.Load()
+}
+
+// withColumns renders the layout columns for one message, if a loader is
+// attached and it has handlers.
+func (c *ClientsStruct) withColumns(msg Message) Message {
+	loader := c.columnsLoader.Load()
+	if loader == nil {
+		return msg
+	}
+
+	set := loader.Current()
+	if set == nil {
+		return msg
+	}
+
+	cells, err := set.Evaluate(msg)
+	if err != nil {
+		utils.Logger.WithField("error", err).Debug("Could not render columns for delivery")
+		return msg
+	}
+
+	msg.Columns = cells
+
+	return msg
 }
 
 // Generation identifies this process run. A cursor that carries a different
@@ -327,7 +368,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 		}
 
 		sent++
-		cl.handleMessage(msg, true)
+		cl.handleMessage(c.withColumns(msg), true)
 		cl.cursorSeq.Store(msg.Seq)
 
 		if count > 0 && sent >= count {
@@ -462,7 +503,7 @@ func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
 				return false
 			}
 
-			cl.handleMessage(msg, true)
+			cl.handleMessage(c.withColumns(msg), true)
 			cl.cursorSeq.Store(msg.Seq)
 			return false
 		})
@@ -519,7 +560,14 @@ func (c *ClientsStruct) Start() {
 		c.stats.LastMessageAt = time.Now()
 		c.statsMu.Unlock()
 
-		for _, ch := range c.deliveryTargets() {
+		targets := c.deliveryTargets()
+		if len(targets) > 0 {
+			// Rendering happens only when somebody is listening: an instance used
+			// purely through the API pays nothing for the UI's layout.
+			msg = c.withColumns(msg)
+		}
+
+		for _, ch := range targets {
 			ch.bufferOpMu.Lock()
 			ch.handleMessage(msg, false)
 			ch.bufferOpMu.Unlock()
@@ -539,16 +587,21 @@ func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
 	// deliver last N messages from a buffer upon connection
 	c.ringMu.RLock()
 	size := c.ring.Len()
-	from := 0
-	if tailLen > 0 && size > tailLen {
+	// A zero tail means "deliver nothing on join", which is what a client that is
+	// about to load its own window expects.
+	from := size
+	if tailLen > 0 {
 		from = size - tailLen
+		if from < 0 {
+			from = 0
+		}
 	}
 	tail := c.ring.Slice(from, size)
 	c.ringMu.RUnlock()
 
 	cl.bufferOpMu.Lock()
 	for _, msg := range tail {
-		cl.handleMessage(msg, true)
+		cl.handleMessage(c.withColumns(msg), true)
 	}
 	if shouldFollow {
 		cl.cursorStatus = CURSOR_FOLLOWING
@@ -606,6 +659,7 @@ func InitializeClients(config Config) *ClientsStruct {
 	}
 
 	Clients = NewClientsWithBuffer(mainChan, config.MaxMessageCount, maxBytes)
+	Clients.SetColumnsLoader(columns.NewLoader(config.ConfigFilePath))
 
 	return Clients
 }

@@ -27,22 +27,13 @@ import (
 // handler with an accidental infinite loop must not hang the request.
 const DefaultRecordTimeout = 100 * time.Millisecond
 
-// Facet mirrors the UI's facet shape.
-type Facet struct {
-	Name  string `json:"name"`
-	Value string `json:"value"`
-}
+// Cell is a rendered column value. The type lives in models so a message can
+// carry rendered cells on the wire; these aliases keep the package's own API
+// readable.
+type Cell = models.Cell
 
-// Cell is one rendered column value. The field names match the UI's CellHandler
-// so a client can use the same rendering code for API and WebSocket rows.
-type Cell struct {
-	Text            string          `json:"text,omitempty"`
-	IsJSON          bool            `json:"isJson,omitempty"`
-	Style           json.RawMessage `json:"style,omitempty"`
-	Facets          []Facet         `json:"facets,omitempty"`
-	AllowHTMLInText bool            `json:"allowHtmlInText,omitempty"`
-	Error           string          `json:"error,omitempty"`
-}
+// Facet is one filterable value a column contributes.
+type Facet = models.Facet
 
 // Column describes one configured column.
 type Column struct {

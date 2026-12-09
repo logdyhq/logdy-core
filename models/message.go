@@ -35,6 +35,10 @@ type Message struct {
 	IsJson      bool            `json:"is_json"`
 	Ts          int64           `json:"ts"`
 	Origin      *MessageOrigin  `json:"origin"`
+	// Columns are the layout columns rendered for this message, keyed by column
+	// id. They are computed when the message is delivered to a client; the buffer
+	// keeps the raw message only, so rendering never inflates the memory budget.
+	Columns map[string]Cell `json:"columns,omitempty"`
 }
 
 type MessageBulk struct {
