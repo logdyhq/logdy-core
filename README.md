@@ -30,6 +30,22 @@ npm run build
 
 The source files will be compiled into `dist` folder. After building is complete, you need to manually move the contents of `dist` directory to `assets` directory in logdy-core source in order for the UI to be embedded into the binary.
 
+### Query engine (WebAssembly)
+
+`public/main.wasm` and `public/wasm_exec.js` are a pair and come from a
+[breser](https://github.com/logdyhq/breser) release — grab both from the same
+tag, because the JS shim has to match the Go toolchain that built the module:
+
+```bash
+VERSION=v0.1.0
+gh release download $VERSION --repo logdyhq/breser -p breser.wasm -p wasm_exec.js
+mv breser.wasm public/main.wasm
+mv wasm_exec.js public/wasm_exec.js
+```
+
+The module registers `GO_EXPR_setExpression`, `GO_EXPR_runQuery` and
+`GO_EXPR_version` (the last one reports which engine the UI is running).
+
 ## Testing
 Use Node.js 22.12+ LTS for the test runner.
 
