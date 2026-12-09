@@ -94,6 +94,41 @@ describe("page based view", () => {
         expect(calls[0].limit).toBeGreaterThan(0)
     })
 
+    it("turns the timeframe into part of the query", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+
+        store.datepicker = { from: 1700000000, to: 1700000100 }
+        await store.loadPage()
+
+        expect(calls[0].query).toBe("ts >= 1700000000000 and ts <= 1700000100000")
+    })
+
+    it("combines the user query with the timeframe", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+
+        store.searchbar = 'level == "error"'
+        await nextTick()
+        store.datepicker = { from: 1700000000, to: 0 }
+        await store.loadPage()
+
+        expect(calls[0].query).toBe('(level == "error") and ts >= 1700000000000')
+    })
+
+    it("clears the timeframe back to the whole buffer", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+
+        store.datepicker = { from: 1700000000, to: 0 }
+        store.clearTimeframe()
+        await store.loadPage()
+
+        expect(calls[0].query).toBe("")
+        expect(store.timeframeActive).toBe(false)
+        expect(store.datepickerLabel).toBe("All time")
+    })
+
     it("shows the backend's error instead of an empty table", async () => {
         const { source } = fakeSource(async () => {
             throw new QueryError("parsing errors: [unexpected token]", "parse")

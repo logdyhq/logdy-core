@@ -77,30 +77,6 @@ class httpClient {
         }
     }
 
-    async resume() {
-        await this.sendGet("client/set-status?status=following")
-    }
-
-    async resumeFromCursor() {
-        await this.sendGet("client/set-status?status=following&from_cursor=true")
-    }
-
-    async pause() {
-        await this.sendGet("client/set-status?status=stopped")
-    }
-
-    async clientStatus() {
-        return this.sendGet("client/check-status")
-    }
-
-    async peek(offset: number, offsetEnd: number) {
-        return this.sendPost("client/peek-log", {
-            idxs: [
-                offset, offsetEnd
-            ]
-        })
-    }
-
     async configSave(layout: string) {
         return this.sendPost("config/save", {
             layout

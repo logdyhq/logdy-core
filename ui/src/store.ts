@@ -4,8 +4,6 @@ import { storageApp } from "./storage";
 import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
-import { client } from "./api";
-import { formatThousands } from "./utils";
 import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, DEFAULT_LIMIT, DEFAULT_SCAN } from "./data";
 import { buildRowContent } from "./rows";
@@ -52,11 +50,6 @@ export interface UpdateResponse {
 
 type ReceiveStatus = "paused" | "following" | "following_cursor"
 
-interface ReceiveCounters {
-    MessageCount: number,
-    MessagesToTail: number,
-    LastDeliveredIdx: number
-}
 
 export const useMainStore = defineStore("main", () => {
 
@@ -84,7 +77,6 @@ export const useMainStore = defineStore("main", () => {
 
     const status = ref<"connected" | "not connected">("not connected")
     const receiveStatus = ref<ReceiveStatus>(demoMode.value ? "following" : "paused")
-    const receiveCounters = ref<ReceiveCounters>({ LastDeliveredIdx: 0, MessageCount: 0, MessagesToTail: 0 })
     const anotherTab = ref<boolean>(false)
     const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback" | "docker">("")
     const password = ref<string>("")
@@ -146,27 +138,65 @@ export const useMainStore = defineStore("main", () => {
         confirmShow.value = false
     }
 
+    const timeframeActive = computed(() => datepicker.value.from > 0 || datepicker.value.to > 0)
+
     const datepickerLabel = computed(() => {
-        if (datepicker.value.from <= 0 && datepicker.value.to <= 0) {
-            return 'Set timeframe'
+        if (!timeframeActive.value) {
+            return 'All time'
         }
 
-        let from = moment(datepicker.value.from * 1000)
-        let to = moment(datepicker.value.to * 1000)
+        const from = datepicker.value.from > 0 ? moment(datepicker.value.from * 1000) : undefined
+        const to = datepicker.value.to > 0 ? moment(datepicker.value.to * 1000) : undefined
 
-        let start = from.format('MMM DD, HH:mmA')
-        let until = from.format('MMM DD, HH:mmA')
-
-        if (from.format('DD-MM-YYYY') === to.format('DD-MM-YYYY')) {
-            start = from.format('MMM DD, HH:mmA')
-            until = to.format('HH:mmA')
-        }
-        if (datepicker.value.to === 0) {
-            until = 'now'
+        if (from && to && from.format('YYYY-MM-DD') === to.format('YYYY-MM-DD')) {
+            return `${from.format('MMM DD, HH:mmA')} – ${to.format('HH:mmA')}`
         }
 
-        return `${start} - ${until}`
+        const start = from ? from.format('MMM DD, HH:mmA') : 'beginning'
+        const until = to ? to.format('MMM DD, HH:mmA') : 'now'
+
+        return `${start} – ${until}`
     })
+
+    /** The selected timeframe as query terms: it filters the whole buffer, not the page. */
+    const timeframeQuery = computed(() => {
+        const terms: string[] = []
+
+        if (datepicker.value.from > 0) {
+            terms.push(`ts >= ${datepicker.value.from * 1000}`)
+        }
+        if (datepicker.value.to > 0) {
+            terms.push(`ts <= ${datepicker.value.to * 1000}`)
+        }
+
+        return terms
+    })
+
+    /**
+     * The expression the backend evaluates: the user's query and the timeframe
+     * are one query, so a timeframe narrows the whole buffer instead of the rows
+     * on screen.
+     */
+    const effectiveQuery = computed(() => {
+        const query = breserQuery.value.trim()
+        const timeframe = timeframeQuery.value
+
+        if (timeframe.length === 0) {
+            return query
+        }
+
+        const terms = [...timeframe]
+        if (query.length > 0) {
+            // the user expression keeps its own precedence
+            terms.unshift(`(${query})`)
+        }
+
+        return terms.join(' and ')
+    })
+
+    const clearTimeframe = () => {
+        datepicker.value = { from: 0, to: 0 }
+    }
 
     const openLogDrawer = (row: Row, delta: number = 0) => {
         closeLogDrawer()
@@ -230,16 +260,6 @@ export const useMainStore = defineStore("main", () => {
         anotherTab.value = true
     });
 
-    const statusStr = computed(() => {
-        if (receiveStatus.value === 'paused') {
-            return `Paused at entry #${formatThousands(receiveCounters.value.LastDeliveredIdx + 1)} out of ${formatThousands(receiveCounters.value.MessageCount)
-                } (${formatThousands(receiveCounters.value.MessageCount - receiveCounters.value.LastDeliveredIdx - 1)} not seen)`
-        }
-        if (receiveStatus.value.includes('following')) {
-            return `Following real-time out of ${formatThousands(receiveCounters?.value.MessageCount)} entries`
-        }
-        return '-'
-    })
 
     const filterCorrelated = (row: Message) => {
         if (!row.correlation_id) {
@@ -298,39 +318,23 @@ export const useMainStore = defineStore("main", () => {
         correlationFilter.value = ""
     }
 
-    const changeReceiveStatus = async (status: ReceiveStatus) => {
-        switch (status) {
-            case 'following':
-                await client.resume()
-                receiveStatus.value = 'following';
-                if (demoMode.value) {
-                    demoStatus.value = 'started'
-                }
-                break;
-            case 'following_cursor':
-                await client.resumeFromCursor()
-                receiveStatus.value = 'following_cursor';
-                if (demoMode.value) {
-                    demoStatus.value = 'started'
-                }
-                break;
-            case 'paused':
-                await client.pause()
-                receiveStatus.value = 'paused';
-                if (demoMode.value) {
-                    demoStatus.value = 'stopped'
-                }
-                break;
+    /**
+     * Pausing stops the view from following: the rows stay, new records are not
+     * re-read. Resuming reads the newest window again.
+     */
+    const changeReceiveStatus = async (status: "following" | "paused") => {
+        receiveStatus.value = status
+        following.value = status === "following"
+
+        if (demoMode.value) {
+            demoStatus.value = status === "following" ? 'started' : 'stopped'
+        }
+
+        if (status === 'following') {
+            await loadPage('replace')
         }
     }
 
-    const clearAllRows = () => {
-        rows.value = []
-        facets.value = {}
-        rowsIds.value = {}
-        useFilterStore().reset()
-
-    }
 
     const clearRowIds = () => {
         rowsIds.value = {}
@@ -378,27 +382,13 @@ export const useMainStore = defineStore("main", () => {
 
         // Everything else (query, facet selection, ordering, paging) already
         // happened in the process: this only narrows the window the user sees.
-        let response = rows.value.filter(m => {
-            let unixMessageTime = m.msg.ts / 1000
-            if (datepicker.value.from > 0 && unixMessageTime < datepicker.value.from) {
-                return false
-            }
-
-            if (datepicker.value.to > 0 && unixMessageTime > datepicker.value.to) {
-                return false
-            }
-            return true
-        }).filter((r) => {
+        let response = rows.value.filter((r) => {
             if (correlationFilter.value && correlationFilter.value != r.msg.correlation_id) {
                 return false;
             }
 
             let ret = true
             if (filters.length > 0) {
-                if (filters.includes('starred') && !r.starred) return false
-                if (filters.includes('read') && !r.opened) return false
-                if (filters.includes('unread') && r.opened) return false
-
                 if (originFilter) {
                     if (fileOriginFilter && r.msg.origin?.file && filters.includes('origin_file_' + r.msg.origin?.file)) {
                         ret = true
@@ -555,7 +545,7 @@ export const useMainStore = defineStore("main", () => {
         breserQueryError.value = ""
 
         const query: RecordsQuery = {
-            query: breserQuery.value,
+            query: effectiveQuery.value,
             facets: selectedFacetValues(),
             limit: DEFAULT_LIMIT,
             scan: DEFAULT_SCAN,
@@ -646,12 +636,10 @@ export const useMainStore = defineStore("main", () => {
         demoStatus,
         demoContent,
         status,
-        statusStr,
 
         getUpdate,
 
         receiveStatus,
-        receiveCounters,
         changeReceiveStatus,
 
         initSettings,
@@ -663,7 +651,6 @@ export const useMainStore = defineStore("main", () => {
 
         stickedToBottom,
 
-        clearAllRows,
         resetAllFiltersAndFacets,
         filterCorrelated,
         filterCorrelatedId,
@@ -706,6 +693,9 @@ export const useMainStore = defineStore("main", () => {
         facetSort,
 
         datepicker,
-        datepickerLabel
+        datepickerLabel,
+        timeframeActive,
+        clearTimeframe,
+        effectiveQuery
     };
 });

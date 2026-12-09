@@ -157,16 +157,4 @@ describe("api client", () => {
         expect(res.body).toBe("forbidden")
     })
 
-    it("builds the follow/pause status requests", async () => {
-        const fetchMock = mockFetch(() => jsonResponse({}))
-
-        await api.client.resume()
-        await api.client.resumeFromCursor()
-        await api.client.pause()
-
-        const urls = fetchMock.mock.calls.map(c => c[0])
-        expect(urls[0]).toContain("api/client/set-status?status=following")
-        expect(urls[1]).toContain("status=following&from_cursor=true")
-        expect(urls[2]).toContain("status=stopped")
-    })
 })
