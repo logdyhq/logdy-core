@@ -163,3 +163,21 @@ describe("parseJsonSafe", () => {
         expect(parseJsonSafe(null)).toBeUndefined()
     })
 })
+
+describe("runColumnHandler", () => {
+    it("renders the cell the Logdy process sent", () => {
+        const col = column("Level", () => {
+            throw new Error("the handler must not run when the server rendered the cell")
+        })
+
+        const messageWithCells = msg({ columns: { [col.id]: { text: "SERVER", isJson: false } } })
+
+        expect(runColumnHandler(col, messageWithCells)).toEqual({ text: "SERVER", isJson: false })
+    })
+
+    it("falls back to the handler when the message has no rendered cells", () => {
+        const col = column("Level", (m: Message) => ({ text: String((m.json_content as Record<string, unknown>).level) }))
+
+        expect(runColumnHandler(col, msg())).toEqual({ text: "info" })
+    })
+})
