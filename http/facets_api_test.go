@@ -209,3 +209,71 @@ func TestRecordsBeforeSeqHonoursTheScanCap(t *testing.T) {
 	assert.Equal(t, 3, body.Scanned, "the scan cap bounds how far back the read looks")
 	assert.True(t, body.HasMoreBefore)
 }
+
+func TestFacetSelectionFiltersRecords(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, "limit=100&facets=1&facet=Level:error&order=desc")
+
+	require.Len(t, body.Items, 10)
+	for _, item := range body.Items {
+		assert.Contains(t, string(item.JSON), `"level":"error"`)
+	}
+
+	// the counts describe the selection, so the unselected level disappears
+	assert.Equal(t, map[string]int{"error": 10}, facetCount(body, "Level"))
+}
+
+func TestFacetSelectionAcceptsSeveralValuesOfOneFacet(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	// two values of the same facet mean "either"
+	_, body := f.records(t, "limit=100&facets=1&facet=Level:error&facet=Level:info&order=desc")
+
+	assert.Len(t, body.Items, 20)
+}
+
+func TestFacetSelectionIntersectsDifferentFacets(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	// error = even i; web = i%4 >= 2, so i = 2, 6, 10, 14, 18 match
+	_, body := f.records(t, "limit=100&facets=1&facet=Level:error&facet=Service:web&order=desc")
+
+	require.Len(t, body.Items, 5)
+	for _, item := range body.Items {
+		assert.Contains(t, string(item.JSON), `"level":"error"`)
+		assert.Contains(t, string(item.JSON), `"service":"web"`)
+	}
+}
+
+func TestFacetSelectionCombinesNamesWithAnd(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	// service is api for i%4 < 2 and error for even i, so i=0,4,8,12,16 match
+	_, body := f.records(t, "limit=100&facet=Level:error&facet=Service:api&order=desc")
+
+	require.Len(t, body.Items, 5)
+	for _, item := range body.Items {
+		assert.Contains(t, string(item.JSON), `"level":"error"`)
+		assert.Contains(t, string(item.JSON), `"service":"api"`)
+	}
+}
+
+func TestFacetSelectionCombinesWithTheQuery(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, `limit=100&facets=1&facet=Service:web&order=desc&q=n >= 10`)
+
+	require.NotEmpty(t, body.Items)
+	for _, item := range body.Items {
+		assert.Contains(t, string(item.JSON), `"service":"web"`)
+	}
+}
+
+func TestFacetSelectionIsIgnoredWhenMalformed(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, "limit=100&facet=nonsense&facet=:value&order=desc")
+
+	assert.Len(t, body.Items, 20, "a malformed selection must not filter everything out")
+}

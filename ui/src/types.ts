@@ -17,6 +17,12 @@ export type Message = {
      */
     id: string,
     /**
+     * Monotonic sequence number assigned by the Logdy process when the message
+     * entered its buffer. It is the cursor the UI pages with, and like the
+     * backend's seq it never repeats and never goes backwards.
+     */
+    seq?: number,
+    /**
      * Whether a log was produced as STDOUT (=1) or STDERR (=2)
      */
     log_type: number,

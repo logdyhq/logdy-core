@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { StyleValue, computed, onMounted, ref, watch } from 'vue';
-import { Row, Facet, Message, Column, Settings, StoredMessage } from "./types"
+import { Column, Settings } from "./types"
 import { Layout } from "./config"
 import { storageLayout } from "./storage"
-import { background, logStorage } from "./log_storage"
 import Drawer from "./components/Drawer.vue"
 import SettingsDrawer from "./components/SettingsDrawer.vue"
 import FacetComponent from "./components/Facet.vue"
@@ -26,26 +25,25 @@ import FilterIcon from "./components/icon/Filter.vue"
 import ExportLogs from "./components/ExportLogs.vue"
 import ContextMenu from "./components/ContextMenu.vue";
 import { useMainStore, InitSettings } from './store';
-import { useFilterStore } from "./stores/filter";
 import { startDragging, endDragging, startColumnDragging } from './dragging';
 import * as demo from "./demo";
 import { initKeyEventListeners } from "./key_events"
 import loadAnalytics from './analytics';
 import { client } from "./api"
+import { HttpDataSource } from "./data"
+import { DemoDataSource } from "./demo-data-source"
 import TopBar from "./components/TopBar.vue"
 import Close from './components/icon/Close.vue';
 import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
 import { useNotificationBarStore } from './stores/notificationBar';
 import { hashStringToRgb, pageTitle } from './utils';
-import { applyMiddlewares, buildRowContent } from "./rows"
 
 // the search bar runs Breser, so its help link points at the query language
 // chapter of the Logdy docs
 const BRESER_DOCS_URL = "https://logdy.dev/docs/breser/quick-start"
 
 const store = useMainStore()
-const storeFilter = useFilterStore()
 
 const table = ref<HTMLElement>()
 
@@ -69,202 +67,10 @@ const toggleLeftCol = () => {
   leftColHidden.value = !leftColHidden.value
 }
 
-const addToFacet = (f: Facet) => {
-  if (!store.facets[f.name]) {
-    store.facets[f.name] = {
-      items: [],
-      toggled: true,
-      name: f.name
-    }
-  }
-  let idx = store.facets[f.name].items.findIndex(v => v.label === f.value)
-  if (idx < 0) {
-    store.facets[f.name].items.push({
-      count: 0,
-      selected: false,
-      label: f.value
-    })
-    idx = store.facets[f.name].items.length - 1
-  }
-  store.facets[f.name].items[idx].count++
-}
-
-const removeFromFacet = (r: Row) => {
-  r.facets.forEach(f => {
-    let idx = store.facets[f.name].items.findIndex(v => v.label === f.value)
-    store.facets[f.name].items[idx].count--
-    if (store.facets[f.name].items[idx].count <= 0) {
-      store.facets[f.name].items.splice(idx, 1)
-    }
-  })
-}
-
-const tryAddMessage = (msgs: Message[], settings: Settings): Message[] => {
-  try {
-    // the process applies these when it can; without a backend (demo mode) or
-    // against one that predates the flag, the browser does it
-    let mm = applyMiddlewares(msgs, settings.middlewares, store.initSettings?.middlewaresApplied)
-    store.refeshFilterCorrelated()
-    if (msgs) {
-      return addMessages(mm)
-    }
-  } catch (e) {
-    // todo: messages that cannot be processed should land in DLQ or some kind of buffer
-    console.error("Could not process message", e)
-    return []
-  }
-
-  return []
-}
-
-const addMessages = (msgs: Message[]): Message[] => {
-  //filter rows that are already present
-  msgs = msgs.filter(msg => {
-    // remove messags that are older than the first message in a table
-    if (store.rows.length > 0 && msg.ts < store.rows[0].msg.ts) {
-      return false
-    }
-    if (!store.rowsIds[msg.id]) {
-      return true
-    }
-    return false
-  })
-  let spaceTaken = store.rows.length
-  let spaceTotal = store.layout.settings.maxMessages
-  let spaceAvail = spaceTotal - spaceTaken // space left
-  let spaceNeeded = msgs.length
-  // is there a space to fit all items?
-  // if not, how much space is needed?
-  if (spaceNeeded > 0 && spaceNeeded > spaceAvail) {
-    // if space needed > msgs length, then cut msgs and clear space fully
-    if (spaceNeeded > spaceTotal) {
-      msgs = msgs.splice(msgs.length - spaceTotal)
-      removeMessage(spaceTotal)
-    } else {
-      // if space needed <= msgs length, then free space up to needed point
-      removeMessage(spaceNeeded - spaceAvail)
-    }
-  }
-
-  if (msgs.length === 0) {
-    return []
-  }
-
-  let toAdd: Row[] = []
-  msgs.forEach(m => {
-    const { cells, fields, facets: rowFacets, correlationId } = buildRowContent(
-      store.layout.columns,
-      m,
-      store.layout.settings.correlationIdField,
-    )
-
-    // the correlation id is resolved by column name, so hiding a column cannot
-    // shift it onto a different value anymore (#113)
-    if (!m.correlation_id && correlationId) {
-      m.correlation_id = correlationId
-    }
-
-    rowFacets.forEach(addToFacet)
-
-    store.rowsIds[m.id] = true
-    toAdd.push({
-      id: m.id,
-      orderKey: m.order_key || 0,
-      msg: m,
-      cells,
-      fields,
-      facets: rowFacets
-    })
-  })
-
-  store.rows.push(...toAdd)
-
-  if ((toAdd[0] as any).orderKey) {
-    store.rows.sort((a, b) => { return (a.orderKey || 0) >= (b.orderKey || 0) ? 1 : -1 })
-  }
-
-  setTimeout(() => {
-    if (store.stickedToBottom) {
-      stickToBottom()
-    }
-  }, 10)
-
-  return msgs
-}
-
 const shouldStickToBottom = () => {
   return table.value && (table.value.scrollTop + table.value.offsetHeight + 20) >= table.value.scrollHeight
 }
 
-const removeMessage = (count: number = 1): string[] => {
-  let ids = []
-  for (let i = 0; i < count; i++) {
-    if (!store.rows[i]) {
-      continue
-    }
-    delete store.rowsIds[store.rows[i].id]
-    if (store.rows[i].opened) {
-      storeFilter.changeFilter('read', -1)
-    } else {
-      storeFilter.changeFilter('unread', -1)
-    }
-    store.rows[i].starred && storeFilter.changeFilter('starred', -1)
-    ids.push(store.rows[i].id)
-    removeFromFacet(store.rows[i])
-    background(logStorage.removeFirst())
-  }
-  store.rows.splice(0, count)
-
-  return ids
-}
-
-const loadStorage = async () => {
-  let msgs = await logStorage.load()
-  storeFilter.reset()
-  tryAddMessage(msgs.map(sm => {
-    return sm.message
-  }), store.layout.settings)
-
-  let msgId: Record<string, StoredMessage> = {}
-  msgs.forEach(m => {
-    msgId[m.message.id] = m
-  })
-
-  store.rows.forEach((r, k) => {
-    let stored = msgId[r.id]
-    if (!stored) {
-      return
-    }
-
-    store.rows[k].starred = stored.starred
-    stored.starred && storeFilter.changeFilter('starred', 1)
-    if (stored.opened) storeFilter.changeFilter('read', 1)
-    else storeFilter.changeFilter('unread', 1);
-
-    if (stored.message.origin?.file) {
-      storeFilter.changeFilter('origin_file_' + stored.message.origin.file, 1)
-    }
-    else if (stored.message.origin?.port) {
-      storeFilter.changeFilter('origin_port_' + stored.message.origin.port, 1)
-    }
-    else if (stored.message.origin?.container) {
-      storeFilter.changeFilter('origin_container_' + stored.message.origin.container, 1)
-    } else {
-      storeFilter.changeFilter('origin_na', 1)
-    }
-
-    store.rows[k].opened = stored.opened
-
-    delete msgId[r.id]
-  })
-
-  const staleIds = Object.keys(msgId)
-  if (staleIds.length > 0) {
-    // messages that are no longer rendered (dropped by middlewares or trimmed)
-    // should not be restored on the next page load
-    background(logStorage.removeMany(staleIds))
-  }
-}
 
 const loadConfig = (load?: Layout) => {
 
@@ -337,7 +143,8 @@ const render = async () => {
   store.clearRowIds()
   store.facets = {}
   loadColumnsFromLayout()
-  await loadStorage()
+  // the process owns the buffer: the table shows a window it produced
+  await store.loadPage()
 }
 
 const connectToWs = () => {
@@ -390,20 +197,9 @@ const connectToWs = () => {
         store.receiveCounters.LastDeliveredIdx = (m as any).client.last_delivered_id_idx
         break
       case "log_bulk":
-        let msgs = tryAddMessage(m.messages, store.layout.settings);
-        storeFilter.changeFilter('unread', msgs.length);
-        msgs.forEach(msg => {
-          background(logStorage.add({ id: msg.id, message: msg }, msg.id))
-          if (msg.origin?.file) {
-            storeFilter.changeFilter('origin_file_' + msg.origin.file, 1)
-          }
-          if (msg.origin?.port) {
-            storeFilter.changeFilter('origin_port_' + msg.origin.port, 1)
-          }
-          if (msg.origin?.container) {
-            storeFilter.changeFilter('origin_container_' + msg.origin.container, 1)
-          }
-        })
+        // The UI keeps no rows of its own: new records are re-read through the
+        // same query, so they obey the active filter and facet selection.
+        store.markNewData()
         break
       default:
         console.error(m)
@@ -413,70 +209,46 @@ const connectToWs = () => {
   }
 }
 
+let demoSource: DemoDataSource | null = null
+
 const loadDemoMode = () => {
   store.status = 'connected'
+
+  demoSource = new DemoDataSource(
+    () => store.layout.columns,
+    () => store.layout.settings.correlationIdField,
+    () => store.layout.settings.middlewares,
+  )
+  demoSource.add(200, store.demoContent === 'json')
+  store.setDataSource(demoSource)
+
   const numPerSec = 2
   renderDemoMode()
 
   setInterval(() => {
-    if (store.demoStatus === 'stopped') {
+    if (store.demoStatus === 'stopped' || !demoSource) {
       return
     }
-    addDemoData()
+    demoSource.add(1, store.demoContent === 'json')
+    store.markNewData()
   }, (1 / numPerSec) * 1000)
+}
+
+/** The demo bar buttons add records to the local source, then re-read. */
+const addDemoData = (count: number = 1) => {
+  if (!demoSource) {
+    return
+  }
+  demoSource.add(count, store.demoContent === 'json')
+  void store.loadPage()
 }
 
 const renderDemoMode = () => {
   store.layout = demo.getLayout(store.demoContent === 'json')
   store.layout.processMiddlewareHandlers()
-  store.clearAllRows()
   void render()
 }
 
-const addDemoData = (count: number = 1) => {
-  let isJson = store.demoContent === 'json'
-
-  while (count--) {
-    let rand = Math.random()
-    let origin = {
-      port: "",
-      file: "",
-      api_source: ""
-    }
-
-    if (rand <= 0.1) {
-      storeFilter.changeFilter('origin_na', 1)
-    }
-    if (rand > 0.1 && rand <= 0.25) {
-      origin.file = "foo/bar.log"
-      storeFilter.changeFilter('origin_file_' + origin.file, 1)
-    }
-    if (rand > 0.25 && rand <= 0.5) {
-      origin.port = "8999"
-      storeFilter.changeFilter('origin_port_' + origin.port, 1)
-    }
-    if (rand > 0.5 && rand <= 0.75) {
-      origin.file = "foo.log"
-      storeFilter.changeFilter('origin_file_' + origin.file, 1)
-    }
-    if (rand > 0.75) {
-      origin.port = "8123"
-      storeFilter.changeFilter('origin_port_' + origin.port, 1)
-    }
-    let data = demo.generateData(isJson)
-    tryAddMessage([{
-      id: new Date().getTime().toString() + Math.random(),
-      content: isJson ? JSON.stringify(data) : data as string,
-      is_json: isJson,
-      log_type: 0,
-      json_content: isJson ? data : null,
-      origin,
-      ts: new Date().getTime(),
-    }], store.layout.settings)
-    storeFilter.changeFilter('unread', 1);
-
-  }
-}
 
 const updateSearchbar = () => {
   store.searchbar = searchbar.value
@@ -506,16 +278,13 @@ const hideColumn = (col: Column) => {
 }
 
 onMounted(async () => {
-  // themeHandler.loadTheme()
-  // buffered logs live in IndexedDB now; init() also migrates anything that
-  // older versions left behind in localStorage
-  await logStorage.init()
-
   if (store.demoMode) {
     loadDemoMode()
     loadAnalytics(true)
     await render()
   } else {
+    // from here on the table is a view over the process buffer
+    store.setDataSource(new HttpDataSource(window.fetch.bind(window)))
     await initWs()
   }
 
@@ -528,7 +297,16 @@ onMounted(async () => {
     } else {
       store.stickedToBottom = true
     }
+
+    // reaching the top asks the process for the window before this one
+    if (table.value && table.value.scrollTop <= 8 && !store.loading) {
+      void store.loadOlder()
+    }
   })
+
+  // a new query or a facet selection is a new window, not a local filter
+  watch(() => store.searchbar, () => { void store.loadPage() })
+  watch(() => store.facetSelectionSignature, () => { void store.loadPage() })
 })
 
 const postAuth = () => {
@@ -654,7 +432,7 @@ const updateSampleLine = () => {
           </div>
           <template v-if="!leftColHidden">
             <div class="counter">
-              <span>{{ store.displayRows.length }} out of {{ store.rows.length }} logs</span>
+              <span>{{ store.displayRows.length }} shown · {{ store.page?.scanned ?? 0 }} scanned</span>
               <br />
               <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
                 messages</button>

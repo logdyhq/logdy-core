@@ -1,0 +1,215 @@
+import type { Message } from "./types"
+
+/**
+ * One page of records as the backend sees them.
+ *
+ * The UI keeps no buffer of its own: every render is a window the backend
+ * produced for the current query, with facets counted over the records that
+ * query matched. Paging is explicit (before/after a sequence number), so a
+ * window never grows without bound.
+ */
+export type RecordsPage = {
+    items: Message[]
+    /** Facet values by facet name, already sorted by count. */
+    facets: Record<string, FacetCount[]>
+    /** How many matching records the facet counts cover. */
+    facetRecords: number
+    /** Oldest and newest buffered sequence numbers, for paging decisions. */
+    firstSeq: number
+    lastSeq: number
+    hasMoreBefore: boolean
+    hasMoreAfter: boolean
+    scanned: number
+    truncated: boolean
+}
+
+export type FacetCount = {
+    value: string
+    count: number
+}
+
+/** One selected facet value, e.g. level=error. */
+export type FacetSelection = Record<string, string[]>
+
+export type RecordsQuery = {
+    /** Breser expression, empty for "everything". */
+    query?: string
+    /** Facet selections, applied by the backend against its facet index. */
+    facets?: FacetSelection
+    limit?: number
+    /** Scan budget: how far back the backend looks for matches. */
+    scan?: number
+    /** Page backwards: the window ends before this sequence number. */
+    beforeSeq?: number
+    /** Page forwards: the window starts after this sequence number. */
+    afterSeq?: number
+    /** Newest first when true. */
+    descending?: boolean
+}
+
+/**
+ * Everything the UI needs to draw a table. Implemented by the HTTP client in
+ * normal use and by an in-browser generator for demo mode, so the UI code never
+ * branches on "is there a backend".
+ */
+export interface DataSource {
+    fetchPage(query: RecordsQuery): Promise<RecordsPage>
+    /** Sequence number to start following from. */
+    latestSeq(): Promise<number>
+}
+
+export const DEFAULT_LIMIT = 200
+// The scan budget the UI asks for. It matches the backend's MAX_SCAN_LIMIT so
+// facet counts and queries cover the whole buffer, not just its newest slice;
+// over 100k records a full scan takes ~130ms unfiltered, ~330ms filtered.
+export const DEFAULT_SCAN = 200_000
+
+const toSelection = (facets?: FacetSelection): [string, string][] => {
+    if (!facets) {
+        return []
+    }
+
+    const pairs: [string, string][] = []
+    for (const name of Object.keys(facets)) {
+        for (const value of facets[name]) {
+            pairs.push([name, value])
+        }
+    }
+
+    return pairs
+}
+
+const FALLBACK_PAGE: RecordsPage = {
+    items: [],
+    facets: {},
+    facetRecords: 0,
+    firstSeq: 0,
+    lastSeq: 0,
+    hasMoreBefore: false,
+    hasMoreAfter: false,
+    scanned: 0,
+    truncated: false,
+}
+
+/**
+ * Reads windows from the Logdy process.
+ *
+ * `clientFetch` is injected instead of using fetch directly so the store can be
+ * tested without a server, and so the demo build can swap in a generator.
+ */
+export class HttpDataSource implements DataSource {
+    constructor(private readonly clientFetch: typeof fetch) {}
+
+    async fetchPage(query: RecordsQuery): Promise<RecordsPage> {
+        const params = new URLSearchParams()
+
+        params.set("limit", String(query.limit ?? DEFAULT_LIMIT))
+        params.set("scan", String(query.scan ?? DEFAULT_SCAN))
+        params.set("facets", "1")
+        params.set("order", query.descending === false ? "asc" : "desc")
+        params.set("columns", "1")
+
+        if (query.query && query.query.trim().length > 0) {
+            params.set("q", query.query)
+        }
+
+        // Facet selections are filtered by the process against its facet index,
+        // not by the browser.
+        for (const [name, value] of toSelection(query.facets)) {
+            params.append("facet", `${name}:${value}`)
+        }
+        if (query.beforeSeq !== undefined && query.beforeSeq > 0) {
+            params.set("before_seq", String(query.beforeSeq))
+        } else if (query.afterSeq !== undefined && query.afterSeq > 0) {
+            params.set("after_seq", String(query.afterSeq))
+        }
+
+        const response = await this.clientFetch(`api/v1/records?${params.toString()}`)
+        if (!response.ok) {
+            const message = errorMessage(await response.text(), response.status)
+
+            if (response.status === 400) {
+                const kind = message.toLowerCase().includes("parsing errors") ? "parse" : "eval"
+                throw new QueryError(message, kind)
+            }
+
+            throw new Error(message)
+        }
+
+        const body = await response.json()
+
+        return toPage(body)
+    }
+
+    async latestSeq(): Promise<number> {
+        const response = await this.clientFetch("api/v1/meta")
+        if (!response.ok) {
+            return 0
+        }
+
+        const body = await response.json()
+        return Number(body.last_seq ?? 0)
+    }
+
+    /** The pairs `facet=` parameters are built from. */
+    static selectionPairs(facets?: FacetSelection): [string, string][] {
+        return toSelection(facets)
+    }
+}
+
+/**
+ * A query the backend rejected.
+ *
+ * `parse` means the expression does not parse (nothing can be shown); `eval`
+ * means it parses but failed while evaluating a record, where keeping the rows
+ * already on screen is better than blanking the table.
+ */
+export class QueryError extends Error {
+    constructor(message: string, readonly kind: "parse" | "eval") {
+        super(message)
+        this.name = "QueryError"
+    }
+}
+
+/**
+ * The API answers errors as {"error": "..."}; surfacing that string keeps the
+ * search bar readable instead of dumping JSON at the user.
+ */
+export const errorMessage = (body: string, status: number): string => {
+    try {
+        const parsed = JSON.parse(body)
+        if (parsed && typeof parsed.error === "string" && parsed.error.length > 0) {
+            return parsed.error
+        }
+    } catch {
+        // not JSON: fall through to the raw body
+    }
+
+    return body.trim().length > 0 ? body : `records request failed with ${status}`
+}
+
+/** Turns the API response into a page, tolerating an older backend's shape. */
+export const toPage = (body: any): RecordsPage => {
+    const items: Message[] = Array.isArray(body?.items) ? body.items : []
+
+    const facets: Record<string, FacetCount[]> = {}
+    for (const name of Object.keys(body?.facets ?? {})) {
+        facets[name] = (body.facets[name] ?? []).map((entry: any) => ({
+            value: String(entry.value),
+            count: Number(entry.count ?? 0),
+        }))
+    }
+
+    return {
+        ...FALLBACK_PAGE,
+        items,
+        facets,
+        facetRecords: Number(body?.facet_records ?? 0),
+        firstSeq: Number(body?.first_seq ?? 0),
+        lastSeq: Number(body?.last_seq ?? 0),
+        hasMoreBefore: Boolean(body?.has_more_before),
+        hasMoreAfter: Boolean(body?.has_more_after),
+        scanned: Number(body?.scanned ?? 0),
+        truncated: Boolean(body?.truncated),
+    }
+}

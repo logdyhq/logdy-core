@@ -11,17 +11,17 @@ export const waitForRows = async (page: Page, expected: number) => {
 /** The number of rows the UI is currently showing. */
 export const rowCount = async (page: Page): Promise<number> => {
     const text = await page.innerText("body")
-    const match = text.match(/(\d+) out of (\d+) logs/)
+    const match = text.match(/([\d,]+) shown/)
 
-    return match ? Number(match[1]) : -1
+    return match ? Number(match[1].replace(/,/g, "")) : -1
 }
 
-/** The total number of rows the UI holds. */
-export const totalCount = async (page: Page): Promise<number> => {
+/** How many records the backend examined for the current window. */
+export const scannedCount = async (page: Page): Promise<number> => {
     const text = await page.innerText("body")
-    const match = text.match(/(\d+) out of (\d+) logs/)
+    const match = text.match(/([\d,]+) scanned/)
 
-    return match ? Number(match[2]) : -1
+    return match ? Number(match[1].replace(/,/g, "")) : -1
 }
 
 /** Types a query into the search bar and presses Enter, like a user would. */

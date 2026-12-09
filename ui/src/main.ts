@@ -14,7 +14,12 @@ window.document.title = 'Logdy'
 
 themeHandler.initTheme();
 
-BreserInit()
+// The query engine is only needed when there is no process to ask: demo mode.
+if (new URLSearchParams(window.location.search).has("demo") ||
+    new URLSearchParams(window.location.search).has("demo_mode") ||
+    window.location.host.includes("demo.logdy.dev")) {
+    BreserInit()
+}
 
 createApp(App)
     .use(createPinia())

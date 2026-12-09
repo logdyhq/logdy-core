@@ -213,6 +213,28 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 
 		if isTruthy(query.Get("facets")) {
 			req.Facets = clients.FacetsFor
+			if req.Scan == 0 {
+				// Counting facets walks the window, so an unbounded request would walk
+				// the whole buffer on every poll.
+				req.Scan = DEFAULT_SCAN_LIMIT
+			}
+		}
+
+		// Facet selections filter on the values the layout produced, not on JSON
+		// fields, so they are applied against the facet index rather than as a
+		// query expression.
+		if selection := parseFacetSelection(query["facet"]); len(selection) > 0 {
+			base := req.Filter
+			req.Filter = func(msg models.Message) (bool, error) {
+				if base != nil {
+					ok, err := base(msg)
+					if err != nil || !ok {
+						return ok, err
+					}
+				}
+
+				return messageMatchesFacets(clients.FacetsFor(msg), selection), nil
+			}
 		}
 
 		result, err := clients.ReadWindow(req)
