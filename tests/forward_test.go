@@ -50,7 +50,7 @@ func TestLogdyE2E_Forward(t *testing.T) {
 	wgServer.Wait()
 
 	// Start logdy process
-	cmd := exec.Command("go", "run", "../.", "forward", port, "--ip", "127.0.0.1")
+	cmd := exec.Command(logdyBinary, "forward", port, "--ip", "127.0.0.1")
 
 	// Get stdin pipe
 	stdin, err := cmd.StdinPipe()
@@ -98,7 +98,7 @@ func TestLogdyE2E_Forward(t *testing.T) {
 	select {
 	case <-done:
 		// Success - all messages received
-	case <-time.After(5 * time.Second):
+	case <-time.After(e2eTimeout):
 		t.Fatal("Timeout waiting for messages")
 	}
 

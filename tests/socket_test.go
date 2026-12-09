@@ -26,7 +26,7 @@ func TestLogdyE2E_Socket(t *testing.T) {
 	ports := freePorts(t, 3)
 
 	// Start logdy process with -t flag for stdout output
-	cmd := exec.Command("go", append([]string{"run", "../.", "socket", "-t", "--port", "0"}, ports...)...)
+	cmd := exec.Command(logdyBinary, append([]string{"socket", "-t", "--port", "0"}, ports...)...)
 	// Get stdout pipe for verifying messages
 	stdout, err := cmd.StdoutPipe()
 	assert.NoError(t, err)
@@ -105,13 +105,13 @@ func TestLogdyE2E_Socket(t *testing.T) {
 	select {
 	case <-done:
 		// Success - all messages sent
-	case <-time.After(5 * time.Second):
+	case <-time.After(e2eTimeout):
 		t.Fatal("Timeout waiting for messages to be sent")
 	}
 
 	// Collect received messages
 	var msgReceived []string
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(e2eTimeout)
 
 	for len(msgReceived) < 3 {
 		select {

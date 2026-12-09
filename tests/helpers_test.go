@@ -4,9 +4,15 @@ import (
 	"fmt"
 	"net"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+// e2eTimeout bounds every wait in this suite. It is deliberately generous:
+// these tests run a real binary on a shared CI runner, where a 5 second budget
+// that is fine locally is regularly too tight.
+const e2eTimeout = 20 * time.Second
 
 // freePort reserves an ephemeral TCP port and releases it, returning the number
 // as a string. Tests used to hardcode 8475-8477, which made them fail when a

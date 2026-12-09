@@ -15,7 +15,7 @@ import (
 func runCmd(cmds []string, t *testing.T) {
 	// Start logdy process in stdin mode with fallthrough enabled
 	// -t enables fallthrough so we can see the output
-	cmd := exec.Command("go", cmds...)
+	cmd := exec.Command(logdyBinary, cmds...)
 
 	// Set process group for clean shutdown
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
@@ -80,7 +80,7 @@ func runCmd(cmds []string, t *testing.T) {
 
 	// Collect output with timeout
 	receivedLines := make([]string, 0)
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(e2eTimeout)
 
 	go func() {
 		for i := 0; i < len(testLines); i++ {
@@ -118,7 +118,7 @@ func runCmd(cmds []string, t *testing.T) {
 	select {
 	case <-waitChan:
 		// Process exited
-	case <-time.After(2 * time.Second):
+	case <-time.After(e2eTimeout):
 		// Force kill if it didn't exit cleanly
 		cmd.Process.Kill()
 		cmd.Wait()
@@ -132,9 +132,9 @@ func runCmd(cmds []string, t *testing.T) {
 }
 
 func TestLogdyE2E_NoCommand(t *testing.T) {
-	runCmd([]string{"run", "../.", "-t", "--port", "0"}, t)
+	runCmd([]string{"-t", "--port", "0"}, t)
 }
 
 func TestLogdyE2E_StdinCommand(t *testing.T) {
-	runCmd([]string{"run", "../.", "stdin", "-t", "--port", "0"}, t)
+	runCmd([]string{"stdin", "-t", "--port", "0"}, t)
 }

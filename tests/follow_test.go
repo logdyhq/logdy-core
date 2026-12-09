@@ -69,7 +69,7 @@ func TestLogdyE2E_FollowFullRead(t *testing.T) {
 	}()
 
 	// Start logdy process in follow mode with full-read and fallthrough enabled
-	cmd := exec.Command("go", "run", "../.", "follow", "--full-read", "-t", pipeName, "--port", "0")
+	cmd := exec.Command(logdyBinary, "follow", "--full-read", "-t", pipeName, "--port", "0")
 
 	// Get stdout pipe
 	stdout, err := cmd.StdoutPipe()
@@ -93,7 +93,7 @@ func TestLogdyE2E_FollowFullRead(t *testing.T) {
 	select {
 	case pipeWriter = <-pipeWriterChan:
 		defer pipeWriter.Close()
-	case <-time.After(5 * time.Second):
+	case <-time.After(e2eTimeout):
 		t.Fatal("Timeout waiting for pipe writer")
 	}
 
@@ -117,7 +117,7 @@ func TestLogdyE2E_FollowFullRead(t *testing.T) {
 	// Collect output with timeout
 	receivedLines := make([]string, 0)
 	expectedLines := 4
-	timeout := time.After(5 * time.Second)
+	timeout := time.After(e2eTimeout)
 
 	for i := 0; i < expectedLines; i++ {
 		select {
