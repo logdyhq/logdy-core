@@ -44,6 +44,12 @@ export type Message = {
      */
     order_key?: number,
     /**
+     * Column values rendered by the Logdy process, keyed by column id. When a
+     * message carries them the UI renders these instead of running the column
+     * handlers itself, so there is one implementation of the layout.
+     */
+    columns?: { [columnId: string]: CellHandlerWithError },
+    /**
      * Specifies the origin of the message
      */
     origin?: {

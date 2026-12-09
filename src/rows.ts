@@ -7,6 +7,14 @@ import { uniqueFacets } from "./facets"
  * should mark its own cell as errored instead of dropping the whole log line.
  */
 export const runColumnHandler = (column: Column, msg: Message): CellHandlerWithError => {
+    // The Logdy process compiles the layout columns and sends the rendered cell
+    // with every message. When it did, render that: running the handler here as
+    // well would be a second implementation of the same layout.
+    const rendered = msg.columns?.[column.id]
+    if (rendered) {
+        return rendered
+    }
+
     try {
         const handler = column.handler!(msg)
 
