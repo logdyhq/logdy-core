@@ -1,7 +1,7 @@
-import { describe, it, expect } from "vitest"
-import { buildRowContent, runColumnHandler } from "./rows"
+import { describe, it, expect, vi } from "vitest"
+import { applyMiddlewares, buildRowContent, runColumnHandler } from "./rows"
 import { parseJsonSafe } from "./utils"
-import type { CellHandler, CellHandlerWithError, Column, Message } from "./types"
+import type { CellHandler, CellHandlerWithError, Column, Message, Middleware } from "./types"
 
 const msg = (overrides: Partial<Message> = {}): Message => ({
     id: "m1",
@@ -179,5 +179,61 @@ describe("runColumnHandler", () => {
         const col = column("Level", (m: Message) => ({ text: String((m.json_content as Record<string, unknown>).level) }))
 
         expect(runColumnHandler(col, msg())).toEqual({ text: "info" })
+    })
+})
+
+describe("rendered cells from the process", () => {
+    it("uses the cell the Logdy process rendered", () => {
+        const columns = columnsOf({ level: 1 })
+        const handler = vi.fn(() => ({ text: "FROM_BROWSER" }))
+        columns[0].handler = handler
+
+        // the process keys its rendered cells by column id
+        const message = { ...msg(), columns: { [columns[0].id]: { text: "FROM_SERVER" } } }
+        const row = buildRowContent(columns, message)
+
+        expect(row.cells[0].text).toBe("FROM_SERVER")
+        expect(handler).not.toHaveBeenCalled()
+    })
+
+    it("runs the handler in the browser when there is no rendered cell", () => {
+        const columns = columnsOf({ level: 1 })
+        const handler = vi.fn(() => ({ text: "FROM_BROWSER" }))
+        columns[0].handler = handler
+
+        const row = buildRowContent(columns, msg())
+
+        expect(row.cells[0].text).toBe("FROM_BROWSER")
+        expect(handler).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe("applyMiddlewares", () => {
+    const middleware = (handler: (line: Message) => Message | void) => ({ id: "m", name: "M", handler } as Middleware)
+
+    it("does nothing when the process already applied them", () => {
+        const handler = vi.fn((line: Message) => line)
+
+        const result = applyMiddlewares([msg()], [middleware(handler)], true)
+
+        expect(result).toHaveLength(1)
+        expect(handler).not.toHaveBeenCalled()
+    })
+
+    it("applies them in the browser without a backend", () => {
+        const result = applyMiddlewares(
+            [msg()],
+            [middleware(line => ({ ...line, content: "MW:" + line.content }))],
+            undefined,
+        )
+
+        expect(result[0].content).toMatch(/^MW:\{/)
+        expect(result).toHaveLength(1)
+    })
+
+    it("drops a message when a middleware returns nothing", () => {
+        const result = applyMiddlewares([msg(), msg()], [middleware(() => undefined)], false)
+
+        expect(result).toHaveLength(0)
     })
 })

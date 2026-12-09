@@ -37,3 +37,25 @@ test.describe("demo mode on demo.logdy.dev", () => {
         await expect(page.locator(".search-error")).toHaveCount(0)
     })
 })
+
+// demo.logdy.dev has no Go process behind it: columns and middlewares have to
+// run in the browser. The string mode layout has a middleware that turns the
+// piped line into JSON, and a middleware that throws would drop the row, so a
+// populated table proves the client-side path ran without a backend.
+test.describe("without a backend", () => {
+    test("runs the layout middleware in the browser", async ({ page }) => {
+        const pageErrors: string[] = []
+        page.on("pageerror", error => pageErrors.push(error.message))
+
+        await page.goto("/?demo")
+        await expect.poll(() => rowCount(page), { timeout: 30_000 }).toBeGreaterThan(0)
+
+        await page.getByRole("button", { name: "Produce string" }).click()
+
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(0)
+
+        const body = await page.innerText("body")
+        expect(body).toMatch(/\d+ out of \d+ logs/)
+        expect(pageErrors).toHaveLength(0)
+    })
+})
