@@ -1,8 +1,10 @@
 name: Docker Publish (GHCR)
 
+# Publishing is a release action: it runs when a version tag is pushed, or by
+# hand. A merge to main used to publish `main`/`sha-*` images too, which made
+# every merge a release step and left users pulling an untagged snapshot.
 on:
   push:
-    branches: [ main ]
     tags:
       - "v*"
   workflow_dispatch:
@@ -42,7 +44,6 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch
             type=ref,event=tag
             type=sha,prefix=sha-
           flavor: |

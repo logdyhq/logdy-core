@@ -39,7 +39,7 @@ func handleCheckPass(uiPass string) func(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func handleStatus(config *Config) func(w http.ResponseWriter, r *http.Request) {
+func handleStatus(config *Config, clients *ClientsStruct) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
 
 		utils.Logger.Debug("/api/status")
@@ -63,12 +63,13 @@ func handleStatus(config *Config) func(w http.ResponseWriter, r *http.Request) {
 			BaseMessage: models.BaseMessage{
 				MessageType: models.MessageTypeInit,
 			},
-			AnalyticsEnabled: !config.AnalyticsDisabled,
-			AuthRequired:     config.UiPass != "",
-			ConfigStr:        configStr,
-			ApiPrefix:        config.HttpPathPrefix,
-			UiTitle:          config.UiTitle,
-			UpdateVersion:    newVersion,
+			AnalyticsEnabled:   !config.AnalyticsDisabled,
+			AuthRequired:       config.UiPass != "",
+			ConfigStr:          configStr,
+			MiddlewaresApplied: clients.ColumnsLoader().Current().HasMiddlewares(),
+			ApiPrefix:          config.HttpPathPrefix,
+			UiTitle:            config.UiTitle,
+			UpdateVersion:      newVersion,
 		})
 
 		w.Header().Add("content-type", "application/json")

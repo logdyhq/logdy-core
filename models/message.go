@@ -35,6 +35,10 @@ type Message struct {
 	IsJson      bool            `json:"is_json"`
 	Ts          int64           `json:"ts"`
 	Origin      *MessageOrigin  `json:"origin"`
+	// Columns are the layout columns rendered for this message, keyed by column
+	// id. They are computed when the message is delivered to a client; the buffer
+	// keeps the raw message only, so rendering never inflates the memory budget.
+	Columns map[string]Cell `json:"columns,omitempty"`
 }
 
 type MessageBulk struct {
@@ -70,10 +74,13 @@ type LogdyVersionUpdateResponse struct {
 
 type InitMessage struct {
 	BaseMessage
-	AnalyticsEnabled bool                       `json:"analyticsEnabled"`
-	AuthRequired     bool                       `json:"authRequired"`
-	ConfigStr        string                     `json:"configStr"`
-	ApiPrefix        string                     `json:"apiPrefix"`
-	UiTitle          string                     `json:"uiTitle"`
-	UpdateVersion    LogdyVersionUpdateResponse `json:"updateVersion"`
+	AnalyticsEnabled bool   `json:"analyticsEnabled"`
+	AuthRequired     bool   `json:"authRequired"`
+	ConfigStr        string `json:"configStr"`
+	ApiPrefix        string `json:"apiPrefix"`
+	// MiddlewaresApplied tells the UI that the process already ran the layout's
+	// middlewares, so the browser must not run them a second time.
+	MiddlewaresApplied bool                       `json:"middlewaresApplied"`
+	UiTitle            string                     `json:"uiTitle"`
+	UpdateVersion      LogdyVersionUpdateResponse `json:"updateVersion"`
 }

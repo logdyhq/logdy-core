@@ -1,0 +1,496 @@
+package http
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/logdyhq/logdy-core/columns"
+	. "github.com/logdyhq/logdy-core/models"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+type readApiFixture struct {
+	clients *ClientsStruct
+	config  *Config
+	cols    *columns.Loader
+	ch      chan Message
+}
+
+func newReadApiFixture(t *testing.T, maxCount int64, maxBytes int64) *readApiFixture {
+	t.Helper()
+
+	t.Setenv("LOGDY_BUFFER_SIZE", "")
+
+	ch := make(chan Message, 4096)
+	clients := NewClientsWithBuffer(ch, maxCount, maxBytes)
+
+	return &readApiFixture{
+		clients: clients,
+		cols:    columns.NewLoader(""),
+		ch:      ch,
+		config: &Config{
+			ServerIp:        "127.0.0.1",
+			MaxMessageCount: maxCount,
+			BufferBytes:     maxBytes,
+		},
+	}
+}
+
+// ingestJSON buffers n JSON records with alternating levels.
+func (f *readApiFixture) ingestJSON(t *testing.T, n int) {
+	t.Helper()
+
+	for i := 0; i < n; i++ {
+		level := "info"
+		if i%2 == 0 {
+			level = "error"
+		}
+		line := fmt.Sprintf(`{"level":%q,"n":%d}`, level, i)
+		f.ch <- Message{
+			Id:          strconv.Itoa(i),
+			Content:     line,
+			JsonContent: []byte(line),
+			IsJson:      true,
+			Mtype:       MessageTypeStdout,
+			Ts:          1700000000000 + int64(i),
+		}
+	}
+
+	waitForTotal(t, f.clients, uint64(n))
+}
+
+func (f *readApiFixture) ingestText(t *testing.T, n int) {
+	t.Helper()
+
+	for i := 0; i < n; i++ {
+		f.ch <- Message{Id: strconv.Itoa(i), Content: fmt.Sprintf("plain line %d", i)}
+	}
+
+	waitForTotal(t, f.clients, uint64(n))
+}
+
+func (f *readApiFixture) records(t *testing.T, query string) (*httptest.ResponseRecorder, recordsResponse) {
+	t.Helper()
+
+	// Parse and re-encode so tests can write readable queries (with quotes and
+	// spaces) instead of hand-escaped ones.
+	values, err := url.ParseQuery(query)
+	require.NoError(t, err)
+
+	handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/records?"+values.Encode(), nil)
+	recorder := httptest.NewRecorder()
+	handler(recorder, req)
+
+	var body recordsResponse
+	if recorder.Code == http.StatusOK {
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+	}
+
+	return recorder, body
+}
+
+func (f *readApiFixture) meta(t *testing.T) (*httptest.ResponseRecorder, metaResponse) {
+	t.Helper()
+
+	handler := readApiMiddleware(f.config, handleV1Meta(f.config, f.clients, f.cols))
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
+	recorder := httptest.NewRecorder()
+	handler(recorder, req)
+
+	var body metaResponse
+	if recorder.Code == http.StatusOK {
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+	}
+
+	return recorder, body
+}
+
+func seqs(items []recordItem) []uint64 {
+	out := make([]uint64, len(items))
+	for i, item := range items {
+		out[i] = item.Seq
+	}
+
+	return out
+}
+
+func TestV1MetaReportsWindowAndLimits(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 1<<20)
+	f.ingestJSON(t, 3)
+
+	recorder, body := f.meta(t)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.NotEmpty(t, body.Generation)
+	assert.Equal(t, uint64(1), body.FirstSeq)
+	assert.Equal(t, uint64(3), body.LastSeq)
+	assert.Equal(t, uint64(4), body.NextSeq)
+	assert.Equal(t, 3, body.Records)
+	assert.Greater(t, body.Bytes, int64(0))
+	assert.Equal(t, int64(1000), body.RecordsLimit)
+	assert.Equal(t, int64(1<<20), body.BytesLimit)
+	assert.Equal(t, uint64(0), body.DroppedTotal)
+	assert.Contains(t, body.Engine, "breser")
+}
+
+func TestV1RecordsTailByDefault(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 120)
+
+	recorder, body := f.records(t, "")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	require.Len(t, body.Items, DEFAULT_RECORDS_LIMIT)
+	assert.Equal(t, uint64(71), body.Items[0].Seq)
+	assert.Equal(t, uint64(120), body.Items[len(body.Items)-1].Seq)
+	assert.Equal(t, 50, body.Returned)
+	assert.Equal(t, 50, body.Scanned)
+	assert.False(t, body.Truncated)
+	assert.Equal(t, uint64(120), body.NextAfterSeq)
+	assert.NotEmpty(t, body.NextCursor)
+}
+
+func TestV1RecordsPagesForward(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 120)
+
+	recorder, body := f.records(t, "after_seq=100&limit=10")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Equal(t, []uint64{101, 102, 103, 104, 105, 106, 107, 108, 109, 110}, seqs(body.Items))
+	assert.Equal(t, uint64(0), body.Dropped)
+	assert.Equal(t, uint64(110), body.NextAfterSeq)
+
+	generation, seq, err := decodeCursor(body.NextCursor)
+	require.NoError(t, err)
+	assert.Equal(t, f.clients.Generation(), generation)
+	assert.Equal(t, uint64(110), seq)
+
+	// continuing with the returned cursor yields the next page
+	_, next := f.records(t, "cursor="+body.NextCursor+"&limit=10")
+	assert.Equal(t, []uint64{111, 112, 113, 114, 115, 116, 117, 118, 119, 120}, seqs(next.Items))
+}
+
+func TestV1RecordsReportsGap(t *testing.T) {
+	f := newReadApiFixture(t, 50, 0)
+	f.ingestJSON(t, 200)
+
+	recorder, body := f.records(t, "after_seq=10&limit=5")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	// 150 messages were evicted; the oldest retained one is seq 151.
+	assert.Equal(t, uint64(151), body.FirstSeq)
+	assert.Equal(t, uint64(200), body.LastSeq)
+	assert.Equal(t, uint64(140), body.Dropped)
+	assert.Equal(t, []uint64{151, 152, 153, 154, 155}, seqs(body.Items))
+}
+
+func TestV1RecordsRejectsStaleGeneration(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 5)
+
+	recorder, _ := f.records(t, "cursor=oldprocessrun:3")
+
+	require.Equal(t, http.StatusConflict, recorder.Code)
+
+	var body map[string]string
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+	assert.Equal(t, "process restarted", body["error"])
+	assert.Equal(t, f.clients.Generation(), body["generation"])
+}
+
+func TestV1RecordsRejectsBadPagingParameters(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 5)
+
+	for _, query := range []string{
+		"cursor=notacursor",
+		"after_seq=abc",
+		"around_seq=abc",
+		"limit=0",
+		"bytes=-1",
+		"scan=0",
+		"after_seq=1&around_seq=2",
+		"cursor=abc:1&after_seq=2",
+	} {
+		recorder, _ := f.records(t, query)
+		assert.Equal(t, http.StatusBadRequest, recorder.Code, "query %q should be rejected", query)
+	}
+}
+
+func TestV1RecordsAroundWindow(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 100)
+
+	recorder, body := f.records(t, "around_seq=50&before=2&after=2")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Equal(t, []uint64{48, 49, 50, 51, 52}, seqs(body.Items))
+}
+
+func TestV1RecordsQueryFiltersJSON(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 20)
+
+	recorder, body := f.records(t, `q=data.level == "error"&limit=100`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	require.Len(t, body.Items, 10)
+	for _, item := range body.Items {
+		assert.Contains(t, item.Content, `"level":"error"`)
+	}
+	// every record was examined, because the limit was not reached
+	assert.Equal(t, 20, body.Scanned)
+	assert.False(t, body.Truncated)
+}
+
+func TestV1RecordsQueryFiltersTextWithRaw(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestText(t, 6)
+	f.ch <- Message{Content: "segfault while parsing payload"}
+	waitForTotal(t, f.clients, 7)
+
+	recorder, body := f.records(t, `q=raw includes "segfault"`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	require.Len(t, body.Items, 1)
+	assert.Contains(t, body.Items[0].Content, "segfault")
+}
+
+func TestV1RecordsQueryErrorsAreClientErrors(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 5)
+
+	// syntax error
+	recorder, _ := f.records(t, `q=level ==`)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+
+	// runtime error: @length on a missing field
+	recorder, _ = f.records(t, `q=@length(data.nope) > 0`)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Contains(t, recorder.Body.String(), "error")
+}
+
+func TestV1RecordsByteCapBoundsThePage(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	line := strings.Repeat("a", 200)
+	for i := 0; i < 50; i++ {
+		f.ch <- Message{Id: strconv.Itoa(i), Content: line, JsonContent: []byte(`"` + line + `"`), IsJson: true}
+	}
+	waitForTotal(t, f.clients, 50)
+
+	recorder, body := f.records(t, "bytes=1024&limit=500")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Less(t, body.Returned, 50)
+	assert.True(t, body.Truncated)
+	for _, item := range body.Items {
+		assert.LessOrEqual(t, len(item.Content), 200)
+	}
+}
+
+func TestV1RecordsLimitIsClamped(t *testing.T) {
+	f := newReadApiFixture(t, 2000, 0)
+	f.ingestJSON(t, 1000)
+
+	recorder, body := f.records(t, "limit=99999")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Equal(t, MAX_RECORDS_LIMIT, body.Returned)
+}
+
+func TestV1RecordsScanCapAdvancesTheCursor(t *testing.T) {
+	f := newReadApiFixture(t, 2000, 0)
+	f.ingestJSON(t, 1000)
+
+	// nothing matches, so only the scan cap can stop the read
+	recorder, body := f.records(t, `after_seq=0&scan=100&q=data.level == "critical"`)
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Empty(t, body.Items)
+	assert.Equal(t, 100, body.Scanned)
+	assert.True(t, body.Truncated)
+	assert.Equal(t, uint64(100), body.NextAfterSeq)
+}
+
+func TestV1RecordsEmptyBuffer(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	recorder, body := f.records(t, "")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	assert.Empty(t, body.Items)
+	assert.Equal(t, 0, body.Returned)
+	assert.Empty(t, body.NextCursor)
+	assert.NotEmpty(t, body.Generation)
+}
+
+func TestV1RecordsRejectsNonGet(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/records", nil)
+	recorder := httptest.NewRecorder()
+	handler(recorder, req)
+
+	assert.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+}
+
+func TestV1RecordsIncludesJSONAndTimestamp(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.ingestJSON(t, 1)
+
+	_, body := f.records(t, "")
+	require.Len(t, body.Items, 1)
+
+	item := body.Items[0]
+	assert.Equal(t, int64(1700000000000), item.Ts)
+	assert.Equal(t, "2023-11-14T22:13:20Z", item.TsISO)
+	assert.JSONEq(t, `{"level":"error","n":0}`, string(item.JSON))
+	assert.Equal(t, 1, item.Mtype)
+}
+
+// writeLayout points the fixture at a temporary layout file with one column.
+func (f *readApiFixture) writeLayout(t *testing.T, tsHandler string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+
+	body, err := json.Marshal(map[string]any{
+		"name": "test layout",
+		"columns": []map[string]any{
+			{"id": "level", "name": "Level", "handlerTsCode": tsHandler},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+
+	f.cols = columns.NewLoader(path)
+}
+
+func TestV1RecordsRenderLayoutColumns(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.writeLayout(t, `(line: Message): CellHandler => ({ text: line.json_content.level.toUpperCase() })`)
+	f.ingestJSON(t, 4)
+
+	recorder, body := f.records(t, "")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	require.Len(t, body.Items, 4)
+	require.NotNil(t, body.Items[3].Columns)
+	// ingestJSON alternates: even indexes are errors, odd ones info
+	assert.Equal(t, "INFO", body.Items[3].Columns["level"].Text)
+	assert.Equal(t, "ERROR", body.Items[2].Columns["level"].Text)
+}
+
+func TestV1RecordsColumnsCanBeDisabled(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.writeLayout(t, `(line: Message): CellHandler => ({ text: "x" })`)
+	f.ingestJSON(t, 2)
+
+	_, body := f.records(t, "columns=0")
+	require.Len(t, body.Items, 2)
+	assert.Nil(t, body.Items[0].Columns)
+}
+
+func TestV1MetaListsLayoutColumns(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.writeLayout(t, `(line: Message): CellHandler => ({ text: "x" })`)
+
+	_, body := f.meta(t)
+
+	require.Len(t, body.Columns, 1)
+	assert.Equal(t, columns.Column{ID: "level", Name: "Level"}, body.Columns[0])
+	assert.Empty(t, body.ColumnsError)
+}
+
+func TestV1MetaReportsBrokenLayout(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+	require.NoError(t, os.WriteFile(path, []byte(`{"columns": [`), 0o644))
+	f.cols = columns.NewLoader(path)
+
+	_, body := f.meta(t)
+
+	assert.Empty(t, body.Columns)
+	assert.NotEmpty(t, body.ColumnsError)
+}
+
+func TestReadApiAuth(t *testing.T) {
+	t.Run("loopback without a key", func(t *testing.T) {
+		f := newReadApiFixture(t, 100, 0)
+		f.ingestJSON(t, 1)
+
+		recorder, _ := f.records(t, "")
+		assert.Equal(t, http.StatusOK, recorder.Code)
+	})
+
+	t.Run("non loopback without a key is refused", func(t *testing.T) {
+		f := newReadApiFixture(t, 100, 0)
+		f.config.ServerIp = "0.0.0.0"
+
+		handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/records", nil)
+		recorder := httptest.NewRecorder()
+		handler(recorder, req)
+
+		assert.Equal(t, http.StatusForbidden, recorder.Code)
+		assert.Contains(t, recorder.Body.String(), "--api-key")
+	})
+
+	t.Run("key configured", func(t *testing.T) {
+		f := newReadApiFixture(t, 100, 0)
+		f.ingestJSON(t, 1)
+		f.config.ApiKey = "s3cret"
+
+		handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
+
+		call := func(header string) int {
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/records", nil)
+			if header != "" {
+				req.Header.Set(API_KEY_HEADER_NAME, header)
+			}
+			recorder := httptest.NewRecorder()
+			handler(recorder, req)
+			return recorder.Code
+		}
+
+		assert.Equal(t, http.StatusUnauthorized, call(""))
+		assert.Equal(t, http.StatusUnauthorized, call("Bearer wrong"))
+		assert.Equal(t, http.StatusOK, call("Bearer s3cret"))
+	})
+}
+
+func TestReadApiIsRegisteredUnderTheUiPath(t *testing.T) {
+	config := &Config{HttpPathPrefix: "/logdy/", ServerIp: "127.0.0.1"}
+	normalizeHttpPathPrefix(config)
+
+	mux := http.NewServeMux()
+	HandleHttp(config, NewClientsWithBuffer(make(chan Message, 1), 10, 0), mux)
+
+	for _, path := range []string{"/logdy/api/v1/meta", "/logdy/api/v1/records"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		recorder := httptest.NewRecorder()
+		mux.ServeHTTP(recorder, req)
+		assert.Equal(t, http.StatusOK, recorder.Code, "path %s should be served", path)
+	}
+}
+
+func TestEngineVersionReportsBreser(t *testing.T) {
+	assert.Contains(t, engineVersion(), "breser")
+}

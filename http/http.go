@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/utils"
 
 	"github.com/sirupsen/logrus"
@@ -89,12 +90,24 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// Use the file system to serve static files
 	fs := http.FileServer(http.FS(assets))
 
+	// The read API is registered on both mux flavours. Keeping it in one helper
+	// avoids the two registration blocks drifting apart.
+	columnsLoader := clients.ColumnsLoader()
+	if columnsLoader == nil {
+		columnsLoader = columns.NewLoader(config.ConfigFilePath)
+	}
+
+	registerReadApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
+		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients, columnsLoader)))
+		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients, columnsLoader)))
+	}
+
 	v := reflect.ValueOf(serveMux)
 	if serveMux == nil || v.IsNil() {
 		utils.Logger.Debug("Using net/http")
 		http.Handle(config.HttpPathPrefix, http.StripPrefix(config.HttpPathPrefix, fs))
 		http.HandleFunc(config.HttpPathPrefix+"api/check-pass", handleCheckPass(config.UiPass))
-		http.HandleFunc(config.HttpPathPrefix+"api/status", handleStatus(config))
+		http.HandleFunc(config.HttpPathPrefix+"api/status", handleStatus(config, clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/client/set-status", handleClientStatus(clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/client/load", handleClientLoad(clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/client/peek-log", handleClientPeek(clients))
@@ -102,18 +115,22 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		http.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
 
+		registerReadApi(http.HandleFunc)
+
 		http.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	} else {
 		utils.Logger.Debug("Using serveMux", serveMux)
 		serveMux.Handle(config.HttpPathPrefix, http.StripPrefix(config.HttpPathPrefix, fs))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/check-pass", handleCheckPass(config.UiPass))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/status", handleStatus(config))
+		serveMux.HandleFunc(config.HttpPathPrefix+"api/status", handleStatus(config, clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/set-status", handleClientStatus(clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/load", handleClientLoad(clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/peek-log", handleClientPeek(clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave())
 		serveMux.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
+
+		registerReadApi(serveMux.HandleFunc)
 
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	}
