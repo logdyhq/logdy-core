@@ -16,6 +16,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/logdyhq/logdy-core/models"
@@ -67,7 +68,23 @@ type Set struct {
 	handlers    []handler
 	middlewares []middleware
 	timeout     time.Duration
+	// epoch identifies this compilation. Records keep the epoch of the layout
+	// that indexed their facets, so a reload can be detected.
+	epoch uint64
+	// faceted counts the columns that produce facets. Without any, a buffer has
+	// nothing to index and paying for a JS call per record would be waste.
+	faceted int
 }
+
+var setEpoch atomic.Uint64
+
+// Epoch identifies the compilation of this layout. Two Sets compiled from the
+// same document are still different epochs: handlers are re-created, so cached
+// values must be recomputed.
+func (s *Set) Epoch() uint64 { return s.epoch }
+
+// HasFaceted reports whether any column produces facets.
+func (s *Set) HasFaceted() bool { return s != nil && s.faceted > 0 }
 
 // layout is the subset of the UI layout file this package needs.
 type layout struct {
@@ -103,6 +120,7 @@ func Compile(layoutJSON []byte) (*Set, error) {
 	set := &Set{
 		vm:      goja.New(),
 		timeout: DefaultRecordTimeout,
+		epoch:   setEpoch.Add(1),
 	}
 
 	for _, col := range parsed.Columns {
@@ -123,6 +141,10 @@ func Compile(layoutJSON []byte) (*Set, error) {
 		fn, err := compileHandler(set.vm, js)
 		if err != nil {
 			return nil, fmt.Errorf("column %q: %w", col.Name, err)
+		}
+
+		if col.Faceted {
+			set.faceted++
 		}
 
 		set.columns = append(set.columns, Column{ID: id, Name: col.Name})
@@ -402,6 +424,57 @@ func (s *Set) SetTimeout(timeout time.Duration) {
 // EvaluateMany renders every record. The result index matches the input, and a
 // record whose handler failed carries an error cell rather than aborting the
 // page: one bad handler must not make the whole read fail.
+// EvaluateFacets runs only the faceted column handlers and returns the facet
+// values they produced.
+//
+// The buffer calls this once per message as it arrives, so a query can count
+// facets over the whole buffer without running any JavaScript. Facets are the
+// only part of a record that has to be computed for every record; cells are a
+// presentation detail and stay lazy.
+func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
+	if !s.HasFaceted() {
+		return nil, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	line, err := lineObject(s.vm, msg)
+	if err != nil {
+		return nil, err
+	}
+
+	var facets []models.Facet
+
+	for _, h := range s.handlers {
+		if !h.faceted {
+			continue
+		}
+
+		timeout := time.AfterFunc(s.timeout, func() {
+			s.vm.Interrupt("handler timed out")
+		})
+
+		result, callErr := h.fn(goja.Undefined(), line)
+		timeout.Stop()
+
+		if callErr != nil {
+			s.vm.ClearInterrupt()
+			continue
+		}
+
+		cell := parseCell(result)
+		if cell.Error != "" || cell.Text == "" {
+			continue
+		}
+
+		facets = append(facets, cell.Facets...)
+		facets = append(facets, models.Facet{Name: h.column.Name, Value: cell.Text})
+	}
+
+	return facets, nil
+}
+
 func (s *Set) EvaluateMany(msgs []models.Message) ([]map[string]Cell, error) {
 	if s == nil {
 		return nil, nil

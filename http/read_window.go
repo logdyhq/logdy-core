@@ -18,6 +18,9 @@ type ReadWindowRequest struct {
 	Before     int
 	AfterCount int
 	Tail       int
+	// BeforeSeq pages backwards: the window holds messages with Seq < *BeforeSeq
+	// and keeps the newest matches, which is what scrolling up needs.
+	BeforeSeq *uint64
 
 	// Limit caps the returned messages (<=0: no cap).
 	Limit int
@@ -31,6 +34,10 @@ type ReadWindowRequest struct {
 	// Filter decides whether a message is returned. It runs without the ring
 	// lock held, so evaluating a query cannot stall ingest.
 	Filter func(models.Message) (bool, error)
+	// Facets, when set, is called for every record the filter matched so the read
+	// can count facets over the whole scanned window instead of only the page it
+	// returns. It is called whether or not the record fits in the page.
+	Facets func(models.Message) []models.Facet
 }
 
 // ReadWindowResult is one bounded read plus what a client needs to page on.
@@ -45,6 +52,9 @@ type ReadWindowResult struct {
 	// from" (empty buffer, or the read reached the end).
 	NextSeq uint64
 	Items   []models.Message
+	// Facets are the facet counts over the scanned window: name -> value ->
+	// count. Nil unless the request asked for them.
+	Facets map[string]map[string]int
 }
 
 // ReadWindow copies the records a request needs while holding the ring lock and
@@ -59,7 +69,9 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 	result := ReadWindowResult{Window: window}
 
 	bound := req.Limit
-	if req.Filter != nil {
+	if req.Filter != nil || req.Facets != nil {
+		// A facet count describes the whole examined window, so the window has to
+		// be the scan budget rather than the page size.
 		bound = req.Scan
 	}
 
@@ -111,6 +123,22 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 
 		return result, nil
 
+	case req.BeforeSeq != nil:
+		to := c.indexOfFirstAtOrAfter(*req.BeforeSeq)
+		examined := to
+		if req.Scan > 0 && examined > req.Scan {
+			examined = req.Scan
+		}
+		from := to - examined
+		if from < 0 {
+			from = 0
+		}
+		candidates := c.ring.Slice(from, to)
+		c.ringMu.RUnlock()
+
+		result.Scanned = len(candidates)
+		return applyTailFilter(result, candidates, req)
+
 	default:
 		tail := req.Tail
 		if tail <= 0 {
@@ -120,7 +148,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			tail = 0
 		}
 
-		if req.Filter == nil {
+		if req.Filter == nil && req.Facets == nil {
 			from := size - tail
 			if from < 0 {
 				from = 0
@@ -159,6 +187,8 @@ func applyReadFilter(result ReadWindowResult, candidates []models.Message, req R
 	bytes := 0
 	scanned := 0
 	lastSeq := uint64(0)
+	lastIncluded := uint64(0)
+	full := false
 
 	for _, msg := range candidates {
 		scanned++
@@ -176,17 +206,30 @@ func applyReadFilter(result ReadWindowResult, candidates []models.Message, req R
 			continue
 		}
 
+		// Facets describe the filtered window, not the page: keep counting after
+		// the page is full so a facet count never depends on the page size.
+		if req.Facets != nil {
+			result.Facets = addFacetCounts(result.Facets, req.Facets(msg))
+		}
+
+		if full {
+			continue
+		}
+
 		if req.Limit > 0 && len(items) >= req.Limit {
 			result.Truncated = true
-			break
+			full = true
+			continue
 		}
 		if req.Bytes > 0 && len(items) > 0 && bytes+messagePayloadSize(msg) > req.Bytes {
 			result.Truncated = true
-			break
+			full = true
+			continue
 		}
 
 		items = append(items, msg)
 		bytes += messagePayloadSize(msg)
+		lastIncluded = msg.Seq
 	}
 
 	if req.Scan > 0 && scanned > req.Scan {
@@ -196,9 +239,38 @@ func applyReadFilter(result ReadWindowResult, candidates []models.Message, req R
 
 	result.Items = items
 	result.Scanned = scanned
-	result.NextSeq = lastSeq
+
+	// Continue after the last returned record. Using the last scanned one would
+	// skip records when the page filled before the scan window ended.
+	result.NextSeq = lastIncluded
+	if len(items) == 0 {
+		result.NextSeq = lastSeq
+	}
 
 	return result, nil
+}
+
+// addFacetCounts folds one record's facet values into the running counts.
+func addFacetCounts(counts map[string]map[string]int, facets []models.Facet) map[string]map[string]int {
+	if len(facets) == 0 {
+		return counts
+	}
+
+	if counts == nil {
+		counts = make(map[string]map[string]int, len(facets))
+	}
+
+	for _, facet := range facets {
+		values := counts[facet.Name]
+		if values == nil {
+			values = make(map[string]int)
+			counts[facet.Name] = values
+		}
+
+		values[facet.Value]++
+	}
+
+	return counts
 }
 
 // applyTailFilter keeps the newest matching records of a candidate window,
@@ -218,6 +290,10 @@ func applyTailFilter(result ReadWindowResult, candidates []models.Message, req R
 			if !ok {
 				continue
 			}
+		}
+
+		if req.Facets != nil {
+			result.Facets = addFacetCounts(result.Facets, req.Facets(msg))
 		}
 
 		matches = append(matches, msg)
@@ -256,6 +332,20 @@ func (c *ClientsStruct) indexOfFirstAfter(seq uint64) int {
 	for i := 0; i < size; i++ {
 		msg, _ := c.ring.At(i)
 		if msg.Seq > seq {
+			return i
+		}
+	}
+
+	return size
+}
+
+// indexOfFirstAtOrAfter returns the index of the first message with Seq >= seq,
+// or the number of buffered messages when there is none.
+func (c *ClientsStruct) indexOfFirstAtOrAfter(seq uint64) int {
+	size := c.ring.Len()
+	for i := 0; i < size; i++ {
+		msg, _ := c.ring.At(i)
+		if msg.Seq >= seq {
 			return i
 		}
 	}

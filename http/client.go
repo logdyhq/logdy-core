@@ -246,6 +246,39 @@ func (c *ClientsStruct) SetColumnsLoader(loader *columns.Loader) {
 	c.columnsLoader.Store(loader)
 }
 
+// currentSet returns the compiled layout, if one is attached.
+func (c *ClientsStruct) currentSet() *columns.Set {
+	loader := c.columnsLoader.Load()
+	if loader == nil {
+		return nil
+	}
+
+	return loader.Current()
+}
+
+// FacetsFor returns the facet values for one message.
+//
+// The buffer stores them when a message arrives. A layout reload replaces the
+// handlers, so records indexed by an older compilation are recomputed here
+// instead of reporting facets that no longer match the layout.
+func (c *ClientsStruct) FacetsFor(msg Message) []models.Facet {
+	set := c.currentSet()
+	if set == nil {
+		return nil
+	}
+
+	if msg.FacetEpoch == set.Epoch() {
+		return msg.Facets
+	}
+
+	facets, err := set.EvaluateFacets(msg)
+	if err != nil {
+		return nil
+	}
+
+	return facets
+}
+
 // ColumnsLoader returns the attached loader, if any.
 func (c *ClientsStruct) ColumnsLoader() *columns.Loader {
 	return c.columnsLoader.Load()
@@ -558,6 +591,20 @@ func (c *ClientsStruct) Start() {
 		// monotonic no matter how producers are scheduled. Dropped messages do
 		// not consume a number, which keeps the retained seq range contiguous.
 		msg.Seq = c.seq.Add(1)
+
+		// Facets are indexed once, on the way in. A query then counts them over
+		// the whole buffer without running any JavaScript, which is what makes
+		// facet counts reflect every record rather than the rows a client
+		// happens to have loaded.
+		if set := c.currentSet(); set.HasFaceted() {
+			facets, err := set.EvaluateFacets(msg)
+			if err != nil {
+				utils.Logger.WithField("error", err).Debug("Could not index facets for a message")
+			} else {
+				msg.Facets = facets
+				msg.FacetEpoch = set.Epoch()
+			}
+		}
 
 		c.ringMu.Lock()
 		c.ring.Push(msg)
