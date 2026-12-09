@@ -112,7 +112,12 @@ const processMiddlewares = (msg: Message, middlewares: Middleware[]): Message | 
 
 const tryAddMessage = (msgs: Message[], settings: Settings): Message[] => {
   try {
-    let mm = msgs.map(m => processMiddlewares(m, settings.middlewares)).filter(m => m) as Message[]
+    // The Logdy process applies the layout middlewares before buffering, so the
+    // browser must not apply them again: doing so would transform every line
+    // twice. The flag comes from /api/status.
+    let mm = store.initSettings?.middlewaresApplied
+      ? msgs
+      : msgs.map(m => processMiddlewares(m, settings.middlewares)).filter(m => m) as Message[]
     store.refeshFilterCorrelated()
     if (msgs) {
       return addMessages(mm)

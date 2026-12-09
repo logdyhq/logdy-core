@@ -30,6 +30,10 @@ export interface InitSettings {
     // this will hold a Layout JSON to load from the backend
     configStr: string;
 
+    // set when the Logdy process already ran the layout middlewares, so the UI
+    // must not run them a second time
+    middlewaresApplied?: boolean;
+
     updateVersion: UpdateResponse
 }
 
