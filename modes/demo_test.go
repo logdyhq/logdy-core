@@ -69,3 +69,22 @@ func TestGenerateRandomData2(t *testing.T) {
 	assert.Greater(t, lastM-firstM, int64(90))
 	cancel()
 }
+
+func TestGenerateRandomDataLimits(t *testing.T) {
+	ch := make(chan Message, 4)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	// cancelled context returns immediately
+	GenerateRandomData(false, 1, ch, ctx)
+
+	// more than 100/s is clamped, zero returns without producing
+	GenerateRandomData(true, 1000, ch, ctx)
+	GenerateRandomData(true, 0, ch, ctx)
+
+	select {
+	case msg := <-ch:
+		t.Fatalf("unexpected message %q", msg.Content)
+	default:
+	}
+}

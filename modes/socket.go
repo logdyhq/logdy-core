@@ -24,31 +24,46 @@ func handleConnection(conn net.Conn, ch chan models.Message, port string) {
 
 func StartSocketServers(ch chan models.Message, ip string, ports []string) {
 	for _, port := range ports {
-		go startSocketServer(ch, ip, port)
+		go func(port string) {
+			if err := startSocketServer(ch, ip, port); err != nil {
+				utils.Logger.Error("Error starting server:", err)
+				os.Exit(1)
+			}
+		}(port)
 	}
 }
 
-func startSocketServer(ch chan models.Message, ip string, port string) {
-
+// startSocketServer listens on ip:port and serves until the listener closes. It
+// returns the bind error instead of exiting so callers (and tests) decide what to
+// do with it.
+func startSocketServer(ch chan models.Message, ip string, port string) error {
 	addr := ip + ":" + port
-	// Start the TCP server
+
 	server, err := net.Listen("tcp", addr)
 	if err != nil {
-		utils.Logger.Error("Error starting server:", err)
-		os.Exit(1)
+		return err
 	}
-	defer server.Close()
 
 	utils.Logger.WithFields(logrus.Fields{
 		"address": addr,
 	}).Info("TCP Server is listening")
 
-	// Accept incoming connections and handle them in a separate goroutine
+	serveSocketConnections(ch, server, port)
+
+	return nil
+}
+
+// serveSocketConnections accepts connections until the listener is closed. It is
+// separate from startSocketServer so tests can bind an ephemeral port instead of
+// relying on a fixed one (and so a closed listener ends the loop instead of
+// spinning on the error).
+func serveSocketConnections(ch chan models.Message, server net.Listener, port string) {
+	defer server.Close()
+
 	for {
 		conn, err := server.Accept()
 		if err != nil {
-			utils.Logger.Error("Error accepting connection:", err)
-			continue
+			return
 		}
 
 		utils.Logger.Info("Connection accepted")

@@ -1,6 +1,10 @@
 package utils
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
 
 func TestStripAnsi(t *testing.T) {
 
@@ -25,4 +29,12 @@ func TestStripAnsi(t *testing.T) {
 			t.Error(line.in, "doesnt equal", line.out)
 		}
 	}
+}
+
+func TestFlattenlessHelpers(t *testing.T) {
+	// getConfigValue style zero-value handling lives in main, but the argument
+	// helpers are shared: make sure the documented fallbacks hold
+	assert.Equal(t, "def", AString(nil, 0, "def"))
+	assert.Equal(t, 0, AInt(nil, 0, 0))
+	assert.False(t, ABool(nil, 0, false))
 }

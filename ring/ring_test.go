@@ -305,3 +305,21 @@ func TestPushPop(t *testing.T) {
 		}
 	}
 }
+
+func TestRingQueueScan(t *testing.T) {
+	queue := NewRingQueue[int](3)
+	queue.PushSafe(1)
+	queue.PushSafe(2)
+	queue.PushSafe(3)
+	queue.PushSafe(4) // evicts 1
+
+	var seen []int
+	queue.Scan(func(elem int, idx int) bool {
+		seen = append(seen, elem)
+		return elem == 3 // stop early
+	})
+
+	if len(seen) != 2 || seen[0] != 2 || seen[1] != 3 {
+		t.Fatalf("Scan visited %v, want [2 3]", seen)
+	}
+}

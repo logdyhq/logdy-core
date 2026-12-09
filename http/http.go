@@ -138,13 +138,17 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 
 }
 
+// listenAndServe is a seam so tests can exercise the address wiring without
+// binding a port.
+var listenAndServe = http.ListenAndServe
+
 func StartWebserver(config *Config) {
 	utils.Logger.Debug("Starting webserver")
 	utils.Logger.WithFields(logrus.Fields{
 		"port": config.ServerPort,
 	}).Info("WebUI started, visit http://" + config.ServerIp + ":" + config.ServerPort + config.HttpPathPrefix)
 
-	err := http.ListenAndServe(config.ServerIp+":"+config.ServerPort, nil)
+	err := listenAndServe(config.ServerIp+":"+config.ServerPort, nil)
 
 	if err != nil {
 		panic(err)

@@ -4,11 +4,13 @@ import (
 	"io"
 	"io/ioutil"
 	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
 	"github.com/logdyhq/logdy-core/utils"
-	"github.com/stretchr/testify/assert" // Replace with your favorite testing framework
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestUtilsCutByString(t *testing.T) {
@@ -494,4 +496,94 @@ func TestUtilsCutLineNumberLong(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestUtilsCutByLineNumberPanicsOnBadArguments(t *testing.T) {
+	assert.Panics(t, func() { UtilsCutByLineNumber("f", -1, 0, "") })
+	assert.Panics(t, func() { UtilsCutByLineNumber("f", 1, -1, "") })
+}
+
+func TestUtilsCutByLineNumberSkipsMissingFiles(t *testing.T) {
+	assert.NotPanics(t, func() {
+		UtilsCutByLineNumber(filepath.Join(t.TempDir(), "missing.log"), 1, 0, "")
+	})
+}
+
+func TestUtilsCutByLineNumberWritesTheOutputFile(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	out := filepath.Join(dir, "out.log")
+	require.NoError(t, os.WriteFile(input, []byte("one\ntwo\nthree\nfour\n"), 0o644))
+
+	// one-based: start at line 2, take two lines
+	UtilsCutByLineNumber(input, 2, 2, out)
+
+	body, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "two\nthree\n", string(body))
+}
+
+func TestUtilsCutByStringWithoutMarkers(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	require.NoError(t, os.WriteFile(input, []byte("alpha\nbeta\n"), 0o644))
+
+	assert.NotPanics(t, func() {
+		UtilsCutByString(input, "not-there", "nor-this", true, "", "", 0)
+	})
+}
+
+func TestUtilsCutByStringWritesFromToEnd(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	out := filepath.Join(dir, "out.log")
+	require.NoError(t, os.WriteFile(input, []byte("skip\nSTART\nkeep me\nEND\ntail\n"), 0o644))
+
+	UtilsCutByString(input, "START", "END", true, out, "", 0)
+
+	body, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "START\nkeep me\nEND\n", string(body))
+}
+
+func TestUtilsCutByStringWithDates(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	out := filepath.Join(dir, "out.log")
+
+	body := "10:00:00 start\n11:00:00 keep\n12:00:00 stop\n"
+	require.NoError(t, os.WriteFile(input, []byte(body), 0o644))
+
+	UtilsCutByString(input, "10:30:00", "11:30:00", false, out, "15:04:05", 0)
+
+	written, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "11:00:00 keep\n12:00:00 stop\n", string(written))
+}
+
+func TestUtilsCutByStringPanicsOnBadDates(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	require.NoError(t, os.WriteFile(input, []byte("10:00:00 x\n"), 0o644))
+
+	assert.Panics(t, func() {
+		UtilsCutByString(input, "not-a-date", "11:00:00", false, "", "15:04:05", 0)
+	})
+
+	assert.Panics(t, func() {
+		UtilsCutByString(input, "10:00:00", "not-a-date", false, "", "15:04:05", 0)
+	})
+}
+
+func TestUtilsCutByStringIsCaseSensitive(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	out := filepath.Join(dir, "out.log")
+	require.NoError(t, os.WriteFile(input, []byte("alpha\nBETA\ngamma\n"), 0o644))
+
+	UtilsCutByString(input, "BETA", "", false, out, "", 0)
+
+	body, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(body), "BETA")
 }

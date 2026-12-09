@@ -231,3 +231,66 @@ func BenchmarkBufferPush(b *testing.B) {
 		buf.Push(item)
 	}
 }
+
+func TestBufferRangeVisitsInOrderAndStops(t *testing.T) {
+	b := NewBuffer[int](10, 0, nil)
+	for i := 0; i < 5; i++ {
+		b.Push(i)
+	}
+
+	var visited []int
+	b.Range(func(elem int, idx int) bool {
+		visited = append(visited, elem)
+		return false
+	})
+	assertEqualInts(t, []int{0, 1, 2, 3, 4}, visited)
+
+	visited = nil
+	b.Range(func(elem int, idx int) bool {
+		visited = append(visited, elem)
+		return elem == 2
+	})
+	assertEqualInts(t, []int{0, 1, 2}, visited)
+}
+
+func TestBufferWithoutAWeigher(t *testing.T) {
+	b := NewBuffer[string](10, 1024, nil)
+	b.Push("anything")
+
+	if got := b.Bytes(); got != 0 {
+		t.Fatalf("Bytes = %d, want 0 without a weigher", got)
+	}
+	if got := b.Len(); got != 1 {
+		t.Fatalf("Len = %d, want 1", got)
+	}
+}
+
+func assertEqualInts(t *testing.T, want, got []int) {
+	t.Helper()
+
+	if len(want) != len(got) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if want[i] != got[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}
+
+func TestNewBufferHandlesNegativeLimits(t *testing.T) {
+	b := NewBuffer[int](-5, -10, nil)
+	b.Push(1)
+	b.Push(2)
+
+	if got := b.Len(); got != 2 {
+		t.Fatalf("Len = %d, want 2 (negative limits mean unbounded)", got)
+	}
+}
+
+func TestNewBufferClampsThePreallocatedCapacity(t *testing.T) {
+	b := NewBuffer[int](100_000, 0, nil)
+	if got := cap(b.items); got > 4096 {
+		t.Fatalf("preallocated capacity = %d, want at most 4096", got)
+	}
+}
