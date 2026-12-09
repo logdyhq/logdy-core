@@ -1,7 +1,9 @@
 SHELL := /bin/bash
 BIN := bin/logdy
 PORT ?= 8123
-LINES ?= 300
+LINES ?= 100000
+BUFFER_SIZE ?= 256M
+MAX_MESSAGES ?= 200000
 RATE ?= 3
 
 .DEFAULT_GOAL := help
@@ -12,7 +14,7 @@ help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 	@echo
-	@echo "  make dev PORT=9000 LINES=1000 RATE=10"
+	@echo "  make dev PORT=9000 LINES=50000 RATE=10 BUFFER_SIZE=128M"
 
 setup: ## install Go modules and UI dependencies
 	go mod download
@@ -25,7 +27,7 @@ build: ## build the logdy binary into bin/logdy
 	go build -o $(BIN) .
 
 dev: ## build everything, generate logs and serve the UI locally
-	@PORT=$(PORT) LINES=$(LINES) RATE=$(RATE) ./scripts/dev.sh
+	@PORT=$(PORT) LINES=$(LINES) RATE=$(RATE) BUFFER_SIZE=$(BUFFER_SIZE) MAX_MESSAGES=$(MAX_MESSAGES) ./scripts/dev.sh
 
 logs: ## write a random log file to .dev/app.log
 	@mkdir -p .dev

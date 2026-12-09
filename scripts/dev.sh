@@ -6,15 +6,19 @@
 # .dev/, keeps appending to it so the UI streams, and serves it with the layout
 # from dev/logdy.config.json.
 #
-#   PORT=9000 LINES=1000 RATE=10 make dev
+#   PORT=9000 LINES=50000 RATE=10 make dev
 #
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
 PORT="${PORT:-8123}"
-LINES="${LINES:-300}"
+LINES="${LINES:-100000}"
 RATE="${RATE:-3}"
+# 100k records are ~50 MB once buffered, more than the 32 MB default
+BUFFER_SIZE="${BUFFER_SIZE:-256M}"
+# keep everything, including the lines that keep streaming in
+MAX_MESSAGES="${MAX_MESSAGES:-200000}"
 FORMAT="${FORMAT:-json}"
 DEV_DIR="${DEV_DIR:-.dev}"
 CONFIG="dev/logdy.config.json"
@@ -79,15 +83,17 @@ cat <<BANNER
   Logdy development server
 
     UI      http://127.0.0.1:${PORT}
-    Logs    ${DEV_DIR}/app.log  (+${RATE} lines/sec)
+    Logs    ${DEV_DIR}/app.log  (+${RATE} lines/sec, buffer ${BUFFER_SIZE})
     Config  ${CONFIG}   (edit the column handlers and reload the page)
     Queries level == "error"  ·  status >= 500  ·  duration_ms > 400
+    API     curl 'http://127.0.0.1:${PORT}/api/v1/records?after_seq=50000&limit=2'
 
   Press Ctrl-C to stop.
 
 BANNER
 
 ./bin/logdy follow "${DEV_DIR}/app.log" --config "${CONFIG}" --port "${PORT}" \
+	--buffer-size "${BUFFER_SIZE}" --max-message-count "${MAX_MESSAGES}" \
 	--no-analytics --no-updates --full-read &
 LOGDY_PID=$!
 
