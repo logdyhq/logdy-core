@@ -1,0 +1,85 @@
+{
+  "name": "dev",
+  "columns": [
+    {
+      "id": "time",
+      "name": "Time",
+      "width": 105,
+      "handlerTsCode": "(line: Message): CellHandler => { const d = new Date(line.ts); return { text: d.toISOString().slice(11, 23) } }"
+    },
+    {
+      "id": "level",
+      "name": "Level",
+      "width": 85,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; const level = c.level || ''; const style = level === 'error' ? { color: '#ff6b6b', fontWeight: 'bold' } : (level === 'warn' ? { color: '#f0b429' } : {}); return { text: level, style: style } }"
+    },
+    {
+      "id": "service",
+      "name": "Service",
+      "width": 100,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; return { text: c.service || '' } }"
+    },
+    {
+      "id": "method",
+      "name": "Method",
+      "width": 80,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; return { text: c.method || '' } }"
+    },
+    {
+      "id": "path",
+      "name": "Path",
+      "width": 230,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; return { text: c.path || '' } }"
+    },
+    {
+      "id": "status",
+      "name": "Status",
+      "width": 75,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; const status = c.status || 0; const style = status >= 500 ? { color: '#ff6b6b' } : (status >= 400 ? { color: '#f0b429' } : {}); return { text: String(status), style: style } }"
+    },
+    {
+      "id": "duration",
+      "name": "Duration",
+      "width": 90,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; const ms = c.duration_ms; return { text: typeof ms === 'number' ? ms + ' ms' : '' } }"
+    },
+    {
+      "id": "slow",
+      "name": "Slow",
+      "width": 70,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; return { text: c.slow ? 'slow' : '' } }"
+    },
+    {
+      "id": "message",
+      "name": "Message",
+      "width": 400,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; return { text: c.message || line.content } }"
+    },
+    {
+      "id": "request",
+      "name": "request_id",
+      "hidden": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const c = line.json_content || {}; return { text: c.request_id || '' } }"
+    }
+  ],
+  "settings": {
+    "maxMessages": 5000,
+    "leftColWidth": 320,
+    "drawerColWidth": 900,
+    "entriesOrder": "desc",
+    "correlationIdField": "request_id",
+    "paintCorrelationIdCell": true,
+    "middlewares": [
+      {
+        "id": "slow-requests",
+        "name": "Tag slow requests",
+        "handlerTsCode": "(line: Message): Message => { const c = line.json_content || {}; if (typeof c.duration_ms === 'number') { c.slow = c.duration_ms > 200; if (c.duration_ms > 500 && c.level !== 'error') { c.level = 'warn' } } return line }"
+      }
+    ]
+  }
+}

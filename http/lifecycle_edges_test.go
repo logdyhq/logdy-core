@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"runtime/debug"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -117,20 +116,20 @@ func TestWsClosesTheClientWhenTheSocketDies(t *testing.T) {
 
 func TestEngineVersionFallsBackWithoutBuildInfo(t *testing.T) {
 	previousRead := readBuildInfo
-	previousOnce := engineVersionOnce
+	previousSet := engineVersionSet
 	previousText := engineVersionText
 	t.Cleanup(func() {
 		readBuildInfo = previousRead
-		engineVersionOnce = previousOnce
+		engineVersionSet = previousSet
 		engineVersionText = previousText
 	})
 
-	engineVersionOnce = sync.Once{}
+	engineVersionSet = false
 	engineVersionText = ""
 	readBuildInfo = func() (*debug.BuildInfo, bool) { return nil, false }
 	assert.Equal(t, "breser", engineVersion())
 
-	engineVersionOnce = sync.Once{}
+	engineVersionSet = false
 	engineVersionText = ""
 	readBuildInfo = func() (*debug.BuildInfo, bool) { return &debug.BuildInfo{}, true }
 	assert.Equal(t, "breser", engineVersion())

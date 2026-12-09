@@ -103,6 +103,15 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		register(config.HttpPathPrefix+READ_API_SIGNATURES, readApiMiddleware(config, handleV1Signatures(config, clients)))
 	}
 
+	// The container picker API is registered in every mode but only serves a
+	// process started with `logdy docker`: without a source the handlers answer
+	// 503 with an explanation, which is friendlier than a 404 from an older UI.
+	registerDockerApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
+		register(config.HttpPathPrefix+DOCKER_API_CONTAINERS, handleDockerContainers(config.Docker, config.UiPass))
+		register(config.HttpPathPrefix+DOCKER_API_ATTACH, handleDockerAttach(config.Docker, config.UiPass))
+		register(config.HttpPathPrefix+DOCKER_API_DETACH, handleDockerDetach(config.Docker, config.UiPass))
+	}
+
 	v := reflect.ValueOf(serveMux)
 	if serveMux == nil || v.IsNil() {
 		utils.Logger.Debug("Using net/http")
@@ -117,6 +126,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		http.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
 
 		registerReadApi(http.HandleFunc)
+		registerDockerApi(http.HandleFunc)
 
 		http.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	} else {
@@ -132,6 +142,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
 
 		registerReadApi(serveMux.HandleFunc)
+		registerDockerApi(serveMux.HandleFunc)
 
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	}
@@ -166,6 +177,11 @@ type Config struct {
 	ServerPort string
 	ServerIp   string
 	UiTitle    string
+
+	// Docker streams container logs into the buffer when the process was
+	// started with `logdy docker`. Nil means the docker API is disabled and the
+	// endpoints answer 503.
+	Docker DockerLogs
 
 	AppendToFile              string
 	AppendToFileRotateMaxSize string

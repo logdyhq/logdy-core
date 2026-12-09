@@ -256,6 +256,13 @@ func init() {
 	followCmd.Flags().BoolP("full-read", "", false, "Whether the the file(s) should be read entirely")
 	rootCmd.AddCommand(followCmd)
 
+	dockerCmd.Flags().StringP("host", "", "", "Docker daemon address, for example unix:///var/run/docker.sock or tcp://127.0.0.1:2375 (env: DOCKER_HOST)")
+	dockerCmd.Flags().BoolP("all", "a", false, "Include stopped containers when listing them")
+	dockerCmd.Flags().StringP("tail", "", "1000", "How many historical log lines to load per container before following, or 'all'")
+	dockerCmd.Flags().StringP("since", "", "", "Only load logs newer than the given duration (10m) or RFC3339 timestamp")
+	dockerCmd.Flags().BoolP("no-follow", "", false, "Load the selected logs and stop following new lines (snapshot mode)")
+	rootCmd.AddCommand(dockerCmd)
+
 }
 
 func main() {

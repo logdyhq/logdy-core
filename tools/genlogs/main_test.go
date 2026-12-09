@@ -1,0 +1,168 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestJSONLinesAreComplete(t *testing.T) {
+	g := newGenerator(42)
+
+	line := g.jsonLine()
+
+	var record map[string]any
+	require.NoError(t, json.Unmarshal([]byte(line), &record))
+
+	for _, field := range []string{"time", "level", "service", "method", "path", "status", "duration_ms", "user_id", "request_id", "message"} {
+		assert.Contains(t, record, field)
+	}
+
+	assert.Contains(t, []string{"info", "warn", "error"}, record["level"])
+	assert.GreaterOrEqual(t, record["duration_ms"].(float64), float64(0))
+	assert.Less(t, record["duration_ms"].(float64), float64(800))
+}
+
+func TestErrorRecordsCarryServerErrors(t *testing.T) {
+	g := newGenerator(7)
+
+	for i := 0; i < 200; i++ {
+		r := g.next()
+		if r.Level != "error" {
+			continue
+		}
+
+		assert.Contains(t, []int{500, 502}, r.Status, "an error record must not look like a success")
+	}
+}
+
+func TestTextLinesAreReadable(t *testing.T) {
+	g := newGenerator(3)
+
+	line := g.textLine()
+
+	assert.Regexp(t, regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\S+ +(INFO|WARN|ERROR) +\[\w+\] (GET|POST|PUT|DELETE) /\S+ \d{3} \d+ms user=u_\d+ req=req_[0-9a-f]+ ".*"$`), line)
+}
+
+func TestMixedFormatAlternates(t *testing.T) {
+	g := newGenerator(1)
+
+	first := g.line("mixed", 0)
+	second := g.line("mixed", 1)
+
+	assert.True(t, strings.HasPrefix(first, "{"), "even lines are JSON")
+	assert.False(t, strings.HasPrefix(second, "{"), "odd lines are text")
+}
+
+func TestTheSameSeedProducesTheSameLines(t *testing.T) {
+	fixed := func() time.Time { return time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC) }
+
+	first := newGenerator(99)
+	first.now = fixed
+	second := newGenerator(99)
+	second.now = fixed
+
+	assert.Equal(t, first.jsonLine(), second.jsonLine())
+}
+
+func TestWriteLinesWritesToAFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+
+	file, err := os.Create(path)
+	require.NoError(t, err)
+
+	written, err := writeLines(file, newGenerator(5), 25, "json", 0)
+	require.NoError(t, err)
+	require.NoError(t, file.Close())
+
+	assert.Equal(t, 25, written)
+
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	lines := strings.Split(strings.TrimSpace(string(body)), "\n")
+	assert.Len(t, lines, 25)
+
+	for _, line := range lines {
+		assert.True(t, json.Valid([]byte(line)), "line is not JSON: %s", line)
+	}
+}
+
+func TestStreamKeepsAppendingUntilStopped(t *testing.T) {
+	var buffer bytes.Buffer
+	stop := make(chan struct{})
+	done := make(chan error, 1)
+
+	go func() {
+		done <- stream(&buffer, newGenerator(11), "json", 100, stop, 0)
+	}()
+
+	time.Sleep(120 * time.Millisecond)
+	close(stop)
+	require.NoError(t, <-done)
+
+	lines := strings.Split(strings.TrimSpace(buffer.String()), "\n")
+	assert.GreaterOrEqual(t, len(lines), 3, "stream should have produced a few lines")
+}
+
+func TestStreamWithAZeroRateWritesNothing(t *testing.T) {
+	var buffer bytes.Buffer
+
+	require.NoError(t, stream(&buffer, newGenerator(11), "json", 0, make(chan struct{}), 0))
+	assert.Empty(t, buffer.String())
+}
+
+func TestRunWritesALogFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+
+	var stderr bytes.Buffer
+	code := run([]string{"-lines", "12", "-out", path, "-format", "text"}, &bytes.Buffer{}, &stderr, nil)
+
+	require.Equal(t, 0, code, stderr.String())
+
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Len(t, strings.Split(strings.TrimSpace(string(body)), "\n"), 12)
+}
+
+func TestRunReportsAnUnwritablePath(t *testing.T) {
+	var stderr bytes.Buffer
+	code := run([]string{"-out", filepath.Join(t.TempDir(), "missing", "app.log")}, &bytes.Buffer{}, &stderr, nil)
+
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "cannot open output file")
+}
+
+func TestRunRejectsUnknownFlags(t *testing.T) {
+	var stderr bytes.Buffer
+
+	assert.Equal(t, 2, run([]string{"-nope"}, &bytes.Buffer{}, &stderr, nil))
+	assert.Contains(t, stderr.String(), "flag provided but not defined")
+}
+
+func TestRunStreamsUntilStopped(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	stop := make(chan struct{})
+
+	done := make(chan int, 1)
+	go func() {
+		done <- run([]string{"-lines", "0", "-per-second", "100", "-out", path}, &bytes.Buffer{}, &bytes.Buffer{}, stop)
+	}()
+
+	time.Sleep(150 * time.Millisecond)
+	close(stop)
+
+	require.Equal(t, 0, <-done)
+
+	body, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, len(strings.Split(strings.TrimSpace(string(body)), "\n")), 3)
+}

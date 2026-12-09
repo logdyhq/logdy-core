@@ -493,8 +493,9 @@ func isLoopbackBind(ip string) bool {
 }
 
 var (
-	engineVersionOnce sync.Once
+	engineVersionMu   sync.Mutex
 	engineVersionText string
+	engineVersionSet  bool
 	// readBuildInfo is a seam: tests simulate binaries without module info.
 	readBuildInfo = debug.ReadBuildInfo
 )
@@ -502,7 +503,14 @@ var (
 // engineVersion reports which breser build answers queries, so a client can spot
 // a server that is running a different engine than the UI it is used with.
 func engineVersion() string {
-	engineVersionOnce.Do(func() {
+	engineVersionMu.Lock()
+	defer engineVersionMu.Unlock()
+
+	if engineVersionSet {
+		return engineVersionText
+	}
+
+	func() {
 		engineVersionText = "breser"
 
 		info, ok := readBuildInfo()
@@ -516,7 +524,9 @@ func engineVersion() string {
 				return
 			}
 		}
-	})
+	}()
+
+	engineVersionSet = true
 
 	return engineVersionText
 }

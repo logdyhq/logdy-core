@@ -67,9 +67,12 @@ func handleStatus(config *Config, clients *ClientsStruct) func(w http.ResponseWr
 			AuthRequired:       config.UiPass != "",
 			ConfigStr:          configStr,
 			MiddlewaresApplied: clients.ColumnsLoader().Current().HasMiddlewares(),
-			ApiPrefix:          config.HttpPathPrefix,
-			UiTitle:            config.UiTitle,
-			UpdateVersion:      newVersion,
+			// The picker is only useful when a source can actually reach a
+			// daemon: in every other mode the endpoints answer 503.
+			DockerEnabled: config.Docker != nil,
+			ApiPrefix:     config.HttpPathPrefix,
+			UiTitle:       config.UiTitle,
+			UpdateVersion: newVersion,
 		})
 
 		w.Header().Add("content-type", "application/json")

@@ -9,6 +9,7 @@ import Bolt from './icon/Bolt.vue'
 import DateModal from '../components/DateModal.vue';
 import { ref } from 'vue';
 import Cog from './icon/Cog.vue';
+import Docker from './icon/Docker.vue';
 
 const store = useMainStore()
 const datepickerVisible = ref<boolean>()
@@ -28,6 +29,10 @@ const updateDates = (range: { from: number, to: number }) => {
         <DateModal v-if="datepickerVisible" @close="datepickerVisible = false" @change="updateDates" />
     </div>
     <div class="ctrls">
+        <button v-if="store.initSettings?.dockerEnabled" @click="store.modalShow = 'docker'" class="ctrl-btn"
+            v-tooltip="'Pick docker containers to stream their logs'">
+            <Docker width="17" height="17" />
+        </button>
         <button :disabled="store.receiveStatus.includes('following')"
             @click="store.changeReceiveStatus('following_cursor')" class="ctrl-btn"
             v-tooltip="'Resume incoming messages where paused'">

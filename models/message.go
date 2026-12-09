@@ -19,6 +19,10 @@ type MessageOrigin struct {
 	Port      string `json:"port"`
 	File      string `json:"file"`
 	ApiSource string `json:"api_source"`
+	// Container and ContainerId identify the Docker container a line was read
+	// from, when Logdy follows containers natively (`logdy docker`).
+	Container   string `json:"container,omitempty"`
+	ContainerId string `json:"container_id,omitempty"`
 }
 
 type Message struct {
@@ -83,4 +87,7 @@ type InitMessage struct {
 	MiddlewaresApplied bool                       `json:"middlewaresApplied"`
 	UiTitle            string                     `json:"uiTitle"`
 	UpdateVersion      LogdyVersionUpdateResponse `json:"updateVersion"`
+	// DockerEnabled tells the UI that this process can read container logs, so
+	// it shows the container picker. Older backends do not send it.
+	DockerEnabled bool `json:"dockerEnabled"`
 }

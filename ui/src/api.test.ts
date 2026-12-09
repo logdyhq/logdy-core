@@ -102,6 +102,36 @@ describe("api client", () => {
         expect(headersOf(fetchMock.mock.calls[1])["logdy-client-id"]).toBe("client-1")
     })
 
+    it("lists docker containers with the ui password and the all flag", async () => {
+        const fetchMock = mockFetch(() => jsonResponse({ containers: [], attachments: [] }))
+
+        await api.client.dockerContainers("p@ss word", true)
+
+        const [url, init] = fetchMock.mock.calls[0]
+        expect(url).toBe(window.location.pathname + "api/docker/containers?all=1&password=p%40ss%20word")
+        expect(init!.method).toBe("GET")
+    })
+
+    it("posts the picked docker containers and the log options", async () => {
+        const fetchMock = mockFetch(() => jsonResponse({ attached: [], failed: [] }))
+
+        await api.client.dockerAttach("secret", ["api", "db"], { tail: 50, follow: false })
+
+        const [url, init] = fetchMock.mock.calls[0]
+        expect(url).toBe("api/docker/attach?password=secret")
+        expect(init!.body).toBe(JSON.stringify({ containers: ["api", "db"], tail: 50, follow: false }))
+    })
+
+    it("detaches a docker container by name", async () => {
+        const fetchMock = mockFetch(() => jsonResponse({ detached: true }))
+
+        await api.client.dockerDetach("secret", "api")
+
+        const [url, init] = fetchMock.mock.calls[0]
+        expect(url).toBe("api/docker/detach?password=secret")
+        expect(init!.body).toBe(JSON.stringify({ container: "api" }))
+    })
+
     it("merges extra headers from onRequestStart and reports completion", async () => {
         const fetchMock = mockFetch(() => jsonResponse({}))
 

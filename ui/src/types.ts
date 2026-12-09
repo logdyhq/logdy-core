@@ -64,7 +64,12 @@ export type Message = {
         /**
          * Origin of the message coming from the API
          */
-        api_source: string
+        api_source: string,
+        /**
+         * Docker container name and id, when Logdy follows container logs
+         */
+        container?: string,
+        container_id?: string
     },
     /** 
      * Special styles that will be applied to entire row
@@ -218,4 +223,39 @@ export type Row = MessageMetadata & {
     cells: CellHandlerWithError[], // these are the columns in the table
     fields: CellHandlerWithError[], // these are the fields visible only in the drawer
     facets: Facet[] // these are facets cumulated from all cells
+}
+/**
+ * A container as the Logdy process lists it from the Docker daemon.
+ */
+export type DockerContainer = {
+    id: string,
+    name: string,
+    image: string,
+    state: string,
+    /** Docker's human readable state, e.g. "Up 6 days" */
+    status: string,
+    created: number,
+}
+
+/**
+ * One container log stream the Logdy process is following.
+ */
+export type DockerAttachment = {
+    id: string,
+    name: string,
+    image: string,
+    state: string,
+    follow: boolean,
+    tail: number,
+    started_at: string,
+    ended_at?: string,
+    /** how many lines this stream produced into the buffer */
+    messages: number,
+    error?: string,
+    streaming: boolean,
+}
+
+export type DockerAttachResult = {
+    attached: DockerAttachment[],
+    failed: { ref: string, error: string }[],
 }
