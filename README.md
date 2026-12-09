@@ -271,6 +271,17 @@ curl "http://localhost:8080/api/v1/records?q=data.level == \"error\"&limit=20"
 curl "http://localhost:8080/api/v1/records?around_seq=120&before=5&after=5"
 ```
 
+When the UI layout defines columns (`logdy.config.json`, the file the UI saves),
+the column handlers are compiled and run in the Logdy process, and every record
+carries a `columns` object keyed by column id, using the same cell shape the UI
+renders (`text`, `isJson`, `style`, `facets`, `error`). `GET /api/v1/meta` lists
+them under `columns`, and `columns=0` turns them off for a caller that only wants
+raw records. A handler that throws becomes an `error` cell; it does not fail the
+page.
+
+This means the TypeScript columns an agent sees through the API are the same ones
+a human sees in the browser: one implementation, not two.
+
 ## Development
 For development, we recommend running `demo` mode
 ```bash

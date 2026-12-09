@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/logdyhq/breser"
+	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/models"
+	"github.com/logdyhq/logdy-core/utils"
 )
 
 // Defaults and hard caps for the read API. They exist so a model cannot ask for
@@ -43,6 +45,10 @@ type recordItem struct {
 	Content string                `json:"content"`
 	JSON    json.RawMessage       `json:"json,omitempty"`
 	Fields  map[string]string     `json:"fields,omitempty"`
+	// Columns are the layout columns rendered for this record, keyed by column
+	// id. They come from the user's column handlers, which now run in the
+	// process instead of only in the browser.
+	Columns map[string]columns.Cell `json:"columns,omitempty"`
 }
 
 type recordsResponse struct {
@@ -73,6 +79,12 @@ type metaResponse struct {
 	BytesLimit   int64  `json:"bytes_limit"`
 	DroppedTotal uint64 `json:"dropped_total"`
 	Engine       string `json:"engine"`
+	// Columns lists the layout columns the API can render, so a client knows
+	// what to expect in record items.
+	Columns []columns.Column `json:"columns,omitempty"`
+	// ColumnsError is set when the layout exists but could not be compiled; the
+	// reason should be visible rather than a page that silently has no columns.
+	ColumnsError string `json:"columns_error,omitempty"`
 }
 
 // encodeCursor binds a seq to the process generation. A cursor from a previous
@@ -97,7 +109,7 @@ func decodeCursor(cursor string) (string, uint64, error) {
 
 // handleV1Meta reports the buffer window and the totals a reader needs to decide
 // what it can still ask for.
-func handleV1Meta(config *Config, clients *ClientsStruct) http.HandlerFunc {
+func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
@@ -115,7 +127,7 @@ func handleV1Meta(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			bytesLimit = DEFAULT_BUFFER_BYTES
 		}
 
-		writeJSON(w, http.StatusOK, metaResponse{
+		body := metaResponse{
 			Generation:   window.Generation,
 			FirstSeq:     window.FirstSeq,
 			LastSeq:      window.LastSeq,
@@ -126,7 +138,16 @@ func handleV1Meta(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			BytesLimit:   bytesLimit,
 			DroppedTotal: window.Dropped,
 			Engine:       engineVersion(),
-		})
+			Columns:      cols.Current().Columns(),
+		}
+
+		// A layout that exists but does not compile has to be visible, otherwise
+		// the page silently loses its columns and nobody knows why.
+		if err := cols.LastError(); err != nil {
+			body.ColumnsError = err.Error()
+		}
+
+		writeJSON(w, http.StatusOK, body)
 	}
 }
 
@@ -136,7 +157,7 @@ func handleV1Meta(config *Config, clients *ClientsStruct) http.HandlerFunc {
 //	GET /api/v1/records?after_seq=1234&limit=50
 //	GET /api/v1/records?cursor=<generation>:<seq>&limit=50
 //	GET /api/v1/records?around_seq=1234&before=20&after=20
-func handleV1Records(config *Config, clients *ClientsStruct) http.HandlerFunc {
+func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
@@ -202,7 +223,34 @@ func handleV1Records(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			response.Items = append(response.Items, newRecordItem(msg))
 		}
 
+		renderColumns(query.Get("columns"), cols, result.Items, response.Items)
+
 		writeJSON(w, http.StatusOK, response)
+	}
+}
+
+// renderColumns attaches the rendered layout columns to the response items.
+// Columns default to on when a layout defines them (that is the point), and
+// ?columns=0 turns them off for a caller that only wants the raw records.
+func renderColumns(flag string, cols *columns.Loader, msgs []models.Message, items []recordItem) {
+	if strings.TrimSpace(flag) == "0" {
+		return
+	}
+
+	set := cols.Current()
+	if set == nil {
+		return
+	}
+
+	rendered, err := set.EvaluateMany(msgs)
+	if err != nil {
+		utils.Logger.WithField("error", err).Warn("Could not render layout columns")
+
+		return
+	}
+
+	for i := range items {
+		items[i].Columns = rendered[i]
 	}
 }
 

@@ -6,10 +6,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/logdyhq/logdy-core/columns"
 	. "github.com/logdyhq/logdy-core/models"
 
 	"github.com/stretchr/testify/assert"
@@ -19,6 +22,7 @@ import (
 type readApiFixture struct {
 	clients *ClientsStruct
 	config  *Config
+	cols    *columns.Loader
 	ch      chan Message
 }
 
@@ -32,6 +36,7 @@ func newReadApiFixture(t *testing.T, maxCount int64, maxBytes int64) *readApiFix
 
 	return &readApiFixture{
 		clients: clients,
+		cols:    columns.NewLoader(""),
 		ch:      ch,
 		config: &Config{
 			ServerIp:        "127.0.0.1",
@@ -82,7 +87,7 @@ func (f *readApiFixture) records(t *testing.T, query string) (*httptest.Response
 	values, err := url.ParseQuery(query)
 	require.NoError(t, err)
 
-	handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients))
+	handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/records?"+values.Encode(), nil)
 	recorder := httptest.NewRecorder()
 	handler(recorder, req)
@@ -98,7 +103,7 @@ func (f *readApiFixture) records(t *testing.T, query string) (*httptest.Response
 func (f *readApiFixture) meta(t *testing.T) (*httptest.ResponseRecorder, metaResponse) {
 	t.Helper()
 
-	handler := readApiMiddleware(f.config, handleV1Meta(f.config, f.clients))
+	handler := readApiMiddleware(f.config, handleV1Meta(f.config, f.clients, f.cols))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil)
 	recorder := httptest.NewRecorder()
 	handler(recorder, req)
@@ -335,7 +340,7 @@ func TestV1RecordsEmptyBuffer(t *testing.T) {
 func TestV1RecordsRejectsNonGet(t *testing.T) {
 	f := newReadApiFixture(t, 1000, 0)
 
-	handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients))
+	handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/records", nil)
 	recorder := httptest.NewRecorder()
 	handler(recorder, req)
@@ -357,6 +362,75 @@ func TestV1RecordsIncludesJSONAndTimestamp(t *testing.T) {
 	assert.Equal(t, 1, item.Mtype)
 }
 
+// writeLayout points the fixture at a temporary layout file with one column.
+func (f *readApiFixture) writeLayout(t *testing.T, tsHandler string) {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+
+	body, err := json.Marshal(map[string]any{
+		"name": "test layout",
+		"columns": []map[string]any{
+			{"id": "level", "name": "Level", "handlerTsCode": tsHandler},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+
+	f.cols = columns.NewLoader(path)
+}
+
+func TestV1RecordsRenderLayoutColumns(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.writeLayout(t, `(line: Message): CellHandler => ({ text: line.json_content.level.toUpperCase() })`)
+	f.ingestJSON(t, 4)
+
+	recorder, body := f.records(t, "")
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	require.Len(t, body.Items, 4)
+	require.NotNil(t, body.Items[3].Columns)
+	// ingestJSON alternates: even indexes are errors, odd ones info
+	assert.Equal(t, "INFO", body.Items[3].Columns["level"].Text)
+	assert.Equal(t, "ERROR", body.Items[2].Columns["level"].Text)
+}
+
+func TestV1RecordsColumnsCanBeDisabled(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.writeLayout(t, `(line: Message): CellHandler => ({ text: "x" })`)
+	f.ingestJSON(t, 2)
+
+	_, body := f.records(t, "columns=0")
+	require.Len(t, body.Items, 2)
+	assert.Nil(t, body.Items[0].Columns)
+}
+
+func TestV1MetaListsLayoutColumns(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	f.writeLayout(t, `(line: Message): CellHandler => ({ text: "x" })`)
+
+	_, body := f.meta(t)
+
+	require.Len(t, body.Columns, 1)
+	assert.Equal(t, columns.Column{ID: "level", Name: "Level"}, body.Columns[0])
+	assert.Empty(t, body.ColumnsError)
+}
+
+func TestV1MetaReportsBrokenLayout(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+	require.NoError(t, os.WriteFile(path, []byte(`{"columns": [`), 0o644))
+	f.cols = columns.NewLoader(path)
+
+	_, body := f.meta(t)
+
+	assert.Empty(t, body.Columns)
+	assert.NotEmpty(t, body.ColumnsError)
+}
+
 func TestReadApiAuth(t *testing.T) {
 	t.Run("loopback without a key", func(t *testing.T) {
 		f := newReadApiFixture(t, 100, 0)
@@ -370,7 +444,7 @@ func TestReadApiAuth(t *testing.T) {
 		f := newReadApiFixture(t, 100, 0)
 		f.config.ServerIp = "0.0.0.0"
 
-		handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients))
+		handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/records", nil)
 		recorder := httptest.NewRecorder()
 		handler(recorder, req)
@@ -384,7 +458,7 @@ func TestReadApiAuth(t *testing.T) {
 		f.ingestJSON(t, 1)
 		f.config.ApiKey = "s3cret"
 
-		handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients))
+		handler := readApiMiddleware(f.config, handleV1Records(f.config, f.clients, f.cols))
 
 		call := func(header string) int {
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/records", nil)

@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/utils"
 
 	"github.com/sirupsen/logrus"
@@ -91,9 +92,11 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 
 	// The read API is registered on both mux flavours. Keeping it in one helper
 	// avoids the two registration blocks drifting apart.
+	columnsLoader := columns.NewLoader(config.ConfigFilePath)
+
 	registerReadApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
-		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients)))
-		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients)))
+		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients, columnsLoader)))
+		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients, columnsLoader)))
 	}
 
 	v := reflect.ValueOf(serveMux)
