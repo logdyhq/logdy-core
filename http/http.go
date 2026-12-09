@@ -100,6 +100,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	registerReadApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
 		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients, columnsLoader)))
 		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients, columnsLoader)))
+		register(config.HttpPathPrefix+READ_API_SIGNATURES, readApiMiddleware(config, handleV1Signatures(config, clients)))
 	}
 
 	v := reflect.ValueOf(serveMux)

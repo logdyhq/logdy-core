@@ -282,6 +282,35 @@ page.
 This means the TypeScript columns an agent sees through the API are the same ones
 a human sees in the browser: one implementation, not two.
 
+### Fingerprints
+
+`GET /api/v1/signatures` groups the records in a window by their normalized
+shape: same message, different ids, numbers, addresses and paths. It answers
+"what is failing, and how often" without handing a model thousands of lines.
+
+```json
+{"generation":"…","first_seq":1,"last_seq":60,"window":{"from_seq":1,"to_seq":60,"scanned":60},
+ "signatures":[{"hash":"485051f5464ffbc2","pattern":"db connection refused <ip>","level":"error",
+                "source":"stdio","count":40,"first_seq":1,"last_seq":40,
+                "sample_seq":1,"sample":{"seq":1,"ts":1700000000001,"content":"…"}}]}
+```
+
+| query parameter | meaning |
+| --- | --- |
+| `limit` | signatures to return (default 20, max 100) |
+| `scan` | records to examine (default 20000); the window is reported |
+| `context` | neighbours to attach to each sample (default 0, max 5) |
+| `q` | only group records matching a [Breser](https://logdy.dev/docs/breser) query |
+| `after_seq` / `cursor` | start the window after a seq, same semantics as `/records` |
+
+Normalization masks UUIDs, IP addresses, hex ids, floats, integers, quoted
+strings and absolute paths; paths and IPs are masked before numbers, otherwise
+`/api/items/1` and `10.4.51.7` would fragment into per-request and per-host
+signatures. Counts are exact **for the scanned window**, which is in the
+response — there are no lifetime counts and no claim about what fell out of the
+buffer. `hash` is 16 hex characters (64-bit FNV-1a) so a client can cache a
+signature across polls.
+
 ## Development
 For development, we recommend running `demo` mode
 ```bash
