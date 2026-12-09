@@ -14,7 +14,6 @@ import UpdateBar from "./components/UpdateBar.vue"
 import Confirm from "./components/ConfirmModal.vue"
 import FeedbackModal from "./components/FeedbackModal.vue"
 import Import from "./components/Import.vue"
-import LoadLogs from "./components/LoadLogs.vue"
 import DockerPicker from "./components/DockerPicker.vue"
 import DoubleLeft from "./components/icon/DoubleLeft.vue"
 import DoubleRight from "./components/icon/DoubleRight.vue"
@@ -183,27 +182,15 @@ const connectToWs = () => {
       case "client_joined":
         client.setAuthToken(m.client_id);
         break
-      case "client_msg_status":
-        if (!store.receiveCounters) {
-          store.receiveCounters = {
-            MessageCount: 0,
-            MessagesToTail: 0,
-            LastDeliveredIdx: 0
-          }
-        }
-
-        store.receiveCounters.MessageCount = (m as any).stats.msg_count
-        store.receiveCounters.MessagesToTail = (m as any).client.count_to_tail
-        store.receiveCounters.LastDeliveredIdx = (m as any).client.last_delivered_id_idx
-        break
       case "log_bulk":
         // The UI keeps no rows of its own: new records are re-read through the
         // same query, so they obey the active filter and facet selection.
         store.markNewData()
         break
       default:
-        console.error(m)
-        throw new Error("Unrecognized message")
+        // The socket is a change signal for the table, not a source of rows:
+        // frames the UI does not need (counters, cursor status) are ignored.
+        break
     }
 
   }
@@ -368,7 +355,6 @@ const updateSampleLine = () => {
     <Import v-if="store.modalShow == 'import'" :layout="(store.layout as Layout)" @layout-loaded="layoutLoaded" />
     <ExportLogs v-if="store.modalShow == 'export-logs'" :rows="store.rows" :visible-rows="store.displayRows"
       :layout="(store.layout as Layout)" />
-    <LoadLogs v-if="store.modalShow == 'load-logs'" />
     <DockerPicker v-if="store.modalShow == 'docker'" />
     <FeedbackModal v-if="store.modalShow == 'feedback'" />
   </Modal>

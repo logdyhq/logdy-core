@@ -20,6 +20,10 @@ const changePeriod = (period?: Period) => {
     } else {
         let splitted = period.split("_")
         from.value = moment().subtract(parseInt(splitted[0]), splitted[1] as DurationInputArg2).format().slice(0, 19)
+        to.value = undefined
+
+        // a preset is a finished choice: apply it instead of asking for Submit
+        submitDates(true)
     }
 }
 
