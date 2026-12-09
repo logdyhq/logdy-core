@@ -226,6 +226,51 @@ curl -OJ "http://localhost:8080/api/log/download?format=csv"
 
 When the UI is served under a subpath, the endpoint follows it (`--ui-path /logdy` → `/logdy/api/log/download`).
 
+### Read API for agents
+
+`/api/v1/meta` and `/api/v1/records` are the read side of the buffer, made for
+programmatic readers (an agent, a script, an editor plugin): no browser, no
+`logdy-client-id`, bounded responses.
+
+Authentication: with `--api-key` set, send `Authorization: Bearer <key>`. Without
+a key the API is only served when Logdy is bound to loopback (`--ui-ip
+127.0.0.1`, the default); bound anywhere else it answers `403` until you set a
+key. This keeps `node app.js | logdy` usable without handing the buffer to the
+network.
+
+`GET /api/v1/meta` describes what the buffer still holds:
+
+```json
+{"generation":"kQvB7xJc1mZp","first_seq":151,"last_seq":200,"next_seq":201,
+ "records":50,"bytes":5234,"records_limit":100000,"bytes_limit":33554432,
+ "dropped_total":150,"engine":"github.com/logdyhq/breser v0.1.0"}
+```
+
+`GET /api/v1/records` returns a bounded page, newest first unless paged:
+
+| query parameter | meaning |
+| --- | --- |
+| `limit` | records to return (default 50, max 500) |
+| `bytes` | payload budget for the page (default 256 KiB, max 1 MiB) |
+| `scan` | records to examine at most (default 20000); bounds a filtered read |
+| `q` | a [Breser](https://logdy.dev/docs/breser) query over `{data, raw, ts, origin}` |
+| `after_seq` | continue after a seq number |
+| `cursor` | continue after a seq, bound to the process generation |
+| `around_seq` + `before`/`after` | context around one record |
+
+Every response carries `first_seq` and `last_seq` (the retained window),
+`dropped` (how many records were evicted between your cursor and the oldest one
+still available), `scanned`, `returned`, `truncated` and `next_cursor`. A cursor
+from a previous process is refused with `409 {"error":"process restarted"}`
+instead of silently resuming at the wrong place. `next_after_seq` advances over
+records that were *scanned*, including ones the query filtered out, so a page
+that matches nothing still makes progress.
+
+```bash
+curl "http://localhost:8080/api/v1/records?q=data.level == \"error\"&limit=20"
+curl "http://localhost:8080/api/v1/records?around_seq=120&before=5&after=5"
+```
+
 ## Development
 For development, we recommend running `demo` mode
 ```bash

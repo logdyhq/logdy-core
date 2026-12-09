@@ -89,6 +89,13 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// Use the file system to serve static files
 	fs := http.FileServer(http.FS(assets))
 
+	// The read API is registered on both mux flavours. Keeping it in one helper
+	// avoids the two registration blocks drifting apart.
+	registerReadApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
+		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients)))
+		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients)))
+	}
+
 	v := reflect.ValueOf(serveMux)
 	if serveMux == nil || v.IsNil() {
 		utils.Logger.Debug("Using net/http")
@@ -102,6 +109,8 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		http.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
 
+		registerReadApi(http.HandleFunc)
+
 		http.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	} else {
 		utils.Logger.Debug("Using serveMux", serveMux)
@@ -114,6 +123,8 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave())
 		serveMux.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
+
+		registerReadApi(serveMux.HandleFunc)
 
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	}

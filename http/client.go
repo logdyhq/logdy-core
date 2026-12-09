@@ -246,6 +246,11 @@ func (c *ClientsStruct) Window() WindowInfo {
 	c.ringMu.RLock()
 	defer c.ringMu.RUnlock()
 
+	return c.windowLocked()
+}
+
+// windowLocked is Window for callers that already hold ringMu.
+func (c *ClientsStruct) windowLocked() WindowInfo {
 	info := WindowInfo{
 		Generation: c.generation,
 		Count:      c.ring.Len(),

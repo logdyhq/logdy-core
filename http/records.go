@@ -1,0 +1,462 @@
+package http
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"runtime/debug"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/logdyhq/breser"
+	"github.com/logdyhq/logdy-core/models"
+)
+
+// Defaults and hard caps for the read API. They exist so a model cannot ask for
+// the whole buffer by accident, and so a page always has a bounded cost.
+const (
+	DEFAULT_RECORDS_LIMIT = 50
+	MAX_RECORDS_LIMIT     = 500
+	DEFAULT_RECORDS_BYTES = 256 << 10
+	MAX_RECORDS_BYTES     = 1 << 20
+	DEFAULT_SCAN_LIMIT    = 20_000
+	MAX_SCAN_LIMIT        = 200_000
+	DEFAULT_AROUND_COUNT  = 20
+)
+
+const (
+	READ_API_META    = "api/v1/meta"
+	READ_API_RECORDS = "api/v1/records"
+)
+
+// recordItem is one record as the API hands it out. Fields are never omitted to
+// save space: a model reasons badly about shapes that change between responses.
+type recordItem struct {
+	Seq     uint64                `json:"seq"`
+	Ts      int64                 `json:"ts"`
+	TsISO   string                `json:"ts_iso"`
+	Mtype   int                   `json:"mtype"`
+	Origin  *models.MessageOrigin `json:"origin"`
+	Content string                `json:"content"`
+	JSON    json.RawMessage       `json:"json,omitempty"`
+	Fields  map[string]string     `json:"fields,omitempty"`
+}
+
+type recordsResponse struct {
+	Generation string `json:"generation"`
+	FirstSeq   uint64 `json:"first_seq"`
+	LastSeq    uint64 `json:"last_seq"`
+	// NextAfterSeq is the seq a client should continue after. Omitted when the
+	// read reached the end of the buffer.
+	NextAfterSeq uint64 `json:"next_after_seq,omitempty"`
+	// NextCursor is the same continuation, bound to this process generation.
+	NextCursor string       `json:"next_cursor,omitempty"`
+	StartAfter *uint64      `json:"start_after_seq,omitempty"`
+	Dropped    uint64       `json:"dropped"`
+	Scanned    int          `json:"scanned"`
+	Returned   int          `json:"returned"`
+	Truncated  bool         `json:"truncated"`
+	Items      []recordItem `json:"items"`
+}
+
+type metaResponse struct {
+	Generation   string `json:"generation"`
+	FirstSeq     uint64 `json:"first_seq"`
+	LastSeq      uint64 `json:"last_seq"`
+	NextSeq      uint64 `json:"next_seq"`
+	Records      int    `json:"records"`
+	Bytes        int64  `json:"bytes"`
+	RecordsLimit int64  `json:"records_limit"`
+	BytesLimit   int64  `json:"bytes_limit"`
+	DroppedTotal uint64 `json:"dropped_total"`
+	Engine       string `json:"engine"`
+}
+
+// encodeCursor binds a seq to the process generation. A cursor from a previous
+// process must be rejected rather than applied, because seq restarts at 1.
+func encodeCursor(generation string, seq uint64) string {
+	return generation + ":" + strconv.FormatUint(seq, 10)
+}
+
+func decodeCursor(cursor string) (string, uint64, error) {
+	generation, rawSeq, ok := strings.Cut(cursor, ":")
+	if !ok || generation == "" {
+		return "", 0, fmt.Errorf("invalid cursor %q", cursor)
+	}
+
+	seq, err := strconv.ParseUint(rawSeq, 10, 64)
+	if err != nil {
+		return "", 0, fmt.Errorf("invalid cursor %q", cursor)
+	}
+
+	return generation, seq, nil
+}
+
+// handleV1Meta reports the buffer window and the totals a reader needs to decide
+// what it can still ask for.
+func handleV1Meta(config *Config, clients *ClientsStruct) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
+			return
+		}
+
+		window := clients.Window()
+
+		recordsLimit := config.MaxMessageCount
+		if recordsLimit == 0 {
+			recordsLimit = 100_000
+		}
+		bytesLimit := config.BufferBytes
+		if bytesLimit == 0 {
+			bytesLimit = DEFAULT_BUFFER_BYTES
+		}
+
+		writeJSON(w, http.StatusOK, metaResponse{
+			Generation:   window.Generation,
+			FirstSeq:     window.FirstSeq,
+			LastSeq:      window.LastSeq,
+			NextSeq:      window.LastSeq + 1,
+			Records:      window.Count,
+			Bytes:        window.Bytes,
+			RecordsLimit: recordsLimit,
+			BytesLimit:   bytesLimit,
+			DroppedTotal: window.Dropped,
+			Engine:       engineVersion(),
+		})
+	}
+}
+
+// handleV1Records serves a bounded page of records.
+//
+//	GET /api/v1/records?limit=50&q=<breser>
+//	GET /api/v1/records?after_seq=1234&limit=50
+//	GET /api/v1/records?cursor=<generation>:<seq>&limit=50
+//	GET /api/v1/records?around_seq=1234&before=20&after=20
+func handleV1Records(config *Config, clients *ClientsStruct) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
+			return
+		}
+
+		query := r.URL.Query()
+
+		req, startAfter, err := parseReadWindowRequest(query)
+		if err != nil {
+			httpError(err.Error(), w, http.StatusBadRequest)
+			return
+		}
+
+		if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
+			cursorGeneration, seq, err := decodeCursor(cursor)
+			if err != nil {
+				httpError(err.Error(), w, http.StatusBadRequest)
+				return
+			}
+			if cursorGeneration != clients.Generation() {
+				writeJSON(w, http.StatusConflict, map[string]string{
+					"error":      "process restarted",
+					"generation": clients.Generation(),
+				})
+				return
+			}
+			req.After = &seq
+			startAfter = &seq
+		}
+
+		req.Filter, err = buildQueryFilter(query.Get("q"))
+		if err != nil {
+			httpError(err.Error(), w, http.StatusBadRequest)
+			return
+		}
+
+		result, err := clients.ReadWindow(req)
+		if err != nil {
+			// The only error source inside a read window is the query itself.
+			httpError(err.Error(), w, http.StatusBadRequest)
+			return
+		}
+
+		response := recordsResponse{
+			Generation: result.Window.Generation,
+			FirstSeq:   result.Window.FirstSeq,
+			LastSeq:    result.Window.LastSeq,
+			StartAfter: startAfter,
+			Dropped:    result.Dropped,
+			Scanned:    result.Scanned,
+			Returned:   len(result.Items),
+			Truncated:  result.Truncated,
+			Items:      make([]recordItem, 0, len(result.Items)),
+		}
+
+		if result.NextSeq > 0 {
+			response.NextAfterSeq = result.NextSeq
+			response.NextCursor = encodeCursor(result.Window.Generation, result.NextSeq)
+		}
+
+		for _, msg := range result.Items {
+			response.Items = append(response.Items, newRecordItem(msg))
+		}
+
+		writeJSON(w, http.StatusOK, response)
+	}
+}
+
+func newRecordItem(msg models.Message) recordItem {
+	item := recordItem{
+		Seq:     msg.Seq,
+		Ts:      msg.Ts,
+		TsISO:   time.UnixMilli(msg.Ts).UTC().Format(time.RFC3339Nano),
+		Mtype:   int(msg.Mtype),
+		Origin:  msg.Origin,
+		Content: msg.Content,
+	}
+
+	if len(msg.JsonContent) > 0 {
+		item.JSON = msg.JsonContent
+	}
+
+	return item
+}
+
+// parseReadWindowRequest validates and bounds the query string. Paging modes are
+// mutually exclusive: mixing them would make "which cursor wins" ambiguous.
+func parseReadWindowRequest(query map[string][]string) (ReadWindowRequest, *uint64, error) {
+	get := func(name string) string {
+		values := query[name]
+		if len(values) == 0 {
+			return ""
+		}
+		return strings.TrimSpace(values[0])
+	}
+
+	req := ReadWindowRequest{
+		Limit: DEFAULT_RECORDS_LIMIT,
+		Bytes: DEFAULT_RECORDS_BYTES,
+		Scan:  DEFAULT_SCAN_LIMIT,
+	}
+
+	if raw := get("limit"); raw != "" {
+		limit, err := strconv.Atoi(raw)
+		if err != nil || limit <= 0 {
+			return req, nil, fmt.Errorf("invalid limit %q", raw)
+		}
+		if limit > MAX_RECORDS_LIMIT {
+			limit = MAX_RECORDS_LIMIT
+		}
+		req.Limit = limit
+	}
+
+	if raw := get("bytes"); raw != "" {
+		bytes, err := strconv.Atoi(raw)
+		if err != nil || bytes <= 0 {
+			return req, nil, fmt.Errorf("invalid bytes %q", raw)
+		}
+		if bytes > MAX_RECORDS_BYTES {
+			bytes = MAX_RECORDS_BYTES
+		}
+		req.Bytes = bytes
+	}
+
+	if raw := get("scan"); raw != "" {
+		scan, err := strconv.Atoi(raw)
+		if err != nil || scan <= 0 {
+			return req, nil, fmt.Errorf("invalid scan %q", raw)
+		}
+		if scan > MAX_SCAN_LIMIT {
+			scan = MAX_SCAN_LIMIT
+		}
+		req.Scan = scan
+	}
+
+	hasAfterSeq := get("after_seq") != ""
+	hasAround := get("around_seq") != ""
+	hasCursor := get("cursor") != ""
+
+	modes := 0
+	for _, present := range []bool{hasAfterSeq, hasAround, hasCursor} {
+		if present {
+			modes++
+		}
+	}
+	if modes > 1 {
+		return req, nil, fmt.Errorf("use only one of after_seq, around_seq or cursor")
+	}
+
+	var startAfter *uint64
+
+	switch {
+	case hasAfterSeq:
+		seq, err := strconv.ParseUint(get("after_seq"), 10, 64)
+		if err != nil {
+			return req, nil, fmt.Errorf("invalid after_seq %q", get("after_seq"))
+		}
+		req.After = &seq
+		startAfter = &seq
+
+	case hasAround:
+		seq, err := strconv.ParseUint(get("around_seq"), 10, 64)
+		if err != nil {
+			return req, nil, fmt.Errorf("invalid around_seq %q", get("around_seq"))
+		}
+		req.Around = &seq
+		req.Before = DEFAULT_AROUND_COUNT
+		req.AfterCount = DEFAULT_AROUND_COUNT
+
+		if raw := get("before"); raw != "" {
+			before, err := strconv.Atoi(raw)
+			if err != nil || before < 0 {
+				return req, nil, fmt.Errorf("invalid before %q", raw)
+			}
+			if before > MAX_RECORDS_LIMIT {
+				before = MAX_RECORDS_LIMIT
+			}
+			req.Before = before
+		}
+		if raw := get("after"); raw != "" {
+			after, err := strconv.Atoi(raw)
+			if err != nil || after < 0 {
+				return req, nil, fmt.Errorf("invalid after %q", raw)
+			}
+			if after > MAX_RECORDS_LIMIT {
+				after = MAX_RECORDS_LIMIT
+			}
+			req.AfterCount = after
+		}
+
+	default:
+		req.Tail = req.Limit
+	}
+
+	return req, startAfter, nil
+}
+
+// buildQueryFilter parses a breser query once and returns a per-record
+// predicate over the same object shape the browser evaluates.
+func buildQueryFilter(query string) (func(models.Message) (bool, error), error) {
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, nil
+	}
+
+	parser := breser.NewParser(query, breser.WithFunctionRegistry(breser.NewBuiltinRegistry()))
+	expr, err := parser.Parse()
+	if err != nil {
+		return nil, fmt.Errorf("query error: %w", err)
+	}
+
+	return func(msg models.Message) (bool, error) {
+		object, err := queryObject(msg)
+		if err != nil {
+			return false, err
+		}
+
+		return expr.Evaluate(object)
+	}, nil
+}
+
+// queryObject is the record as breser sees it: the same envelope the Web UI
+// evaluates, so a query behaves identically in both places.
+func queryObject(msg models.Message) (map[string]any, error) {
+	object := map[string]any{
+		"raw": msg.Content,
+		"ts":  msg.Ts,
+	}
+
+	if len(msg.JsonContent) > 0 {
+		var parsed any
+		if err := json.Unmarshal(msg.JsonContent, &parsed); err != nil {
+			return nil, fmt.Errorf("record %d has invalid json: %w", msg.Seq, err)
+		}
+		object["data"] = parsed
+	}
+
+	if msg.Origin != nil {
+		object["origin"] = map[string]any{
+			"file":       msg.Origin.File,
+			"port":       msg.Origin.Port,
+			"api_source": msg.Origin.ApiSource,
+		}
+	}
+
+	return object, nil
+}
+
+// readApiMiddleware protects the read API. With an api key configured the key is
+// required; without one the API is only served when Logdy is bound to loopback,
+// so the default `node app.js | logdy` stays usable without handing the buffer
+// to the network.
+func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if config.ApiKey != "" {
+			header := r.Header.Get(API_KEY_HEADER_NAME)
+			key, ok := strings.CutPrefix(header, "Bearer ")
+			if !ok || key == "" {
+				httpError("Missing '"+API_KEY_HEADER_NAME+"' header with the api key", w, http.StatusUnauthorized)
+				return
+			}
+			if key != config.ApiKey {
+				httpError("Invalid api key", w, http.StatusUnauthorized)
+				return
+			}
+
+			f(w, r)
+			return
+		}
+
+		if !isLoopbackBind(config.ServerIp) {
+			httpError("The read API requires --api-key unless Logdy is bound to loopback (--ui-ip 127.0.0.1)", w, http.StatusForbidden)
+			return
+		}
+
+		f(w, r)
+	}
+}
+
+func isLoopbackBind(ip string) bool {
+	switch ip {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+
+	parsed := net.ParseIP(ip)
+
+	return parsed != nil && parsed.IsLoopback()
+}
+
+var (
+	engineVersionOnce sync.Once
+	engineVersionText string
+)
+
+// engineVersion reports which breser build answers queries, so a client can spot
+// a server that is running a different engine than the UI it is used with.
+func engineVersion() string {
+	engineVersionOnce.Do(func() {
+		engineVersionText = "breser"
+
+		info, ok := debug.ReadBuildInfo()
+		if !ok {
+			return
+		}
+
+		for _, dep := range info.Deps {
+			if dep.Path == "github.com/logdyhq/breser" {
+				engineVersionText = dep.Path + " " + dep.Version
+				return
+			}
+		}
+	})
+
+	return engineVersionText
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(payload)
+}
