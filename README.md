@@ -404,10 +404,24 @@ stale, writes `.dev/app.log`, keeps appending to it so the UI streams live, and
 opens the UI on <http://127.0.0.1:8123>. The layout from
 [`dev/logdy.config.json`](dev/logdy.config.json) defines the table columns, the
 facets and a middleware, so you can edit a handler and reload the page to see the
-result. Ask it for more lines or another port:
+result.
+
+By default it writes **100,000 lines** (a 21 MB file) and buffers all of them
+(`--buffer-size 256M --max-message-count 200000`), so it is also a decent load
+test: ingest takes about two seconds and nothing is dropped. The table shows the
+newest 100 and follows the lines that keep arriving; everything else stays
+reachable through the read API and the log browser that the "Load logs" button in
+the top bar opens when following is paused:
 
 ```bash
-make dev PORT=9000 LINES=1000 RATE=10
+curl 'http://127.0.0.1:8123/api/v1/records?after_seq=50000&limit=2'
+```
+
+Ask for another volume, rate or port:
+
+```bash
+make dev LINES=1000 RATE=10 PORT=9000            # small and quiet
+make dev LINES=500000 BUFFER_SIZE=1G MAX_MESSAGES=600000   # stress run
 ```
 
 `make help` lists the other targets: `setup`, `ui`, `build`, `logs`, `demo`,
