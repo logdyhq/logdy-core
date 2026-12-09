@@ -3,6 +3,7 @@ package main
 import (
 	"testing"
 
+	"github.com/logdyhq/logdy-core/http"
 	"github.com/spf13/cobra"
 )
 
@@ -104,9 +105,73 @@ func TestParseConfigUiTitle(t *testing.T) {
 	})
 }
 
+func TestParseConfigBufferSize(t *testing.T) {
+	t.Run("default when nothing is configured", func(t *testing.T) {
+		t.Setenv("LOGDY_BUFFER_SIZE", "")
+
+		cmd := newConfigTestCommand()
+		parseConfig(cmd)
+
+		if config.BufferBytes != http.DEFAULT_BUFFER_BYTES {
+			t.Fatalf("expected the default buffer size, got %d", config.BufferBytes)
+		}
+	})
+
+	t.Run("from environment", func(t *testing.T) {
+		t.Setenv("LOGDY_BUFFER_SIZE", "8M")
+
+		cmd := newConfigTestCommand()
+		parseConfig(cmd)
+
+		if config.BufferBytes != 8<<20 {
+			t.Fatalf("expected 8 MiB from the environment, got %d", config.BufferBytes)
+		}
+	})
+
+	t.Run("flag wins over environment", func(t *testing.T) {
+		t.Setenv("LOGDY_BUFFER_SIZE", "8M")
+
+		cmd := newConfigTestCommand()
+		if err := cmd.Flags().Set("buffer-size", "1M"); err != nil {
+			t.Fatal(err)
+		}
+		parseConfig(cmd)
+
+		if config.BufferBytes != 1<<20 {
+			t.Fatalf("expected the flag value, got %d", config.BufferBytes)
+		}
+	})
+
+	t.Run("bytes without a suffix", func(t *testing.T) {
+		t.Setenv("LOGDY_BUFFER_SIZE", "")
+
+		cmd := newConfigTestCommand()
+		if err := cmd.Flags().Set("buffer-size", "65536"); err != nil {
+			t.Fatal(err)
+		}
+		parseConfig(cmd)
+
+		if config.BufferBytes != 65536 {
+			t.Fatalf("expected 65536 bytes, got %d", config.BufferBytes)
+		}
+	})
+
+	t.Run("invalid value keeps the default", func(t *testing.T) {
+		t.Setenv("LOGDY_BUFFER_SIZE", "not-a-size")
+
+		cmd := newConfigTestCommand()
+		parseConfig(cmd)
+
+		if config.BufferBytes != http.DEFAULT_BUFFER_BYTES {
+			t.Fatalf("expected the default for an invalid size, got %d", config.BufferBytes)
+		}
+	})
+}
+
 func newConfigTestCommand() *cobra.Command {
 	cmd := &cobra.Command{Use: "test"}
 	cmd.Flags().StringP("ui-title", "", "", "")
 	cmd.Flags().StringP("ui-pass", "", "", "")
+	cmd.Flags().StringP("buffer-size", "", "", "")
 	return cmd
 }

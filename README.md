@@ -176,6 +176,7 @@ Flags:
       --append-to-file string         Path to a file where message logs will be appended, the file will be created if it doesn't exist (env: LOGDY_APPEND_TO_FILE)
       --append-to-file-raw            When 'append-to-file' is set, raw lines without metadata will be saved to a file
       --bulk-window int               A time window during which log messages are gathered and send in a bulk to a client. Decreasing this window will improve the 'real-time' feeling of messages presented on the screen but could decrease UI performance (default 100)
+      --buffer-size string            Max amount of memory used by the message buffer, in bytes or with a K/M/G suffix (env: LOGDY_BUFFER_SIZE) (default "32M")
       --config string                 Path to a file where a config (json) for the UI is located (env: LOGDY_CONFIG)
       --disable-ansi-code-stripping   Use this flag to disable Logdy from stripping ANSI sequence codes
   -t, --fallthrough                   Will fallthrough all of the stdin received to the terminal as is (will display incoming messages)
@@ -209,7 +210,9 @@ curl -X POST http://localhost:8080/api/log \
 `ts` accepts either an RFC 3339 timestamp or a UNIX timestamp in milliseconds; `log` can be any JSON value.
 
 ### Download buffered logs
-`GET /api/log/download` exports what the server currently holds in its message buffer (`--max-message-count`).
+`GET /api/log/download` exports what the server currently holds in its message buffer (`--max-message-count`, `--buffer-size`).
+
+Every message carries a monotonic `seq` that, unlike the timestamp `id`, never repeats. A reader that keeps the last `seq` it saw can tell exactly how many messages it missed when they fall out of the buffer.
 
 | Query parameter | Description |
 | --- | --- |

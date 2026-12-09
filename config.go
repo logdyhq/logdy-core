@@ -5,6 +5,8 @@ import (
 
 	"github.com/logdyhq/logdy-core/http"
 	"github.com/logdyhq/logdy-core/modes"
+	"github.com/logdyhq/logdy-core/utils"
+	"github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 )
 
@@ -79,6 +81,27 @@ func getStringCfgVal(cli, env string, cmd *cobra.Command) string {
 	return getConfigValue(getFlagString(cli, cmd, false), os.Getenv(env), getFlagString(cli, cmd, true))
 }
 
+// getSizeCfgVal parses a size (bytes, or with a K/M/G suffix) with the usual
+// cli > env > default precedence. An unparseable value keeps the fallback so a
+// typo cannot leave the buffer unbounded.
+func getSizeCfgVal(cli, env string, cmd *cobra.Command, fallback int64) int64 {
+	raw := getStringCfgVal(cli, env, cmd)
+	if raw == "" {
+		return fallback
+	}
+
+	size, err := utils.ParseRotateSize(raw)
+	if err != nil {
+		utils.Logger.WithFields(logrus.Fields{
+			"value": raw,
+			"error": err,
+		}).Warn("Invalid buffer size, using the default")
+		return fallback
+	}
+
+	return size
+}
+
 // this function controls the precedence of arguments for bool values passed:
 // 1. cli
 // 2. default
@@ -112,6 +135,7 @@ func parseConfig(cmd *cobra.Command) {
 
 	config.BulkWindowMs = getIntCfgVal("bulk-window", cmd)
 	config.MaxMessageCount = getIntCfgVal("max-message-count", cmd)
+	config.BufferBytes = getSizeCfgVal("buffer-size", prefix+"BUFFER_SIZE", cmd, http.DEFAULT_BUFFER_BYTES)
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)

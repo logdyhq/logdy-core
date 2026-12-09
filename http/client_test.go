@@ -14,8 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const defaultBulkWindowMs int64 = 100
-
 // setBulkWindow pins the flush window for the duration of a test. The window is
 // a package level variable, so leaking a value into the next test (which used
 // to happen on failure) is what made several of these tests order dependent.
@@ -331,9 +329,9 @@ func TestClientStats(t *testing.T) {
 func TestClientStatsWithLoading(t *testing.T) {
 	ch := make(chan Message)
 	c := NewClients(ch, 1000)
-	client := c.Join(0, false)
-
 	setBulkWindow(t, 1)
+
+	client := c.Join(0, false)
 
 	for i := 1; i <= 100; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}
@@ -387,13 +385,11 @@ func TestClientLoad(t *testing.T) {
 			}
 			c := &ClientsStruct{
 				clients: map[string]*Client{client.id: client},
-				ring:    ring.NewRingQueue[Message](1000),
+				ring:    ring.NewBuffer[Message](1000, 0, nil),
 			}
 			for i := 1; i <= 125; i++ {
 				id := strconv.Itoa(i)
-				if err := c.ring.PushSafe(Message{Content: id, Id: id}); err != nil {
-					t.Fatal(err)
-				}
+				c.ring.Push(Message{Content: id, Id: id})
 			}
 
 			c.Load(client.id, tc.startCount, 25, tc.includeStart)

@@ -1,0 +1,155 @@
+package ring
+
+// Buffer is a FIFO buffer bounded by both an item count and a byte budget.
+//
+// The byte budget is what keeps memory predictable: a ring bounded only by item
+// count stores whatever the lines happen to weigh, so raising the count to keep
+// a longer tail silently multiplies resident memory (large JSON lines cost
+// hundreds of bytes each). Buffer evicts oldest-first until both limits fit, so
+// the caller can promise a memory ceiling instead of a line ceiling.
+//
+// Index 0 is always the oldest retained element, the same convention
+// RingQueue used, so callers that address elements by position keep working
+// even as the window slides.
+type Buffer[T any] struct {
+	items    []T
+	head     int
+	maxItems int
+	maxBytes int64
+	weigh    func(T) int64
+	bytes    int64
+	dropped  uint64
+}
+
+// NewBuffer creates a buffer that holds at most maxItems elements and maxBytes
+// bytes as reported by weigh. A non-positive limit means "unbounded". weigh may
+// be nil, in which case only the item limit applies.
+func NewBuffer[T any](maxItems int, maxBytes int64, weigh func(T) int64) *Buffer[T] {
+	if maxItems < 0 {
+		maxItems = 0
+	}
+
+	capacity := maxItems
+	if capacity > 4096 {
+		// The item limit can be huge (--max-message-count defaults to 100k);
+		// growing into it costs far less than committing to it up front.
+		capacity = 4096
+	}
+
+	return &Buffer[T]{
+		items:    make([]T, 0, capacity),
+		maxItems: maxItems,
+		maxBytes: maxBytes,
+		weigh:    weigh,
+	}
+}
+
+func (b *Buffer[T]) weight(elem T) int64 {
+	if b.weigh == nil {
+		return 0
+	}
+	return b.weigh(elem)
+}
+
+// Push appends an element and evicts from the front until the buffer fits. It
+// reports how many elements were evicted. The most recent element is always
+// kept, even when it alone exceeds maxBytes: dropping it would leave the
+// buffer empty while the producer keeps pushing.
+func (b *Buffer[T]) Push(elem T) int {
+	b.items = append(b.items, elem)
+	b.bytes += b.weight(elem)
+
+	evicted := 0
+	for b.Len() > 1 {
+		overItems := b.maxItems > 0 && b.Len() > b.maxItems
+		overBytes := b.maxBytes > 0 && b.bytes > b.maxBytes
+		if !overItems && !overBytes {
+			break
+		}
+
+		var zero T
+		b.bytes -= b.weight(b.items[b.head])
+		b.items[b.head] = zero
+		b.head++
+		b.dropped++
+		evicted++
+	}
+
+	b.compact()
+
+	return evicted
+}
+
+// compact reclaims the vacated front of the slice once it dominates the
+// allocation, so a long-running buffer does not grow without bound.
+func (b *Buffer[T]) compact() {
+	if b.head == 0 {
+		return
+	}
+	if b.head < 64 || b.head*2 < len(b.items) {
+		return
+	}
+
+	remaining := copy(b.items, b.items[b.head:])
+	b.items = b.items[:remaining]
+	b.head = 0
+}
+
+// Len is the number of elements currently retained.
+func (b *Buffer[T]) Len() int {
+	return len(b.items) - b.head
+}
+
+// Bytes is the accounted size of the retained elements.
+func (b *Buffer[T]) Bytes() int64 {
+	return b.bytes
+}
+
+// Dropped is the number of elements evicted since the buffer was created.
+func (b *Buffer[T]) Dropped() uint64 {
+	return b.dropped
+}
+
+// At returns the element at position i, counting from the oldest retained one.
+func (b *Buffer[T]) At(i int) (T, bool) {
+	var zero T
+	if i < 0 || i >= b.Len() {
+		return zero, false
+	}
+	return b.items[b.head+i], true
+}
+
+// Slice returns a copy of the elements in [from, to). A negative from is
+// treated as 0, a negative to as "to the end", and both are clamped, so a
+// caller asking for a stale window gets a shorter slice rather than an error.
+func (b *Buffer[T]) Slice(from, to int) []T {
+	size := b.Len()
+
+	if from < 0 {
+		from = 0
+	}
+	if to < 0 || to > size {
+		to = size
+	}
+	if from > size {
+		from = size
+	}
+	if from >= to {
+		return []T{}
+	}
+
+	out := make([]T, to-from)
+	copy(out, b.items[b.head+from:b.head+to])
+
+	return out
+}
+
+// Range calls fn for every retained element, oldest first. Returning true stops
+// the iteration.
+func (b *Buffer[T]) Range(fn func(elem T, idx int) bool) {
+	for i := 0; i < b.Len(); i++ {
+		if fn(b.items[b.head+i], i) {
+			return
+		}
+	}
+}
