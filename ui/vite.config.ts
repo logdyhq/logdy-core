@@ -1,3 +1,4 @@
+/// <reference types="vitest" />
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
 import monacoEditorPluginModule from 'vite-plugin-monaco-editor';
@@ -26,6 +27,10 @@ export default defineConfig({
   },
   define: {
     '__APP_VERSION__': JSON.stringify(process.env.npm_package_version),
+  },
+  test: {
+    // the end-to-end suite runs under Playwright, not vitest
+    exclude: ["e2e/**", "node_modules/**"],
   },
   server: {
     host: "0.0.0.0",

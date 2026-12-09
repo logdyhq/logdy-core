@@ -413,19 +413,31 @@ func buildQueryFilter(query string) (func(models.Message) (bool, error), error) 
 
 // queryObject is the record as breser sees it: the same envelope the Web UI
 // evaluates, so a query behaves identically in both places.
+//
+// The JSON document is exposed both under "data" (the documented root) and at the
+// top level, so `level == "error"` works like `data.level == "error"`. A field
+// named raw, ts, origin or data in the log line loses to the envelope: those
+// names have to mean the same thing in every query.
 func queryObject(msg models.Message) (map[string]any, error) {
-	object := map[string]any{
-		"raw": msg.Content,
-		"ts":  msg.Ts,
-	}
+	object := map[string]any{}
 
 	if len(msg.JsonContent) > 0 {
 		var parsed any
 		if err := json.Unmarshal(msg.JsonContent, &parsed); err != nil {
 			return nil, fmt.Errorf("record %d has invalid json: %w", msg.Seq, err)
 		}
+
+		if record, ok := parsed.(map[string]any); ok {
+			for key, value := range record {
+				object[key] = value
+			}
+		}
+
 		object["data"] = parsed
 	}
+
+	object["raw"] = msg.Content
+	object["ts"] = msg.Ts
 
 	if msg.Origin != nil {
 		object["origin"] = map[string]any{

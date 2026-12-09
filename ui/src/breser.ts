@@ -29,6 +29,42 @@ export const BreserFilterData = (data: object[]): BreserFilterResponse => {
     return res
 }
 
+export type FilterableMessage = {
+    content: string
+    json_content?: unknown
+    ts: number
+    origin?: unknown
+}
+
+/**
+ * The object a breser query is evaluated against.
+ *
+ * The JSON document is exposed under `data` (the documented root) *and* at the
+ * top level, so `level == "error"` and `data.level == "error"` both work. The
+ * docs demo uses the bare form, and someone who learns the syntax there must not
+ * get an empty table here. Keys named raw, ts, origin or data always mean the
+ * envelope, never a same-named log field.
+ */
+export const buildFilterObject = (message: FilterableMessage): Record<string, unknown> => {
+    const object: Record<string, unknown> = {}
+    const json = message.json_content
+
+    if (json !== null && typeof json === "object" && !Array.isArray(json)) {
+        Object.assign(object, json as Record<string, unknown>)
+    }
+
+    object.data = json
+    object.raw = message.content
+    object.ts = message.ts
+    object.origin = message.origin
+
+    return object
+}
+
+/** Builds the array payload `GO_EXPR_runQuery` expects. */
+export const buildFilterPayload = (messages: FilterableMessage[]): Record<string, unknown>[] =>
+    messages.map(buildFilterObject)
+
 export type BreserFilterOutcome = {
     /** Set when the query failed while being evaluated (not a syntax error). */
     error?: string

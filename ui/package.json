@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vue-tsc && vite build",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
     "@faker-js/faker": "^8.4.0",
@@ -22,6 +24,7 @@
     "vue-json-pretty": "^2.4.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@types/node": "^22.9.1",
     "@vitejs/plugin-vue": "^4.5.2",
     "@vue/test-utils": "^2.6.0",

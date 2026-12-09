@@ -38,3 +38,39 @@ jobs:
             git -C .. status --porcelain http/assets | head -20
             exit 1
           fi
+
+  # The end-to-end suite drives the real thing: the Go binary with the built UI
+  # embedded, the wasm query engine and a Chrome browser.
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - run: npm ci
+
+      # playwright is configured with channel: "chrome", which uses the Chrome
+      # that ships with the runner image (no browser download)
+      - run: npx playwright test
+
+      - name: Upload the report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: ui/playwright-report
+          retention-days: 7
