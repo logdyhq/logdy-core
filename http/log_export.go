@@ -151,12 +151,7 @@ func handleLogDownload(clients *ClientsStruct, uiPass string) func(w http.Respon
 			return
 		}
 
-		if uiPass != "" && exporterPassword(r) != uiPass {
-			utils.Logger.WithFields(map[string]any{
-				"ip": r.RemoteAddr,
-				"ua": r.Header.Get("user-agent"),
-			}).Info("Client denied")
-			httpError("invalid password", w, http.StatusForbidden)
+		if !uiPasswordAllowed(r, w, uiPass) {
 			return
 		}
 

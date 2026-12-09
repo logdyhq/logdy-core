@@ -16,6 +16,7 @@ import Confirm from "./components/ConfirmModal.vue"
 import FeedbackModal from "./components/FeedbackModal.vue"
 import Import from "./components/Import.vue"
 import LoadLogs from "./components/LoadLogs.vue"
+import DockerPicker from "./components/DockerPicker.vue"
 import DoubleLeft from "./components/icon/DoubleLeft.vue"
 import DoubleRight from "./components/icon/DoubleRight.vue"
 import Flag from "./components/icon/Flag.vue"
@@ -245,6 +246,9 @@ const loadStorage = async () => {
     }
     else if (stored.message.origin?.port) {
       storeFilter.changeFilter('origin_port_' + stored.message.origin.port, 1)
+    }
+    else if (stored.message.origin?.container) {
+      storeFilter.changeFilter('origin_container_' + stored.message.origin.container, 1)
     } else {
       storeFilter.changeFilter('origin_na', 1)
     }
@@ -395,6 +399,9 @@ const connectToWs = () => {
           }
           if (msg.origin?.port) {
             storeFilter.changeFilter('origin_port_' + msg.origin.port, 1)
+          }
+          if (msg.origin?.container) {
+            storeFilter.changeFilter('origin_container_' + msg.origin.container, 1)
           }
         })
         break
@@ -584,6 +591,7 @@ const updateSampleLine = () => {
     <ExportLogs v-if="store.modalShow == 'export-logs'" :rows="store.rows" :visible-rows="store.displayRows"
       :layout="(store.layout as Layout)" />
     <LoadLogs v-if="store.modalShow == 'load-logs'" />
+    <DockerPicker v-if="store.modalShow == 'docker'" />
     <FeedbackModal v-if="store.modalShow == 'feedback'" />
   </Modal>
   <ContextMenu v-if="useContextMenuStore().display" />

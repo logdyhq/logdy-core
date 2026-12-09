@@ -22,6 +22,7 @@ const origins = computed(() => {
 const formatOriginLabel = (l: string) => {
     l = l.replace('origin_file_', 'File: ')
     l = l.replace('origin_port_', 'Port: ')
+    l = l.replace('origin_container_', 'Container: ')
     l = l.replace('origin_na', 'N/A')
     return l
 }

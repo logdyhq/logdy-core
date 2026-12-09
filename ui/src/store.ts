@@ -34,6 +34,10 @@ export interface InitSettings {
     // must not run them a second time
     middlewaresApplied?: boolean;
 
+    // set when the process can read docker container logs (`logdy docker`), so
+    // the top bar shows the container picker; older backends do not send it
+    dockerEnabled?: boolean;
+
     updateVersion: UpdateResponse
 }
 
@@ -83,7 +87,7 @@ export const useMainStore = defineStore("main", () => {
     const receiveStatus = ref<ReceiveStatus>(demoMode.value ? "following" : "paused")
     const receiveCounters = ref<ReceiveCounters>({ LastDeliveredIdx: 0, MessageCount: 0, MessagesToTail: 0 })
     const anotherTab = ref<boolean>(false)
-    const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback">("")
+    const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback" | "docker">("")
     const password = ref<string>("")
     const stickedToBottom = ref<boolean>(false)
     const rows = ref<Row[]>([])
@@ -379,6 +383,7 @@ export const useMainStore = defineStore("main", () => {
         let filters = useFilterStore().enabledFilters
         let fileOriginFilter = filters.filter(f => f.startsWith('origin_file_')).length > 0
         let portOriginFilter = filters.filter(f => f.startsWith('origin_port_')).length > 0
+        let containerOriginFilter = filters.filter(f => f.startsWith('origin_container_')).length > 0
         let naOriginFilter = filters.filter(f => f.startsWith('origin_na')).length > 0
         let originFilter = filters.filter(f => f.startsWith('origin_')).length > 0
 
@@ -409,7 +414,9 @@ export const useMainStore = defineStore("main", () => {
                         ret = true
                     } else if (portOriginFilter && r.msg.origin?.port && filters.includes('origin_port_' + r.msg.origin?.port)) {
                         ret = true
-                    } else if (naOriginFilter && (!r.msg.origin?.file && !r.msg.origin?.port) && filters.includes('origin_na')) {
+                    } else if (containerOriginFilter && r.msg.origin?.container && filters.includes('origin_container_' + r.msg.origin?.container)) {
+                        ret = true
+                    } else if (naOriginFilter && (!r.msg.origin?.file && !r.msg.origin?.port && !r.msg.origin?.container) && filters.includes('origin_na')) {
                         ret = true
                     } else {
                         ret = false

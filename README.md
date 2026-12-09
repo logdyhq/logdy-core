@@ -24,7 +24,7 @@ Logdy is a lightweight, single-binary log viewer that works just like `grep`, `a
 * Embedded Web UI
 * Real-time log viewing and filtering
 * Secure local operation
-* Multiple input modes (files, stdin, sockets, REST API)
+* Multiple input modes (files, stdin, sockets, REST API, Docker containers)
 * Custom parsers and columns with TypeScript support (code editor with types support)
 * Go library integration
 * Cross-build support for Raspberry Pi (ARMv6/ARMv7/ARM64)
@@ -38,8 +38,49 @@ WebUI started, visit http://localhost:8080
 # Read log files
 $ logdy follow app-out.log --full-read
 WebUI started, visit http://localhost:8080
+
+# Read the logs of docker containers, picked from a list
+$ logdy docker
+WebUI started, visit http://localhost:8080
 ```
 More use [modes in the docs.](https://logdy.dev/docs/explanation/command-modes)
+
+### Reading Docker containers
+`logdy docker` reads the container list straight from the Docker daemon, asks
+which containers to follow and streams their logs into the same in-memory buffer
+as every other input, so you can search, filter and inspect them in the web UI.
+
+```bash
+# pick containers from a list in the terminal
+$ logdy docker
+
+# or name them, no prompt
+$ logdy docker api db
+
+# the whole history instead of the last 1000 lines, then keep following
+$ logdy docker api --tail all
+
+# load what the containers have already logged and stop (snapshot mode)
+$ logdy docker api --no-follow
+
+# stopped containers are listed too
+$ logdy docker --all
+```
+
+Containers can also be picked in the browser: start `logdy docker` without
+arguments and leave the terminal prompt empty, then use the Docker button in the
+web UI. Streams can be started and stopped there while Logdy is running, and
+stopping one keeps the lines already loaded.
+
+The daemon address is taken from `--host`, then `DOCKER_HOST`, then the default
+local socket (`/var/run/docker.sock`). Plain `unix://` and `tcp://` daemons are
+supported; TLS and ssh daemons are not yet. Every line keeps the timestamp the
+container wrote it with, and messages are tagged with their container name, so
+the Origins filter shows one entry per container.
+
+> Logdy talks to the Docker API, which is root-equivalent on the host. The
+> container picker is only enabled by the `docker` command, never by the other
+> modes, and it is protected by `--ui-pass` when that is set.
 
 ### Use as a Go library
 ```go
@@ -164,6 +205,7 @@ Usage:
 Available Commands:
   completion  Generate the autocompletion script for the specified shell
   demo        Starts a demo mode, random logs will be produced, the [number] defines a number of messages produced per second
+  docker      Reads logs from Docker containers. Without arguments it lists the containers and asks which ones to follow. Example `logdy docker api db`
   follow      Follows lines added to files. Example `logdy follow foo.log /var/log/bar.log`
   forward     Forwards the STDIN to a specified port, example `tail -f file.log | logdy forward 8123`
   help        Help about any command
@@ -225,6 +267,28 @@ curl -OJ "http://localhost:8080/api/log/download?format=csv"
 ```
 
 When the UI is served under a subpath, the endpoint follows it (`--ui-path /logdy` → `/logdy/api/log/download`).
+
+### Docker containers
+
+Available when Logdy runs in docker mode (`logdy docker`); in every other mode
+they answer `503`. The UI password is required as `?password=` when `--ui-pass`
+is set (a `Authorization: Bearer <password>` header works too).
+
+| Endpoint | Description |
+| --- | --- |
+| `GET api/docker/containers?all=1` | containers the daemon knows plus the streams Logdy follows |
+| `POST api/docker/attach` | start streaming `{"containers":["api"],"tail":1000,"follow":true}` |
+| `POST api/docker/detach` | stop streaming one container `{"container":"api"}` |
+
+```bash
+curl -X POST http://localhost:8080/api/docker/attach \
+  -H "Content-Type: application/json" \
+  -d '{"containers":["api","db"],"tail":500,"follow":true}'
+```
+
+`tail` is the number of historical lines (`-1` for the whole history, `0` for
+new lines only). Attaching an unknown container does not fail the request: the
+answer lists what started in `attached` and why the rest failed in `failed`.
 
 ### Read API for agents
 
@@ -327,12 +391,45 @@ ports, so it can run next to an instance you already have open.
 backend logic, so both are excluded from the coverage number.
 
 ## Development
-For development, we recommend running `demo` mode
+
+One command builds everything, generates a random log file and serves the Web UI
+pointed at it:
+
+```bash
+make dev
+```
+
+It installs what is missing (Go modules, UI dependencies), rebuilds only what is
+stale, writes `.dev/app.log`, keeps appending to it so the UI streams live, and
+opens the UI on <http://127.0.0.1:8123>. The layout from
+[`dev/logdy.config.json`](dev/logdy.config.json) defines the table columns, the
+facets and a middleware, so you can edit a handler and reload the page to see the
+result. Ask it for more lines or another port:
+
+```bash
+make dev PORT=9000 LINES=1000 RATE=10
+```
+
+`make help` lists the other targets: `setup`, `ui`, `build`, `logs`, `demo`,
+`test`, `test-e2e`, `coverage`, `fmt`, `clean`.
+
+The generated records look like this, and the scaffold filters on them:
+
+```json
+{"time":"…","level":"error","service":"billing","method":"GET","path":"/api/search","status":502,"duration_ms":612,"user_id":"u_0421","request_id":"req_7e6492","message":"upstream timeout"}
+```
+
+```text
+level == "error"          status >= 500
+duration_ms > 400         @contains(message, "timeout")
+```
+
+Prefer the built-in demo (no files involved):
+
 ```bash
 go run . demo 1
 ```
 
-The above command will start Logdy in `demo` mode with 1 log message produced per second.
 You can read more about [demo mode](https://logdy.dev/docs/demo-mode).
 
 If you would like to develop the Web UI, it lives in [`ui/`](ui) and is described in its [readme](ui/README.md).

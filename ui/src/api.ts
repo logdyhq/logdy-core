@@ -111,6 +111,25 @@ class httpClient {
         return this.sendGet(`client/load?start=${offset + 1}&count=${count}`)
     }
 
+    // The docker endpoints are not scoped to a websocket client, so they are
+    // authenticated with the UI password itself (query string), the same way
+    // the log download endpoint is.
+    async dockerContainers(password: string, all: boolean) {
+        return this.sendGet(`docker/containers?all=${all ? 1 : 0}&password=${encodeURIComponent(password)}`)
+    }
+
+    async dockerAttach(password: string, containers: string[], opts: { tail: number, follow: boolean }) {
+        return this.sendPost(`docker/attach?password=${encodeURIComponent(password)}`, {
+            containers,
+            tail: opts.tail,
+            follow: opts.follow,
+        })
+    }
+
+    async dockerDetach(password: string, container: string) {
+        return this.sendPost(`docker/detach?password=${encodeURIComponent(password)}`, { container })
+    }
+
 }
 
 
