@@ -41,7 +41,7 @@ jobs:
 
   # The end-to-end suite drives the real thing: the Go binary with the built UI
   # embedded, the wasm query engine and a Chrome browser.
-  e2e:
+  ui-e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
