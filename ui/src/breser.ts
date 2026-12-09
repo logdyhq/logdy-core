@@ -1,10 +1,27 @@
 
 
+let initialisation: Promise<void> | null = null
+
+/**
+ * Loads the query engine.
+ *
+ * Only demo mode needs it now: the process evaluates queries for the real UI, so
+ * the 4MB wasm module is not shipped to users who have a backend. Calling it
+ * more than once returns the same promise.
+ */
 export const BreserInit = async () => {
-    //@ts-expect-error
-    const go = new Go();
-    const result = await WebAssembly.instantiateStreaming(fetch(window.location.pathname + "main.wasm"), go.importObject)
-    go.run(result.instance)
+    if (initialisation) {
+        return initialisation
+    }
+
+    initialisation = (async () => {
+        //@ts-expect-error
+        const go = new Go();
+        const result = await WebAssembly.instantiateStreaming(fetch(window.location.pathname + "main.wasm"), go.importObject)
+        go.run(result.instance)
+    })()
+
+    return initialisation
 }
 
 export const BreserSetQuery = (query: string): string | undefined => {

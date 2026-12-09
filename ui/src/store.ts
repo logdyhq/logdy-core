@@ -1,16 +1,15 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import { storageApp } from "./storage";
-import { background, logStorage } from "./log_storage";
 import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { client } from "./api";
 import { formatThousands } from "./utils";
 import { SortPropName } from "./components/Facet.vue";
-import { BreserFilterData, BreserSetQuery, buildFilterPayload, interpretFilterResult } from "./breser";
+import { RecordsPage, RecordsQuery, DataSource, QueryError, DEFAULT_LIMIT, DEFAULT_SCAN } from "./data";
+import { buildRowContent } from "./rows";
 import moment from "moment";
-import { rowMatchesSelectedFacets } from "./facets";
 
 export interface Notification {
     id?: string;
@@ -93,6 +92,14 @@ export const useMainStore = defineStore("main", () => {
     const rows = ref<Row[]>([])
     const rowsIds = ref<Record<string, boolean>>({})
     const facets = ref<FacetValues>({})
+    // The table is a window the backend produced, not a buffer: rows only ever
+    // hold the records of the current page.
+    const page = ref<RecordsPage | null>(null)
+    const loading = ref<boolean>(false)
+    // Message from the backend (a bad query, a failed read), shown instead of the
+    // rows so a broken query never looks like an empty buffer.
+    const viewError = ref<string>("")
+    const dataSource = ref<DataSource | null>(null)
     const searchbar = ref<string>("")
     const settingsDrawer = ref<boolean>(false)
     const correlationFilter = ref<string>("")
@@ -186,7 +193,7 @@ export const useMainStore = defineStore("main", () => {
         row.open = true;
         row.opened = true;
         drawer.value.row = row;
-        background(logStorage.update(row.id, { id: row.id, message: row.msg, opened: true, starred: row.starred }))
+
     }
 
     const closeLogDrawer = () => {
@@ -201,7 +208,7 @@ export const useMainStore = defineStore("main", () => {
     const toggleRowMark = (row: Row) => {
         row.starred = !row.starred
         useFilterStore().changeFilter('starred', row.starred ? 1 : -1)
-        background(logStorage.update(row.id, { id: row.id, message: row.msg, opened: row.opened, starred: row.starred }))
+
     }
 
     const channel = new BroadcastChannel('tab-activity');
@@ -322,7 +329,7 @@ export const useMainStore = defineStore("main", () => {
         facets.value = {}
         rowsIds.value = {}
         useFilterStore().reset()
-        background(logStorage.removeAll())
+
     }
 
     const clearRowIds = () => {
@@ -343,28 +350,11 @@ export const useMainStore = defineStore("main", () => {
         breserEvalError.value = ""
     }
 
-    const isRecordJson = computed(() => {
-        return rows.value[0] && rows.value[0].msg.is_json == true
-    })
-
-    const searchUsesBreser = computed(() => isRecordJson.value === true)
-
-    const searchbarValid = computed(() => {
-        if (searchUsesBreser.value) {
-            return breserQueryError.value
-        } else {
-            try {
-                new RegExp(searchbar.value, 'i')
-                return ''
-            } catch (e) {
-                return (e as any).message
-            }
-        }
-    })
+    const searchbarValid = computed(() => breserQueryError.value)
 
     const displayRows = computed(() => {
-
-        if (searchbarValid.value.length > 0) {
+        // a rejected query or a failed read shows the message, not a stale table
+        if (viewError.value.length > 0 || breserQueryError.value.length > 0) {
             return []
         }
 
@@ -383,10 +373,11 @@ export const useMainStore = defineStore("main", () => {
         let filters = useFilterStore().enabledFilters
         let fileOriginFilter = filters.filter(f => f.startsWith('origin_file_')).length > 0
         let portOriginFilter = filters.filter(f => f.startsWith('origin_port_')).length > 0
-        let containerOriginFilter = filters.filter(f => f.startsWith('origin_container_')).length > 0
         let naOriginFilter = filters.filter(f => f.startsWith('origin_na')).length > 0
         let originFilter = filters.filter(f => f.startsWith('origin_')).length > 0
 
+        // Everything else (query, facet selection, ordering, paging) already
+        // happened in the process: this only narrows the window the user sees.
         let response = rows.value.filter(m => {
             let unixMessageTime = m.msg.ts / 1000
             if (datepicker.value.from > 0 && unixMessageTime < datepicker.value.from) {
@@ -398,7 +389,6 @@ export const useMainStore = defineStore("main", () => {
             }
             return true
         }).filter((r) => {
-
             if (correlationFilter.value && correlationFilter.value != r.msg.correlation_id) {
                 return false;
             }
@@ -414,46 +404,19 @@ export const useMainStore = defineStore("main", () => {
                         ret = true
                     } else if (portOriginFilter && r.msg.origin?.port && filters.includes('origin_port_' + r.msg.origin?.port)) {
                         ret = true
-                    } else if (containerOriginFilter && r.msg.origin?.container && filters.includes('origin_container_' + r.msg.origin?.container)) {
-                        ret = true
-                    } else if (naOriginFilter && (!r.msg.origin?.file && !r.msg.origin?.port && !r.msg.origin?.container) && filters.includes('origin_na')) {
+                    } else if (naOriginFilter && (!r.msg.origin?.file && !r.msg.origin?.port) && filters.includes('origin_na')) {
                         ret = true
                     } else {
                         ret = false
                     }
                 }
             }
-            if (!ret) {
-                return ret
-            }
 
-            return rowMatchesSelectedFacets(r.facets, selectedFacets)
-        }).filter(r => {
-            if (breserQuery.value.length > 0) {
-                return true
-            }
-            if (searchbar.value.length < 3) {
-                return true
-            }
-            return (r.msg.content || "").search(new RegExp(searchbar.value, 'i')) >= 0
+            return ret
         })
 
-        if (searchUsesBreser.value && breserQuery.value.length > 0) {
-            const res = BreserFilterData(buildFilterPayload(response.map(row => row.msg)))
-            const outcome = interpretFilterResult(res, response.length)
-
-            if (outcome.error) {
-                // a query that parses but fails while evaluating (e.g. a function
-                // receiving a missing field) must be reported, not silently ignored
-                breserEvalError.value = outcome.error
-            } else if (outcome.indices) {
-                const matches = new Set(outcome.indices)
-                response = response.filter((_, idx) => matches.has(idx))
-            }
-        }
-
-        // ordering applies to the rows that will actually be shown, filtered or not
-        return layout.value.settings.entriesOrder === 'desc' ? response.reverse() : response
+        // the backend returns newest first; the layout decides how to present it
+        return layout.value.settings.entriesOrder === 'desc' ? response : [...response].reverse()
     })
 
     const getUpdate = () => {
@@ -484,24 +447,194 @@ export const useMainStore = defineStore("main", () => {
     const applySearchQuery = (query: string) => {
         breserQueryError.value = ""
         breserEvalError.value = ""
-
-        if (!searchUsesBreser.value || !query.length) {
-            breserQuery.value = ""
-            return
-        }
-
-        const error = BreserSetQuery(query)
-        if (error) {
-            breserQueryError.value = error
-            return
-        }
-
         breserQuery.value = query
     }
 
-    // also re-runs when the first row arrives: a query typed into an empty table
-    // used to be parsed and then never applied
-    watch([searchbar, searchUsesBreser], ([query]) => applySearchQuery(query))
+    watch(searchbar, query => applySearchQuery(query))
+
+    // ---------------------------------------------------------------------
+    // The window: every row on screen came from the process, already filtered,
+    // ordered and facet counted. The UI keeps no buffer of its own.
+    // ---------------------------------------------------------------------
+
+    const setDataSource = (source: DataSource | null) => {
+        dataSource.value = source
+    }
+
+    /** Facet values the user selected, as the backend expects them. */
+    const selectedFacetValues = (): Record<string, string[]> => {
+        const selected: Record<string, string[]> = {}
+
+        for (const name in facets.value) {
+            const values = facets.value[name].items.filter(item => item.selected).map(item => item.label)
+            if (values.length > 0) {
+                selected[name] = values
+            }
+        }
+
+        return selected
+    }
+
+    /** Identifies the current facet selection, so a change can trigger a read. */
+    const facetSelectionSignature = computed(() => JSON.stringify(selectedFacetValues()))
+
+    /** Rebuilds the table rows from the current page. */
+    const rebuildRows = () => {
+        const items = page.value?.items ?? []
+        const nextRows: Row[] = []
+        const nextIds: Record<string, boolean> = {}
+
+        for (const msg of items) {
+            const { cells, fields, facets: rowFacets, correlationId } = buildRowContent(
+                layout.value.columns,
+                msg,
+                layout.value.settings.correlationIdField,
+            )
+
+            if (!msg.correlation_id && correlationId) {
+                msg.correlation_id = correlationId
+            }
+
+            nextIds[msg.id] = true
+            nextRows.push({
+                id: msg.id,
+                orderKey: msg.order_key || 0,
+                msg,
+                cells,
+                fields,
+                facets: rowFacets,
+            })
+        }
+
+        rows.value = nextRows
+        rowsIds.value = nextIds
+    }
+
+    /** Rebuilds the facet sidebar from the counts the backend returned. */
+    const rebuildFacets = (counts: Record<string, { value: string, count: number }[]>) => {
+        const previous = facets.value
+        const next: FacetValues = {}
+
+        for (const name in counts) {
+            next[name] = {
+                name,
+                toggled: previous[name] ? previous[name].toggled : true,
+                items: counts[name].map(entry => ({
+                    label: entry.value,
+                    count: entry.count,
+                    selected: previous[name]?.items.find(item => item.label === entry.value)?.selected ?? false,
+                })),
+            }
+        }
+
+        facets.value = next
+    }
+
+    const oldestSeq = computed(() => {
+        const items = page.value?.items ?? []
+        if (items.length === 0) {
+            return 0
+        }
+
+        return Math.min(...items.map(item => item.seq ?? 0).filter(seq => seq > 0))
+    })
+
+    /**
+     * Reads one window from the backend.
+     *
+     * "replace" shows the newest matching records; "older" appends the page
+     * before the oldest one already on screen, which is what scrolling up does.
+     */
+    const loadPage = async (mode: "replace" | "older" = "replace") => {
+        if (!dataSource.value) {
+            return
+        }
+
+        loading.value = true
+        viewError.value = ""
+        breserQueryError.value = ""
+
+        const query: RecordsQuery = {
+            query: breserQuery.value,
+            facets: selectedFacetValues(),
+            limit: DEFAULT_LIMIT,
+            scan: DEFAULT_SCAN,
+            descending: true,
+        }
+
+        if (mode === "older") {
+            if (!page.value?.hasMoreBefore || oldestSeq.value <= 0) {
+                loading.value = false
+                return
+            }
+            query.beforeSeq = oldestSeq.value
+        }
+
+        try {
+            const result = await dataSource.value.fetchPage(query)
+
+            if (mode === "older") {
+                // de-duplicate by id: a page fetched while records were being
+                // evicted can overlap with what is already on screen
+                const seen = new Set((page.value?.items ?? []).map(item => item.id))
+                const older = result.items.filter(item => !seen.has(item.id))
+
+                // the pages are newest first, so the older one goes last
+                const merged: RecordsPage = {
+                    ...result,
+                    items: [...(page.value?.items ?? []), ...older],
+                    hasMoreBefore: result.hasMoreBefore,
+                }
+                page.value = merged
+                following.value = false
+            } else {
+                page.value = result
+                following.value = true
+            }
+
+            rebuildRows()
+            rebuildFacets(result.facets)
+        } catch (error: any) {
+            const message = String(error?.message ?? error)
+
+            if (error instanceof QueryError && error.kind === "parse") {
+                // the query does not parse: showing stale rows would be a lie
+                breserQueryError.value = message
+            } else if (error instanceof QueryError && error.kind === "eval") {
+                // the query parses but failed while evaluating a record: keep the
+                // rows the user already had and warn instead of blanking the table
+                breserEvalError.value = message
+            } else {
+                viewError.value = message
+            }
+        } finally {
+            loading.value = false
+        }
+    }
+
+    const loadOlder = async () => {
+        await loadPage("older")
+    }
+
+    /** True while the window shows the newest records and follows new ones. */
+    const following = ref<boolean>(true)
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null
+
+    /**
+     * Called when the process signals new records. The rows are re-read from the
+     * query instead of being pushed into a buffer, so a new record obeys the same
+     * filter and facet rules as every other row.
+     */
+    const markNewData = () => {
+        if (!following.value || refreshTimer) {
+            return
+        }
+
+        refreshTimer = setTimeout(() => {
+            refreshTimer = null
+            void loadPage("replace")
+        }, 500)
+    }
 
     return {
         confirm,
@@ -551,6 +684,15 @@ export const useMainStore = defineStore("main", () => {
         rowsIds,
         clearRowIds,
         displayRows,
+        page,
+        loading,
+        viewError,
+        setDataSource,
+        loadPage,
+        loadOlder,
+        markNewData,
+        following,
+        facetSelectionSignature,
 
         facets,
         isFacetActive,
