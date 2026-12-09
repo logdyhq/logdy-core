@@ -166,3 +166,14 @@ func TestRunStreamsUntilStopped(t *testing.T) {
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, len(strings.Split(strings.TrimSpace(string(body)), "\n")), 3)
 }
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+func TestWriteLinesReportsWriteErrors(t *testing.T) {
+	written, err := writeLines(failingWriter{}, newGenerator(1), 5, "json", 0)
+
+	assert.Error(t, err)
+	assert.Equal(t, 0, written)
+}

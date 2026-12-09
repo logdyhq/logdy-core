@@ -43,6 +43,16 @@ type Message struct {
 	// id. They are computed when the message is delivered to a client; the buffer
 	// keeps the raw message only, so rendering never inflates the memory budget.
 	Columns map[string]Cell `json:"columns,omitempty"`
+	// Facets are the facet values the layout columns produced for this message.
+	// They are computed once, when the message enters the buffer, so a filtered
+	// read can aggregate facet counts over the whole buffer instead of
+	// re-running the user's handlers for every query. Internal: facets travel as
+	// aggregates in the read API, never per record on the wire.
+	Facets []Facet `json:"-"`
+	// FacetEpoch is the generation of the compiled layout that produced Facets.
+	// A layout reload bumps the generation, and readers recompute the facets of
+	// older records instead of trusting a stale index.
+	FacetEpoch uint64 `json:"-"`
 }
 
 type MessageBulk struct {

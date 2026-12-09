@@ -1,0 +1,211 @@
+package http
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/logdyhq/logdy-core/columns"
+	. "github.com/logdyhq/logdy-core/models"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// facetFixture is a read API fixture whose layout declares two faceted columns,
+// so messages are indexed with facets as they enter the buffer.
+func facetFixture(t *testing.T, records int) *readApiFixture {
+	t.Helper()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+
+	layout := map[string]any{
+		"name": "facet test",
+		"columns": []map[string]any{
+			{
+				"id": "level", "name": "Level", "faceted": true,
+				"handlerTsCode": `(line: Message): CellHandler => ({ text: line.json_content.level })`,
+			},
+			{
+				"id": "service", "name": "Service", "faceted": true,
+				"handlerTsCode": `(line: Message): CellHandler => ({ text: line.json_content.service })`,
+			},
+		},
+	}
+
+	body, err := json.Marshal(layout)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+
+	f := newReadApiFixture(t, 1000, 0)
+	f.cols = columns.NewLoader(path)
+	f.clients.SetColumnsLoader(f.cols)
+
+	for i := 0; i < records; i++ {
+		level := "info"
+		if i%2 == 0 {
+			level = "error"
+		}
+		// service is independent of level, so filtered facet counts are not a
+		// slice of the unfiltered ones
+		service := "api"
+		if i%4 >= 2 {
+			service = "web"
+		}
+		line := fmt.Sprintf(`{"level":%q,"service":%q,"n":%d}`, level, service, i)
+		f.ch <- Message{
+			Id:          fmt.Sprint(i),
+			Content:     line,
+			JsonContent: []byte(line),
+			IsJson:      true,
+			Mtype:       MessageTypeStdout,
+			Ts:          1700000000000 + int64(i),
+		}
+	}
+
+	waitForTotal(t, f.clients, uint64(records))
+
+	return f
+}
+
+// facetCount flattens one facet into value -> count for easy assertions.
+func facetCount(body recordsResponse, name string) map[string]int {
+	counts := map[string]int{}
+	for _, value := range body.Facets[name] {
+		counts[value.Value] = value.Count
+	}
+
+	return counts
+}
+
+func TestFacetsCoverTheWholeBufferNotJustThePage(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	recorder, body := f.records(t, "limit=2&facets=1")
+	require.Equal(t, 200, recorder.Code)
+
+	require.Len(t, body.Items, 2, "the page stays small")
+
+	assert.Equal(t, map[string]int{"error": 10, "info": 10}, facetCount(body, "Level"))
+	assert.Equal(t, map[string]int{"api": 10, "web": 10}, facetCount(body, "Service"))
+}
+
+func TestFacetsFollowTheQueryFilter(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	recorder, body := f.records(t, `limit=2&facets=1&q=level == "error"`)
+	require.Equal(t, 200, recorder.Code)
+
+	assert.Equal(t, map[string]int{"error": 10}, facetCount(body, "Level"))
+	assert.Equal(t, map[string]int{"api": 5, "web": 5}, facetCount(body, "Service"),
+		"facets describe the filtered records")
+}
+
+func TestFacetsAreSortedByCount(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, "limit=1&facets=1")
+
+	levels := body.Facets["Level"]
+	require.Len(t, levels, 2)
+	assert.GreaterOrEqual(t, levels[0].Count, levels[1].Count)
+}
+
+func TestRecordsDescendingOrder(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, "limit=3&order=desc")
+
+	require.Len(t, body.Items, 3)
+	assert.Greater(t, body.Items[0].Seq, body.Items[1].Seq)
+	assert.Greater(t, body.Items[1].Seq, body.Items[2].Seq)
+}
+
+func TestRecordsBeforeSeqPagesBackwards(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, "limit=3&before_seq=11&order=desc")
+
+	require.Len(t, body.Items, 3)
+	assert.Equal(t, uint64(10), body.Items[0].Seq)
+	assert.Equal(t, uint64(8), body.Items[2].Seq)
+	assert.True(t, body.HasMoreBefore, "records exist before this page")
+}
+
+func TestRecordsBeforeSeqStopsAtTheBufferStart(t *testing.T) {
+	f := facetFixture(t, 5)
+
+	_, body := f.records(t, "limit=10&before_seq=4&order=desc")
+
+	require.Len(t, body.Items, 3)
+	assert.False(t, body.HasMoreBefore)
+}
+
+func TestFacetsAreRecomputedWhenTheLayoutChanges(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+	layout := map[string]any{
+		"name": "changed",
+		"columns": []map[string]any{
+			{
+				"id": "level", "name": "Level", "faceted": true,
+				"handlerTsCode": `(line: Message): CellHandler => ({ text: line.json_content.level.toUpperCase() })`,
+			},
+		},
+	}
+	body, err := json.Marshal(layout)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+
+	// a different file, so the loader reloads and recompiles
+	reloaded := columns.NewLoader(path)
+	require.NotNil(t, reloaded.Current())
+	f.clients.SetColumnsLoader(reloaded)
+
+	_, response := f.records(t, "limit=1&facets=1")
+
+	assert.Equal(t, map[string]int{"ERROR": 5, "INFO": 5}, facetCount(response, "Level"),
+		"stale facets from the previous layout must not leak through")
+}
+
+func TestFacetsForWithoutALayoutReturnsNothing(t *testing.T) {
+	clients := NewClientsWithBuffer(make(chan Message, 4), 10, 0)
+
+	assert.Empty(t, clients.FacetsFor(Message{Content: `{"level":"error"}`}))
+}
+
+func TestFacetsForSwallowsHandlerErrors(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, columns.DEFAULT_CONFIG_FILE)
+	body, err := json.Marshal(map[string]any{
+		"name": "broken",
+		"columns": []map[string]any{
+			{
+				"id": "level", "name": "Level", "faceted": true,
+				"handlerTsCode": `(line: Message): CellHandler => { throw new Error('broken handler') }`,
+			},
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, body, 0o644))
+
+	clients := NewClientsWithBuffer(make(chan Message, 4), 10, 0)
+	clients.SetColumnsLoader(columns.NewLoader(path))
+
+	assert.Empty(t, clients.FacetsFor(Message{Content: `{"level":"error"}`, JsonContent: []byte(`{"level":"error"}`)}))
+}
+
+func TestRecordsBeforeSeqHonoursTheScanCap(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	_, body := f.records(t, "limit=2&before_seq=18&scan=3&order=desc")
+
+	require.Len(t, body.Items, 2)
+	assert.Equal(t, 3, body.Scanned, "the scan cap bounds how far back the read looks")
+	assert.True(t, body.HasMoreBefore)
+}

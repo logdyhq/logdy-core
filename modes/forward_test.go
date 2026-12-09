@@ -16,6 +16,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// listenOnAFreePort binds 127.0.0.1:0 and returns the listener plus the port the
+// forward command should dial. Fixed ports make this test collide with anything
+// else on the machine (and with a previous, leaked run of itself).
+func listenOnAFreePort(t *testing.T) (net.Listener, string) {
+	t.Helper()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	t.Cleanup(func() { _ = listener.Close() })
+
+	_, port, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+
+	return listener, port
+}
+
 func TestConsumeStdinAndForwardToPort(t *testing.T) {
 
 	msgReceived := []string{}
@@ -23,12 +40,10 @@ func TestConsumeStdinAndForwardToPort(t *testing.T) {
 	wgServer := sync.WaitGroup{}
 	wg.Add(2)
 	wgServer.Add(1)
+	listener, port := listenOnAFreePort(t)
+
 	go func() {
-		l, err := net.Listen("tcp", ":8123")
-		if err != nil {
-			panic(err)
-		}
-		defer l.Close()
+		l := listener
 		wgServer.Done()
 		for {
 			conn, err := l.Accept()
@@ -58,7 +73,7 @@ func TestConsumeStdinAndForwardToPort(t *testing.T) {
 	defer funcDefer()
 
 	wgServer.Wait()
-	ConsumeStdinAndForwardToPort("", "8123")
+	ConsumeStdinAndForwardToPort("", port)
 
 	wg.Wait()
 
@@ -73,12 +88,10 @@ func TestConsumeStdinAndForwardToPortLong(t *testing.T) {
 	wgServer := sync.WaitGroup{}
 	wg.Add(1)
 	wgServer.Add(1)
+	listener, port := listenOnAFreePort(t)
+
 	go func() {
-		l, err := net.Listen("tcp", ":8124")
-		if err != nil {
-			panic(err)
-		}
-		defer l.Close()
+		l := listener
 		wgServer.Done()
 
 		conn, err := l.Accept()
@@ -104,7 +117,7 @@ func TestConsumeStdinAndForwardToPortLong(t *testing.T) {
 	defer funcDefer()
 
 	wgServer.Wait()
-	ConsumeStdinAndForwardToPort("", "8124")
+	ConsumeStdinAndForwardToPort("", port)
 
 	wg.Wait()
 
@@ -129,12 +142,10 @@ func TestConsumeStdinAndForwardToPortEofLine(t *testing.T) {
 	wgServer := sync.WaitGroup{}
 	wg.Add(1)
 	wgServer.Add(1)
+	listener, port := listenOnAFreePort(t)
+
 	go func() {
-		l, err := net.Listen("tcp", ":8124")
-		if err != nil {
-			panic(err)
-		}
-		defer l.Close()
+		l := listener
 		wgServer.Done()
 
 		conn, err := l.Accept()
@@ -158,7 +169,7 @@ func TestConsumeStdinAndForwardToPortEofLine(t *testing.T) {
 	defer funcStdinDefer()
 
 	wgServer.Wait()
-	ConsumeStdinAndForwardToPort("", "8124")
+	ConsumeStdinAndForwardToPort("", port)
 	wg.Wait()
 
 	if !assert.Equal(t, userInput, msgReceived) {

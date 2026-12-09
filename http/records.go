@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,6 +52,12 @@ type recordItem struct {
 	Columns map[string]columns.Cell `json:"columns,omitempty"`
 }
 
+// facetValue is one value of one facet, with how many records carried it.
+type facetValue struct {
+	Value string `json:"value"`
+	Count int    `json:"count"`
+}
+
 type recordsResponse struct {
 	Generation string `json:"generation"`
 	FirstSeq   uint64 `json:"first_seq"`
@@ -66,6 +73,15 @@ type recordsResponse struct {
 	Returned   int          `json:"returned"`
 	Truncated  bool         `json:"truncated"`
 	Items      []recordItem `json:"items"`
+	// Facets are counted over every record the filter matched in the scanned
+	// window, not over the returned page, so they describe the whole buffer.
+	Facets map[string][]facetValue `json:"facets,omitempty"`
+	// FacetRecords is how many matching records the counts come from.
+	FacetRecords int `json:"facet_records,omitempty"`
+	// HasMoreBefore/After tell a client whether another page exists in that
+	// direction (the window info alone cannot answer it for a filtered read).
+	HasMoreBefore bool `json:"has_more_before,omitempty"`
+	HasMoreAfter  bool `json:"has_more_after,omitempty"`
 }
 
 type metaResponse struct {
@@ -195,6 +211,10 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			return
 		}
 
+		if isTruthy(query.Get("facets")) {
+			req.Facets = clients.FacetsFor
+		}
+
 		result, err := clients.ReadWindow(req)
 		if err != nil {
 			// The only error source inside a read window is the query itself.
@@ -202,16 +222,28 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			return
 		}
 
+		oldestSeq, newestSeq := seqRange(result.Items)
+
+		if wantsDescendingOrder(query.Get("order")) {
+			reverseMessages(result.Items)
+		}
+
 		response := recordsResponse{
-			Generation: result.Window.Generation,
-			FirstSeq:   result.Window.FirstSeq,
-			LastSeq:    result.Window.LastSeq,
-			StartAfter: startAfter,
-			Dropped:    result.Dropped,
-			Scanned:    result.Scanned,
-			Returned:   len(result.Items),
-			Truncated:  result.Truncated,
-			Items:      make([]recordItem, 0, len(result.Items)),
+			Generation:   result.Window.Generation,
+			FirstSeq:     result.Window.FirstSeq,
+			LastSeq:      result.Window.LastSeq,
+			StartAfter:   startAfter,
+			Dropped:      result.Dropped,
+			Scanned:      result.Scanned,
+			Returned:     len(result.Items),
+			Truncated:    result.Truncated,
+			Items:        make([]recordItem, 0, len(result.Items)),
+			Facets:       sortFacetCounts(result.Facets),
+			FacetRecords: result.Scanned,
+			HasMoreBefore: result.Window.Count > 0 && len(result.Items) > 0 &&
+				oldestSeq > result.Window.FirstSeq,
+			HasMoreAfter: result.Window.Count > 0 && len(result.Items) > 0 &&
+				newestSeq < result.Window.LastSeq,
 		}
 
 		if result.NextSeq > 0 {
@@ -252,6 +284,68 @@ func renderColumns(flag string, cols *columns.Loader, msgs []models.Message, ite
 	for i := range items {
 		items[i].Columns = rendered[i]
 	}
+}
+
+// isTruthy reads boolean-ish query flags ("stats=1", "facets=true").
+func isTruthy(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
+// seqRange returns the oldest and newest seq of a page, regardless of the order
+// it is presented in.
+func seqRange(items []models.Message) (uint64, uint64) {
+	if len(items) == 0 {
+		return 0, 0
+	}
+
+	oldest, newest := items[0].Seq, items[0].Seq
+	for _, msg := range items[1:] {
+		if msg.Seq < oldest {
+			oldest = msg.Seq
+		}
+		if msg.Seq > newest {
+			newest = msg.Seq
+		}
+	}
+
+	return oldest, newest
+}
+
+func wantsDescendingOrder(raw string) bool {
+	return strings.EqualFold(strings.TrimSpace(raw), "desc")
+}
+
+// sortFacetCounts turns the counted facets into a stable, client friendly shape:
+// values by count (desc) and then by label.
+func sortFacetCounts(counts map[string]map[string]int) map[string][]facetValue {
+	if len(counts) == 0 {
+		return nil
+	}
+
+	out := make(map[string][]facetValue, len(counts))
+
+	for name, values := range counts {
+		list := make([]facetValue, 0, len(values))
+		for value, count := range values {
+			list = append(list, facetValue{Value: value, Count: count})
+		}
+
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Count != list[j].Count {
+				return list[i].Count > list[j].Count
+			}
+			return list[i].Value < list[j].Value
+		})
+
+		out[name] = list
+	}
+
+	return out
 }
 
 func newRecordItem(msg models.Message) recordItem {
@@ -328,15 +422,16 @@ func parseReadWindowRequest(query map[string][]string) (ReadWindowRequest, *uint
 	hasAfterSeq := get("after_seq") != ""
 	hasAround := get("around_seq") != ""
 	hasCursor := get("cursor") != ""
+	hasBeforeSeq := get("before_seq") != ""
 
 	modes := 0
-	for _, present := range []bool{hasAfterSeq, hasAround, hasCursor} {
+	for _, present := range []bool{hasAfterSeq, hasAround, hasCursor, hasBeforeSeq} {
 		if present {
 			modes++
 		}
 	}
 	if modes > 1 {
-		return req, nil, fmt.Errorf("use only one of after_seq, around_seq or cursor")
+		return req, nil, fmt.Errorf("use only one of after_seq, before_seq, around_seq or cursor")
 	}
 
 	var startAfter *uint64
@@ -349,6 +444,13 @@ func parseReadWindowRequest(query map[string][]string) (ReadWindowRequest, *uint
 		}
 		req.After = &seq
 		startAfter = &seq
+
+	case hasBeforeSeq:
+		seq, err := strconv.ParseUint(get("before_seq"), 10, 64)
+		if err != nil {
+			return req, nil, fmt.Errorf("invalid before_seq %q", get("before_seq"))
+		}
+		req.BeforeSeq = &seq
 
 	case hasAround:
 		seq, err := strconv.ParseUint(get("around_seq"), 10, 64)
