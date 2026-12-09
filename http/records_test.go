@@ -483,7 +483,7 @@ func TestReadApiIsRegisteredUnderTheUiPath(t *testing.T) {
 	mux := http.NewServeMux()
 	HandleHttp(config, NewClientsWithBuffer(make(chan Message, 1), 10, 0), mux)
 
-	for _, path := range []string{"/logdy/api/v1/meta", "/logdy/api/v1/records"} {
+	for _, path := range []string{"/logdy/api/v1/meta", "/logdy/api/v1/records", "/logdy/api/v1/signatures"} {
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		recorder := httptest.NewRecorder()
 		mux.ServeHTTP(recorder, req)
