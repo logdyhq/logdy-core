@@ -264,7 +264,11 @@ func newRecordItem(msg models.Message) recordItem {
 		Content: msg.Content,
 	}
 
-	if len(msg.JsonContent) > 0 {
+	// Only emit the parsed document when it is actually valid JSON. A broken
+	// record used to make json.Encoder fail *after* the status line was written,
+	// which turned the whole page into an empty 200: one corrupt record must not
+	// hide every other one.
+	if len(msg.JsonContent) > 0 && json.Valid(msg.JsonContent) {
 		item.JSON = msg.JsonContent
 	}
 
@@ -479,6 +483,8 @@ func isLoopbackBind(ip string) bool {
 var (
 	engineVersionOnce sync.Once
 	engineVersionText string
+	// readBuildInfo is a seam: tests simulate binaries without module info.
+	readBuildInfo = debug.ReadBuildInfo
 )
 
 // engineVersion reports which breser build answers queries, so a client can spot
@@ -487,7 +493,7 @@ func engineVersion() string {
 	engineVersionOnce.Do(func() {
 		engineVersionText = "breser"
 
-		info, ok := debug.ReadBuildInfo()
+		info, ok := readBuildInfo()
 		if !ok {
 			return
 		}

@@ -311,6 +311,21 @@ response — there are no lifetime counts and no claim about what fell out of th
 buffer. `hash` is 16 hex characters (64-bit FNV-1a) so a client can cache a
 signature across polls.
 
+## Testing
+
+```bash
+go test ./...                    # unit tests
+go test ./tests/ -timeout 300s   # end-to-end: spawns the real CLI
+./scripts/coverage.sh            # fail if backend coverage drops below 95%
+```
+
+CI runs all three: `Go Tests`, a coverage gate and an `e2e` job. The e2e suite
+runs the actual binary in follow, forward, socket and stdin modes on ephemeral
+ports, so it can run next to an instance you already have open.
+
+`example-app` is a demo program and `tests/` is the e2e suite: neither contains
+backend logic, so both are excluded from the coverage number.
+
 ## Development
 For development, we recommend running `demo` mode
 ```bash

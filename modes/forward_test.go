@@ -13,6 +13,7 @@ import (
 	. "github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/utils"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestConsumeStdinAndForwardToPort(t *testing.T) {
@@ -294,4 +295,42 @@ func loggingValue(t *testing.T, logEntry string, field string) string {
 	}
 	t.Fatalf("expected logging field to have key %v but was not found", field)
 	return ""
+}
+
+func TestReadFullLineReturnsEOF(t *testing.T) {
+	reader := bufio.NewReader(strings.NewReader(""))
+
+	_, err := readFullLine(reader)
+	assert.Equal(t, io.EOF, err)
+}
+
+func TestReadFullLineHandlesLongLines(t *testing.T) {
+	long := strings.Repeat("x", 200_000)
+	reader := bufio.NewReader(strings.NewReader(long + "\n"))
+
+	line, err := readFullLine(reader)
+	assert.NoError(t, err)
+	assert.Len(t, line, len(long))
+}
+
+func TestConsumeStdinAndForwardToPortPanicsOnBadAddress(t *testing.T) {
+	assert.Panics(t, func() {
+		ConsumeStdinAndForwardToPort("127.0.0.1", "1")
+	})
+}
+
+func TestConsumeStdinStopsOnReadErrors(t *testing.T) {
+	previousStdin := os.Stdin
+	t.Cleanup(func() { os.Stdin = previousStdin })
+
+	// a closed pipe makes the reader fail immediately
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	require.NoError(t, writer.Close())
+	os.Stdin = reader
+
+	ch := make(chan Message, 1)
+
+	assert.NotPanics(t, func() { ConsumeStdin(ch) })
 }

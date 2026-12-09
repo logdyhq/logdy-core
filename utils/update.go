@@ -19,9 +19,13 @@ import (
 	    };
 */
 
+// updateURL is the version endpoint. It is a variable so tests can point it at
+// a local server instead of the network.
+var updateURL = "https://update.logdy.dev"
+
 func checkUpdates(version string) (models.LogdyVersionUpdateResponse, error) {
 	update := models.LogdyVersionUpdateResponse{}
-	resp, err := http.Get("https://update.logdy.dev?version=" + version)
+	resp, err := http.Get(updateURL + "?version=" + version)
 	if err != nil {
 		return update, err
 	}
@@ -44,12 +48,20 @@ var Green = "\033[32m"
 var Yellow = "\033[33m"
 
 func init() {
-	if runtime.GOOS == "windows" {
-		Reset = ""
-		Red = ""
-		Green = ""
-		Yellow = ""
+	applyTerminalColors(runtime.GOOS)
+}
+
+// applyTerminalColors disables ANSI colours on platforms whose console does not
+// render them. Split out from init so both branches are testable.
+func applyTerminalColors(goos string) {
+	if goos != "windows" {
+		return
 	}
+
+	Reset = ""
+	Red = ""
+	Green = ""
+	Yellow = ""
 }
 
 var UpdateVersionChecked = false

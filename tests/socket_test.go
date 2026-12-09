@@ -23,8 +23,10 @@ func TestLogdyE2E_Socket(t *testing.T) {
 	wgReady.Add(1)
 	wg.Add(3) // Expect 3 messages (1 from each port)
 
+	ports := freePorts(t, 3)
+
 	// Start logdy process with -t flag for stdout output
-	cmd := exec.Command("go", "run", "../.", "socket", "-t", "8475", "8476", "8477")
+	cmd := exec.Command("go", append([]string{"run", "../.", "socket", "-t", "--port", "0"}, ports...)...)
 	// Get stdout pipe for verifying messages
 	stdout, err := cmd.StdoutPipe()
 	assert.NoError(t, err)
@@ -55,7 +57,8 @@ func TestLogdyE2E_Socket(t *testing.T) {
 			if line != "exit status 1" {
 				t.Log(line)
 				t.Error("Stderr produced content!")
-				// if error is: panic: listen tcp 127.0.0.1:8080: bind: address already in use
+				// The web server runs on --port 0 so this suite does not collide with a
+				// Logdy instance (or anything else) already listening on 8080.
 				// the previous test has not closed the process lsof -i :8080
 				return
 			}
@@ -71,7 +74,6 @@ func TestLogdyE2E_Socket(t *testing.T) {
 	time.Sleep(1 * time.Second)
 
 	// Send test messages to each port
-	ports := []string{"8475", "8476", "8477"}
 	for _, port := range ports {
 		// Try to connect with retries
 		var conn net.Conn

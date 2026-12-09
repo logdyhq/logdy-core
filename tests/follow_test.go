@@ -69,7 +69,7 @@ func TestLogdyE2E_FollowFullRead(t *testing.T) {
 	}()
 
 	// Start logdy process in follow mode with full-read and fallthrough enabled
-	cmd := exec.Command("go", "run", "../.", "follow", "--full-read", "-t", pipeName)
+	cmd := exec.Command("go", "run", "../.", "follow", "--full-read", "-t", pipeName, "--port", "0")
 
 	// Get stdout pipe
 	stdout, err := cmd.StdoutPipe()

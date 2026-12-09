@@ -132,9 +132,9 @@ func runCmd(cmds []string, t *testing.T) {
 }
 
 func TestLogdyE2E_NoCommand(t *testing.T) {
-	runCmd([]string{"run", "../.", "-t"}, t)
+	runCmd([]string{"run", "../.", "-t", "--port", "0"}, t)
 }
 
 func TestLogdyE2E_StdinCommand(t *testing.T) {
-	runCmd([]string{"run", "../.", "stdin", "-t"}, t)
+	runCmd([]string{"run", "../.", "stdin", "-t", "--port", "0"}, t)
 }

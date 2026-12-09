@@ -302,10 +302,12 @@ func messageFromLine(original models.Message, line *goja.Object) models.Message 
 	if content, ok := exported["content"].(string); ok {
 		out.Content = content
 	}
-	if ts, ok := exported["ts"].(float64); ok {
-		out.Ts = int64(ts)
+	// goja exports integral numbers as int64 and fractional ones as float64, so
+	// both have to be accepted: a middleware setting ts to 42 must take effect.
+	if ts, ok := numberValue(exported["ts"]); ok {
+		out.Ts = ts
 	}
-	if logType, ok := exported["log_type"].(float64); ok {
+	if logType, ok := numberValue(exported["log_type"]); ok {
 		out.Mtype = models.LogType(int(logType))
 	}
 	if isJSON, ok := exported["is_json"].(bool); ok {
@@ -332,6 +334,23 @@ func messageFromLine(original models.Message, line *goja.Object) models.Message 
 	}
 
 	return out
+}
+
+// numberValue converts the numeric representations goja exports into an int64.
+func numberValue(value any) (int64, bool) {
+	switch typed := value.(type) {
+	case int64:
+		return typed, true
+	case int:
+		return int64(typed), true
+	case float64:
+		return int64(typed), true
+	case json.Number:
+		parsed, err := typed.Int64()
+		return parsed, err == nil
+	}
+
+	return 0, false
 }
 
 func stringValue(value any) string {

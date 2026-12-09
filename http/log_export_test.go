@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,8 @@ import (
 	"time"
 
 	. "github.com/logdyhq/logdy-core/models"
+
+	"github.com/stretchr/testify/assert"
 )
 
 func testMessage(idx int) Message {
@@ -428,4 +431,20 @@ func TestMessagesSnapshotUnderConcurrentPush(t *testing.T) {
 	if got := len(clients.Messages()); got != 200 {
 		t.Fatalf("expected 200 buffered messages, got %d", got)
 	}
+}
+
+func TestWriteMessagesJSONLFailsOnBrokenJSON(t *testing.T) {
+	var buffer bytes.Buffer
+
+	err := writeMessagesJSONL(&buffer, []Message{{Id: "x", JsonContent: []byte(`{broken`)}})
+	assert.Error(t, err)
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("write failed") }
+
+func TestWriteMessagesCSVReportsWriteErrors(t *testing.T) {
+	err := writeMessagesCSV(failingWriter{}, []Message{testMessage(0)})
+	assert.Error(t, err)
 }

@@ -226,3 +226,57 @@ func TestPatternIsBounded(t *testing.T) {
 
 	assert.Len(t, Normalize(long), MaxPatternLength)
 }
+
+func TestNewCollectorDefaults(t *testing.T) {
+	collector := NewCollector(0, -1)
+
+	shapes := []string{"timeout", "refused", "dns", "tls", "auth", "quota", "conflict", "decode",
+		"encode", "network", "timeout-2", "refused-2", "dns-2", "tls-2", "auth-2", "quota-2",
+		"conflict-2", "decode-2", "encode-2", "network-2", "extra-a", "extra-b", "extra-c", "extra-d", "extra-e"}
+	for i, shape := range shapes {
+		collector.Add(jsonRecord(uint64(i+1), map[string]any{"level": "info", "msg": shape}))
+	}
+
+	sigs := collector.Result()
+	assert.Len(t, sigs, 20, "a non-positive limit falls back to 20")
+	for _, sig := range sigs {
+		assert.Empty(t, sig.Context, "a negative context is treated as zero")
+	}
+}
+
+func TestDescribeFallsBackWhenTheRecordHasNoMessageField(t *testing.T) {
+	level, source, message := describe(jsonRecord(1, map[string]any{"level": "info", "other": true}))
+
+	assert.Equal(t, "info", level)
+	assert.Equal(t, "stdio", source)
+	assert.Contains(t, message, `"other"`, "without a message field the raw line is used")
+}
+
+func TestDescribeUsesTheOriginWhenThereIsNoLogger(t *testing.T) {
+	msg := jsonRecord(1, map[string]any{"level": "info"})
+	msg.Origin = &models.MessageOrigin{Port: "8475"}
+
+	_, source, _ := describe(msg)
+	assert.Equal(t, "8475", source)
+}
+
+func TestDescribeHandlesTextRecords(t *testing.T) {
+	level, source, message := describe(textRecord(1, "plain text"))
+
+	assert.Empty(t, level)
+	assert.Equal(t, "stdio", source)
+	assert.Equal(t, "plain text", message)
+}
+
+func TestFirstStringAcceptsNumbers(t *testing.T) {
+	assert.Equal(t, "42", firstString(map[string]any{"msg": float64(42)}, "msg"))
+	assert.Equal(t, "7", firstString(map[string]any{"msg": json.Number("7")}, "msg"))
+	assert.Equal(t, "", firstString(map[string]any{"msg": true}, "msg"))
+	assert.Equal(t, "", firstString(map[string]any{}, "msg"))
+}
+
+func TestHashKeyIsStable(t *testing.T) {
+	assert.Equal(t, hashKey("a\x00b\x00c"), hashKey("a\x00b\x00c"))
+	assert.NotEqual(t, hashKey("a"), hashKey("b"))
+	assert.Len(t, hashKey("x"), 16)
+}

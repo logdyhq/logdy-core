@@ -20,6 +20,28 @@ var Version = "0.0.0"
 
 var config *http.Config
 
+// Seams for the side-effecting calls the commands make. Tests replace these to
+// assert what a command does without starting servers, pipes or child processes.
+var (
+	consumeStdin        = modes.ConsumeStdin
+	startCmd            = modes.StartCmd
+	readFiles           = modes.ReadFiles
+	followFiles         = modes.FollowFiles
+	consumeStdinForward = modes.ConsumeStdinAndForwardToPort
+	startSocketServers  = modes.StartSocketServers
+	generateRandomData  = modes.GenerateRandomData
+
+	cutByString     = modes.UtilsCutByString
+	cutByLineNumber = modes.UtilsCutByLineNumber
+
+	initializeClients = http.InitializeClients
+	handleHttp        = func(config *http.Config, clients *http.ClientsStruct) {
+		http.HandleHttp(config, clients, nil)
+	}
+	startWebserver = http.StartWebserver
+	checkUpdates   = utils.CheckUpdatesAndPrintInfo
+)
+
 var rootCmd = &cobra.Command{
 	Use:     "logdy [command]",
 	Short:   "Logdy",
@@ -33,7 +55,7 @@ where you can filter and browse well formatted application output.
 		// by default, `stdin` mode will run if [command] is not provided
 		if len(args) == 0 {
 			utils.Logger.Info("Listen to stdin (from pipe)")
-			go modes.ConsumeStdin(http.Ch)
+			go consumeStdin(http.Ch)
 			startWebServer(cmd)
 		}
 	},
@@ -52,13 +74,13 @@ var listenStdCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		if len(args) == 0 {
 			utils.Logger.Info("Listen to stdin (from pipe)")
-			go modes.ConsumeStdin(http.Ch)
+			go consumeStdin(http.Ch)
 		} else {
 			utils.Logger.WithFields(logrus.Fields{
 				"cmd": args[0],
 			}).Info("Listen to command stdout")
 			arg := strings.Split(args[0], " ")
-			modes.StartCmd(http.Ch, arg[0], arg[1:])
+			startCmd(http.Ch, arg[0], arg[1:])
 		}
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
@@ -72,14 +94,14 @@ var followCmd = &cobra.Command{
 	Long:  ``,
 	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
-		http.InitializeClients(*config)
+		initializeClients(*config)
 		fullRead, _ := cmd.Flags().GetBool("full-read")
 
 		if fullRead {
-			modes.ReadFiles(http.Ch, args)
+			readFiles(http.Ch, args)
 		}
 
-		modes.FollowFiles(http.Ch, args)
+		followFiles(http.Ch, args)
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		startWebServer(cmd)
@@ -94,7 +116,7 @@ var forwardCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		ip, _ := cmd.Flags().GetString("ip")
 
-		modes.ConsumeStdinAndForwardToPort(ip, args[0])
+		consumeStdinForward(ip, args[0])
 	},
 }
 
@@ -110,7 +132,7 @@ var utilsCutByStringCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(3),
 	Run: func(cmd *cobra.Command, args []string) {
 		utils.SetLoggerDiscard(true)
-		modes.UtilsCutByString(utils.AString(args, 0, ""), utils.AString(args, 1, ""), utils.AString(args, 2, ""),
+		cutByString(utils.AString(args, 0, ""), utils.AString(args, 1, ""), utils.AString(args, 2, ""),
 			utils.ABool(args, 3, true), utils.AString(args, 4, ""), "", 0)
 	},
 }
@@ -122,7 +144,7 @@ var utilsCutByLineNumberCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		utils.SetLoggerDiscard(true)
 
-		modes.UtilsCutByLineNumber(utils.AString(args, 0, ""), utils.AInt(args, 1, 0), utils.AInt(args, 2, 0), utils.AString(args, 3, ""))
+		cutByLineNumber(utils.AString(args, 0, ""), utils.AInt(args, 1, 0), utils.AInt(args, 2, 0), utils.AString(args, 3, ""))
 	},
 }
 
@@ -134,7 +156,7 @@ var utilsCutByDateCmd = &cobra.Command{
 	Run: func(cmd *cobra.Command, args []string) {
 		utils.SetLoggerDiscard(true)
 
-		modes.UtilsCutByString(utils.AString(args, 0, ""), utils.AString(args, 1, ""), utils.AString(args, 2, ""), false,
+		cutByString(utils.AString(args, 0, ""), utils.AString(args, 1, ""), utils.AString(args, 2, ""), false,
 			utils.AString(args, 5, ""), utils.AString(args, 3, ""), utils.AInt(args, 4, 0))
 	},
 }
@@ -146,7 +168,7 @@ var listenSocketCmd = &cobra.Command{
 	Args:  cobra.MinimumNArgs(1),
 	Run: func(cmd *cobra.Command, args []string) {
 		ip, _ := cmd.Flags().GetString("ip")
-		go modes.StartSocketServers(http.Ch, ip, args)
+		go startSocketServers(http.Ch, ip, args)
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		startWebServer(cmd)
@@ -168,7 +190,7 @@ var demoSocketCmd = &cobra.Command{
 			}
 		}
 
-		go modes.GenerateRandomData(produceJson, num, http.Ch, context.Background())
+		go generateRandomData(produceJson, num, http.Ch, context.Background())
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		startWebServer(cmd)
@@ -180,15 +202,15 @@ func startWebServer(cmd *cobra.Command) {
 
 	noupdates, _ := cmd.Flags().GetBool("no-updates")
 	if !noupdates && Version != "0.0.0" {
-		go utils.CheckUpdatesAndPrintInfo(Version)
+		go checkUpdates(Version)
 	}
 
 	if !config.AnalyticsDisabled {
 		utils.Logger.Warn("No opt-out from analytics, we'll be receiving anonymous usage data, which will be used to improve the product. To opt-out use the flag --no-analytics.")
 	}
 
-	http.HandleHttp(config, http.InitializeClients(*config), nil)
-	http.StartWebserver(config)
+	handleHttp(config, initializeClients(*config))
+	startWebserver(config)
 }
 
 func init() {
@@ -237,12 +259,20 @@ func init() {
 }
 
 func main() {
+	os.Exit(run())
+}
+
+// run executes the command tree and returns the process exit code, so tests can
+// exercise main's behaviour without exiting the test binary.
+func run() int {
 	utils.SetLoggerDiscard(false)
 
 	if err := rootCmd.Execute(); err != nil {
 		fmt.Println(err)
-		os.Exit(1)
+		return 1
 	}
 
 	utils.Logger.Debug("Exiting")
+
+	return 0
 }

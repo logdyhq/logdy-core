@@ -8,6 +8,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -601,4 +604,108 @@ func TestRotatingWriter_RefreshFileSize(t *testing.T) {
 	if info.Size() != expectedSizeAfterTruncationAndWrite {
 		t.Errorf("Actual file size %d, expected %d", info.Size(), expectedSizeAfterTruncationAndWrite)
 	}
+}
+
+func TestRotatingWriterWriteAfterClose(t *testing.T) {
+	dir := t.TempDir()
+	writer, err := NewRotatingWriter(filepath.Join(dir, "app.log"), 1024, 2)
+	require.NoError(t, err)
+
+	_, err = writer.Write([]byte("first\n"))
+	require.NoError(t, err)
+
+	require.NoError(t, writer.Close())
+
+	_, err = writer.Write([]byte("after close\n"))
+	assert.Error(t, err, "writing to a closed writer must be reported")
+}
+
+func TestRotatingWriterDetectsExternalTruncation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+
+	writer, err := NewRotatingWriter(path, 1024, 2)
+	require.NoError(t, err)
+	defer writer.Close()
+
+	_, err = writer.Write([]byte(strings.Repeat("a", 512)))
+	require.NoError(t, err)
+
+	// truncate behind the writer's back: refreshFileSize must notice and the
+	// next write must not rotate
+	require.NoError(t, os.Truncate(path, 0))
+
+	_, err = writer.Write([]byte("b"))
+	require.NoError(t, err)
+
+	assert.False(t, fileExists(filepath.Join(dir, "app.1.log")), "no rotation expected after a truncation")
+}
+
+func TestRotatingWriterRecoversFromALeftoverTempFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+
+	require.NoError(t, os.WriteFile(path+".tmp", []byte("leftover"), 0o644))
+
+	writer, err := NewRotatingWriter(path, 1024, 2)
+	require.NoError(t, err)
+	defer writer.Close()
+
+	assert.False(t, fileExists(path+".tmp"), "the incomplete temp file should be removed")
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+func TestRotatingWriterRotationFailureIsReported(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+
+	writer, err := NewRotatingWriter(path, 4, 2)
+	require.NoError(t, err)
+	defer writer.Close()
+
+	// a read-only directory makes the rotation marker impossible to create
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+
+	_, err = writer.Write([]byte(strings.Repeat("x", 10)))
+	assert.Error(t, err, "a failed rotation must surface as an error")
+}
+
+func TestNewRotatingWriterFailsForBadPaths(t *testing.T) {
+	_, err := NewRotatingWriter(filepath.Join(t.TempDir(), "missing-dir", "app.log"), 1024, 2)
+	assert.Error(t, err)
+}
+
+func TestNewRotatingWriterFailsWhenThePathIsADirectory(t *testing.T) {
+	dir := t.TempDir()
+
+	_, err := NewRotatingWriter(dir, 1024, 2)
+	assert.Error(t, err)
+}
+
+func TestRotatingWriterCloseWithoutAFile(t *testing.T) {
+	writer := &RotatingWriter{}
+
+	assert.NoError(t, writer.Close(), "closing a writer that never opened a file is a no-op")
+}
+
+func TestRotatingWriterReportsAtomicRotationFailures(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+
+	// one backup: the rotation moves the current file straight onto it
+	writer, err := NewRotatingWriter(path, 4, 1)
+	require.NoError(t, err)
+	defer writer.Close()
+
+	// a non-empty directory where the backup must go makes the rename fail
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "app.1.log"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "app.1.log", "keep"), []byte("x"), 0o644))
+
+	_, err = writer.Write([]byte(strings.Repeat("y", 10)))
+	assert.Error(t, err)
 }
