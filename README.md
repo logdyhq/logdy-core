@@ -341,15 +341,39 @@ go build
 ```
 
 ## Releasing
-For cross-architecture builds use the repository scripts below. This generates binaries in `bin/` and includes Raspberry Pi targets.
 
-```bash
-./build_across x.x.x
-./scripts/build_rpi.sh x.x.x
-```
+1. Rebuild the embedded UI so the committed assets match the sources (CI fails
+   the build job if they don't):
 
-Once it's ready, publish the binaries in a new Github release. Again, don't forget to update the version.
+   ```bash
+   cd ui && npm ci && npm run build && cd ..
+   ```
 
-```bash
-ghr vx.x.x bin/
-```
+2. Bump the version in the `release` file and in the "Latest version" line at the
+   top of this README.
+
+3. Build the binaries for every architecture, including the Raspberry Pi targets:
+
+   ```bash
+   ./build_across X.Y.Z
+   ./scripts/build_rpi.sh X.Y.Z
+   ```
+
+4. Commit, tag and push the tag:
+
+   ```bash
+   git commit -am "vX.Y.Z"
+   git tag vX.Y.Z
+   git push origin main --tags
+   ```
+
+   The tag is what publishes: `docker-publish.yml` builds
+   `ghcr.io/logdyhq/logdy-core:vX.Y.Z` (and moves `latest`) only for `v*` tags.
+   Merging to `main` runs tests and the Raspberry Pi cross-build check, nothing
+   is published.
+
+5. Publish the GitHub release with the binaries from `bin/`:
+
+   ```bash
+   gh release create vX.Y.Z bin/* --title vX.Y.Z
+   ```
