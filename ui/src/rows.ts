@@ -1,4 +1,4 @@
-import type { CellHandlerWithError, Column, Facet, Message } from "./types"
+import type { CellHandlerWithError, Column, Facet, Message, Middleware } from "./types"
 import { uniqueFacets } from "./facets"
 
 /**
@@ -31,6 +31,44 @@ export const runColumnHandler = (column: Column, msg: Message): CellHandlerWithE
         console.log("Error while running handler", { message: msg, error: e })
         return { text: "error" }
     }
+}
+
+/**
+ * Runs the layout middlewares over one message. A middleware that returns
+ * nothing drops the message, which is how filtering middlewares are written.
+ */
+export const runMiddlewares = (msg: Message, middlewares: Middleware[]): Message | undefined => {
+    for (const middleware of middlewares) {
+        const result = middleware.handler!(msg)
+        if (result == null) {
+            return undefined
+        }
+        msg = result
+    }
+
+    return msg
+}
+
+/**
+ * Applies the middlewares unless the Logdy process already did.
+ *
+ * The process applies the layout middlewares before buffering and says so in
+ * /api/status. When the UI runs without a backend (demo mode) or against one
+ * that predates the flag, the browser has to do it instead — applying them in
+ * both places would transform every line twice.
+ */
+export const applyMiddlewares = (
+    messages: Message[],
+    middlewares: Middleware[],
+    serverApplied?: boolean,
+): Message[] => {
+    if (serverApplied) {
+        return messages
+    }
+
+    return messages
+        .map(message => runMiddlewares(message, middlewares))
+        .filter((message): message is Message => message != null)
 }
 
 export type RowContent = {

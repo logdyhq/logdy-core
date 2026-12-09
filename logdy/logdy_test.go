@@ -14,8 +14,20 @@ import (
 
 // newTestLogdy starts an instance without a web server (empty port) so it can be
 // used in tests without binding anything.
+// resetGlobals drops the package level singletons the http package keeps.
+// InitializeClients and InitChannel reuse them when they are set, so without a
+// reset the buffer of one test (or of one -count repeat) leaks into the next and
+// exact message counts fail.
+func resetGlobals() {
+	logdyhttp.Clients = nil
+	logdyhttp.Ch = nil
+}
+
 func newTestLogdy(t *testing.T) Logdy {
 	t.Helper()
+
+	resetGlobals()
+	t.Cleanup(resetGlobals)
 
 	instance := InitializeLogdy(Config{
 		ServerPort: "",
@@ -36,6 +48,9 @@ func TestInitializeLogdyReturnsAUsableInstance(t *testing.T) {
 }
 
 func TestInitializeLogdyRegistersTheUiRoutes(t *testing.T) {
+	resetGlobals()
+	t.Cleanup(resetGlobals)
+
 	mux := http.NewServeMux()
 
 	InitializeLogdy(Config{LogLevel: LOG_LEVEL_SILENT}, mux)
@@ -75,12 +90,20 @@ func TestLogAndLogStringProduceMessages(t *testing.T) {
 	require.NoError(t, instance.LogString("plain line"))
 	require.NoError(t, instance.Log(Fields{"level": "info", "msg": "structured"}))
 
+	// SnapshotTail keeps the messages, so collect again from scratch on every
+	// pass: appending would count the same message once per iteration.
 	deadline := time.Now().Add(2 * time.Second)
 	var contents []string
-	for len(contents) < 2 && time.Now().Before(deadline) {
-		for _, msg := range drainBuffered() {
+	for time.Now().Before(deadline) {
+		contents = contents[:0]
+		for _, msg := range bufferedMessages() {
 			contents = append(contents, msg.Content)
 		}
+
+		if len(contents) >= 2 {
+			break
+		}
+
 		time.Sleep(5 * time.Millisecond)
 	}
 
@@ -89,8 +112,9 @@ func TestLogAndLogStringProduceMessages(t *testing.T) {
 	assert.Contains(t, contents[0]+contents[1], "structured")
 }
 
-// drainBuffered pulls whatever the shared clients buffer currently holds.
-func drainBuffered() []models.Message {
+// bufferedMessages returns what the shared clients buffer currently holds. It
+// does not remove anything despite the old name this helper had.
+func bufferedMessages() []models.Message {
 	if logdyhttp.Clients == nil {
 		return nil
 	}

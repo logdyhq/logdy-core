@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { StyleValue, computed, onMounted, ref, watch } from 'vue';
-import { Row, Facet, Message, Column, Settings, Middleware, StoredMessage } from "./types"
+import { Row, Facet, Message, Column, Settings, StoredMessage } from "./types"
 import { Layout } from "./config"
 import { storageLayout } from "./storage"
 import { background, logStorage } from "./log_storage"
@@ -37,7 +37,7 @@ import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
 import { useNotificationBarStore } from './stores/notificationBar';
 import { hashStringToRgb, pageTitle } from './utils';
-import { buildRowContent } from "./rows"
+import { applyMiddlewares, buildRowContent } from "./rows"
 
 // the search bar runs Breser, so its help link points at the query language
 // chapter of the Logdy docs
@@ -98,26 +98,11 @@ const removeFromFacet = (r: Row) => {
   })
 }
 
-const processMiddlewares = (msg: Message, middlewares: Middleware[]): Message | void => {
-  for (let i in middlewares) {
-    let _msg = middlewares[i].handler!(msg)
-    if (_msg == null) {
-      return
-    }
-    msg = _msg
-  }
-
-  return msg
-}
-
 const tryAddMessage = (msgs: Message[], settings: Settings): Message[] => {
   try {
-    // The Logdy process applies the layout middlewares before buffering, so the
-    // browser must not apply them again: doing so would transform every line
-    // twice. The flag comes from /api/status.
-    let mm = store.initSettings?.middlewaresApplied
-      ? msgs
-      : msgs.map(m => processMiddlewares(m, settings.middlewares)).filter(m => m) as Message[]
+    // the process applies these when it can; without a backend (demo mode) or
+    // against one that predates the flag, the browser does it
+    let mm = applyMiddlewares(msgs, settings.middlewares, store.initSettings?.middlewaresApplied)
     store.refeshFilterCorrelated()
     if (msgs) {
       return addMessages(mm)
