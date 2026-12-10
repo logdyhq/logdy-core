@@ -23,8 +23,6 @@ const props = defineProps<{
     zoomed: boolean
     /** The time span of the rows on screen, and how many there are. */
     visible: { from: number, to: number, count: number } | null
-    /** Where the page was placed in the window (ms); null means "at the newest". */
-    cursor: number | null
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
@@ -36,8 +34,8 @@ const emit = defineEmits<{
     // outward zooms out.
     (e: "range", range: { from: number, to: number }): void
     (e: "zoomout"): void
-    /** The new upper bound of the page, in milliseconds (null: back to newest). */
-    (e: "window", cursorMs: number | null): void
+    /** A bucket was clicked: put the viewport at that time (ms). */
+    (e: "bar", ts: number): void
     /** The chart width, so the parent can ask for as many bars as fit. */
     (e: "width", width: number): void
     /** An explicit bar count; 0 means "as many as fit". */
@@ -122,6 +120,10 @@ const band = computed(() => {
 // a drag in progress
 const drag = ref<DragState | null>(null)
 const dragging = computed(() => drag.value !== null)
+
+// Pointer capture is taken only once the pointer really moves: capturing on
+// pointerdown would retarget the click and the bar's click would be lost.
+const capture = ref<{ id: number, x: number, taken: boolean } | null>(null)
 const preview = ref<TimelineSelection | null>(null)
 
 const fractionFor = (event: PointerEvent): number => {
@@ -156,7 +158,7 @@ const onPointerDown = (event: PointerEvent) => {
     }
 
     preview.value = drag.value.initial
-    root.value?.setPointerCapture(event.pointerId)
+    capture.value = { id: event.pointerId, x: event.clientX, taken: false }
 }
 
 /** Starts a move from the horizontal grip in the middle of the window. */
@@ -177,39 +179,48 @@ const startMove = (event: PointerEvent) => {
 }
 
 const onPointerMove = (event: PointerEvent) => {
-    if (stripDrag.value) {
-        onStripMove(event)
-
+    if (!drag.value) {
         return
     }
 
-    if (!drag.value) {
-        return
+    if (capture.value && !capture.value.taken && Math.abs(event.clientX - capture.value.x) > 4) {
+        root.value?.setPointerCapture(capture.value.id)
+        capture.value.taken = true
     }
 
     preview.value = dragUpdate(drag.value, fractionFor(event))
 }
 
-const onPointerUp = () => {
-    if (stripDrag.value) {
-        endStripDrag()
-
-        return
-    }
-
+const onPointerUp = (event: PointerEvent) => {
     const histogram = props.histogram
     const state = drag.value
     const result = preview.value
 
+    const pointerCapture = capture.value
     drag.value = null
     preview.value = null
+    capture.value = null
+
+    if (pointerCapture?.taken) {
+        try {
+            root.value?.releasePointerCapture(pointerCapture.id)
+        } catch {
+            // the pointer is already gone; nothing to release
+        }
+    }
 
     if (!histogram || !state || !result) {
         return
     }
 
-    // a click is not a range: it would select a sliver nobody asked for
     if (state.mode === "create" && Math.abs(result.to - result.from) < 0.005) {
+        // A press without a drag is a click, not a sliver selection: move the
+        // viewport to the time under the pointer.
+        const fraction = fractionFor(event)
+        const span = histogram.lastTs - histogram.firstTs
+
+        emit("bar", Math.round(histogram.firstTs + fraction * span))
+
         return
     }
 
@@ -217,166 +228,31 @@ const onPointerUp = () => {
 }
 
 /**
- * How many records the selection holds, from the chart's own buckets.
+ * The bars the rows on screen fall into.
  *
- * The strip is a scrollbar thumb: its width is the share of the window the page
- * holds, not the span of time its rows happen to carry. Row timestamps do not have
- * to follow the order the rows were read in (a replayed feed is backdated), so a
- * time span would sometimes cover the whole window while only 200 of 2,000 rows
- * are on screen.
+ * The chart marks the buckets the viewport is reading, so scrolling moves a
+ * highlight along bars that keep their size — a mark that never changes width,
+ * only position.
  */
-const selectionRecords = computed(() => {
+const activeBars = computed(() => {
     const histogram = props.histogram
-    const current = selection.value
-
-    if (!histogram || !current) {
-        return 0
-    }
-
-    const span = histogram.lastTs - histogram.firstTs
-    const from = histogram.firstTs + current.from * span
-    const to = histogram.firstTs + current.to * span
-
-    let total = 0
-    histogram.counts.forEach((count, index) => {
-        const centre = histogram.firstTs + (index + 0.5) * histogram.bucketMs
-        if (centre >= from && centre <= to) {
-            total += count
-        }
-    })
-
-    return total
-})
-
-/**
- * Where the rows on screen sit inside the selected timeframe.
- *
- * The selection is the question ("these 18 days"), the strip is the answer ("these
- * rows, here"). Scrolling moves it, so the chart and the table are never out of
- * step; when the whole window fits on screen there is nothing to mark.
- */
-const loadedBand = computed(() => {
-    const histogram = props.histogram
-    const current = selection.value
     const visible = props.visible
+    const active = new Set<number>()
 
-    if (!histogram || !current || !visible || visible.count <= 0) {
-        return null
+    if (!histogram || !visible || histogram.bucketMs <= 0 || histogram.counts.length === 0) {
+        return active
     }
 
-    const total = selectionRecords.value
-    if (total <= visible.count) {
-        return null
+    const buckets = histogram.counts.length
+    const first = Math.max(0, Math.floor((visible.from - histogram.firstTs) / histogram.bucketMs))
+    const last = Math.min(buckets - 1, Math.floor((visible.to - histogram.firstTs) / histogram.bucketMs))
+
+    for (let index = first; index <= last; index++) {
+        active.add(index)
     }
 
-    const from = tsToFraction(Math.max(visible.from, histogram.firstTs), histogram.firstTs, histogram.lastTs)
-    const to = tsToFraction(Math.min(visible.to, histogram.lastTs), histogram.firstTs, histogram.lastTs)
-
-    if (!Number.isFinite(from) || !Number.isFinite(to)) {
-        return null
-    }
-
-    // the rows on screen: a thin sliver of the window, wide enough to grab
-    const width = Math.max(0.5, (to - from) * 100)
-    const left = Math.max(current.from * 100, Math.min(to * 100, from * 100))
-
-    return { left, width: Math.min(width, 100 - left) }
+    return active
 })
-
-const stripHover = ref(false)
-const stripLabel = computed(() => {
-    if (!loadedBand.value || !props.histogram) {
-        return null
-    }
-
-    const total = selectionRecords.value
-    const share = total > 0 ? (props.visible!.count / total) * 100 : 0
-    // a sliver of a huge window is honest but reads better without "0%"
-    const percent = share >= 1 ? ` (${share.toFixed(0)}%)` : ""
-
-    return {
-        left: loadedBand.value.left + loadedBand.value.width / 2,
-        text: `currently in viewport · ${props.visible!.count.toLocaleString()} of ~${total.toLocaleString()} rows${percent}`,
-    }
-})
-
-// dragging the strip slides the page through the timeframe
-const stripDrag = ref<{ anchor: number, span: number } | null>(null)
-const stripPreview = ref<number | null>(null)
-
-const stripBand = computed(() => {
-    if (!loadedBand.value) {
-        return null
-    }
-
-    const offset = stripPreview.value ?? 0
-
-    return {
-        left: Math.min(100 - loadedBand.value.width, Math.max(0, loadedBand.value.left + offset)),
-        width: loadedBand.value.width,
-    }
-})
-
-const startStripDrag = (event: PointerEvent) => {
-    if (!loadedBand.value) {
-        return
-    }
-
-    event.stopPropagation()
-
-    const fraction = fractionFor(event)
-    stripDrag.value = { anchor: fraction, span: (loadedBand.value.width / 100) }
-    stripPreview.value = 0
-    root.value?.setPointerCapture(event.pointerId)
-}
-
-const onStripMove = (event: PointerEvent) => {
-    if (!stripDrag.value) {
-        return
-    }
-
-    const histogram = props.histogram
-    if (!histogram) {
-        return
-    }
-
-    const delta = fractionFor(event) - stripDrag.value.anchor
-    const width = histogram.lastTs - histogram.firstTs
-    const current = loadedBand.value
-
-    if (!current) {
-        return
-    }
-
-    // keep the strip inside the chart while dragging
-    const offset = (delta * width / (width || 1)) * 100
-    const clamped = Math.min(100 - current.width - current.left, Math.max(-current.left, offset))
-    stripPreview.value = clamped
-}
-
-const endStripDrag = () => {
-    const histogram = props.histogram
-    const span = stripDrag.value
-    const preview = stripPreview.value
-    const band = loadedBand.value
-
-    stripDrag.value = null
-    stripPreview.value = null
-
-    if (!histogram || !span || preview === null || !band) {
-        return
-    }
-
-    if (Math.abs(preview) < 0.2) {
-        return
-    }
-
-    // the strip moved by `preview` percent: its new right edge is the page cursor
-    const movedRight = (band.left + preview + band.width) / 100
-    const cursor = fractionToTs(movedRight, histogram.firstTs, histogram.lastTs)
-
-    emit("window", Math.round(cursor))
-}
 
 // While dragging, the two edges say which times they are on: the chart is a time
 // picker, and a selection without dates is guesswork.
@@ -451,6 +327,7 @@ const onBarLeave = () => {
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
         <div class="timeline-bars" v-if="hasData">
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
+                :class="{ active: activeBars.has(index) }"
                 :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }"
                 @pointerenter="onBarEnter(index)" @pointerleave="onBarLeave">
             </div>
@@ -462,16 +339,6 @@ const onBarLeave = () => {
             <span class="timeline-handle right" :class="{ active: drag?.mode === 'resize-right' }"></span>
             <span v-if="!dragging" class="timeline-grip" title="Drag to move the window"
                 @pointerdown="startMove"></span>
-        </div>
-
-        <div v-if="stripBand" class="timeline-loaded" :class="{ dragging: stripDrag !== null }"
-            :style="{ left: stripBand.left + '%', width: stripBand.width + '%' }"
-            title="The rows on screen — drag to jump the viewport"
-            @pointerdown="startStripDrag" @pointerenter="stripHover = true" @pointerleave="stripHover = false"></div>
-
-        <div v-if="stripLabel && (stripHover || stripDrag !== null)" class="timeline-loaded-label"
-            :style="{ left: Math.min(92, Math.max(8, stripLabel.left)) + '%' }">
-            {{ stripLabel.text }}
         </div>
 
         <template v-if="dragLabels">

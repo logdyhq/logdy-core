@@ -117,7 +117,7 @@ test.describe("paging the window", () => {
     })
 })
 
-test.describe("the visible window", () => {
+test.describe("the highlighted bars", () => {
     /** Opens the demo with the stream stopped, so the dataset holds still. */
     const openDemo = async (page: import("@playwright/test").Page) => {
         await page.goto("/?demo")
@@ -127,7 +127,7 @@ test.describe("the visible window", () => {
 
     const selectWide = async (page: import("@playwright/test").Page) => {
         const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.42
+        const y = chart.y + chart.height * 0.45
 
         await page.mouse.move(chart.x + chart.width * 0.1, y)
         await page.mouse.down()
@@ -135,101 +135,58 @@ test.describe("the visible window", () => {
         await page.mouse.up()
     }
 
-    test("marks the part of the window the table is showing", async ({ page }) => {
+    const activeIndexes = async (page: import("@playwright/test").Page) =>
+        page.evaluate(() =>
+            [...document.querySelectorAll(".timeline-bar")].flatMap((bar, index) =>
+                bar.classList.contains("active") ? [index] : [],
+            ),
+        )
+
+    test("marks the bars the rows on screen fall into", async ({ page }) => {
         await openDemo(page)
-
-        // nothing selected: the whole chart is the window, nothing to mark
-        await expect(page.locator(".timeline-loaded")).toHaveCount(0)
-
         await selectWide(page)
 
-        const strip = page.locator(".timeline-loaded")
-        await expect(strip).toHaveCount(1)
+        const active = await activeIndexes(page)
 
-        // it sits inside the selection, and it is narrower than it
-        const stripBox = (await strip.boundingBox())!
-        const bandBox = (await page.locator(".timeline-selection").boundingBox())!
-
-        expect(stripBox.width).toBeLessThan(bandBox.width)
-        expect(stripBox.x).toBeGreaterThanOrEqual(bandBox.x - 1)
-        expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(bandBox.x + bandBox.width + 1)
+        expect(active.length).toBeGreaterThan(0)
+        // a screenful of rows covers a few buckets, not half the chart
+        expect(active.length).toBeLessThan(20)
     })
 
-    test("dragging the strip walks the page back through the window", async ({ page }) => {
+    test("the highlight follows the scroll", async ({ page }) => {
         await openDemo(page)
         await selectWide(page)
 
-        const strip = (await page.locator(".timeline-loaded").boundingBox())!
+        const before = await activeIndexes(page)
+
+        await page.locator(".right-col").evaluate(el => { el.scrollTop += 2500 })
+        await expect.poll(() => activeIndexes(page)).not.toEqual(before)
+    })
+
+    test("clicking a bar moves the viewport there", async ({ page }) => {
+        await openDemo(page)
+        await selectWide(page)
+
         const firstRow = await page.locator("tr.row").first().innerText()
 
-        await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
-        await page.mouse.down()
-        await page.mouse.move(strip.x + strip.width / 2 - 180, strip.y + strip.height / 2, { steps: 8 })
-        await page.mouse.up()
+        // a bar that is actually drawn, somewhere left of the viewport
+        const target = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            const start = Math.floor(bars.length * 0.25)
+            const pick = bars.slice(start, start + 40).find(bar => bar.getBoundingClientRect().height > 6)
 
-        // a different page of records, from earlier in the window
+            if (!pick) {
+                return null
+            }
+
+            const box = pick.getBoundingClientRect()
+
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        })
+
+        expect(target).not.toBeNull()
+        await page.mouse.click(target!.x, target!.y)
+
         await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
-
-        const moved = (await page.locator(".timeline-loaded").boundingBox())!
-        expect(moved.x).toBeLessThan(strip.x)
-    })
-
-    test("scrolling loads more rows and keeps the DOM small", async ({ page }) => {
-        await openDemo(page)
-
-        await expect.poll(() => rowCount(page)).toBe(500)
-        // a virtual list renders a screenful, not the whole window
-        expect(await renderedRowCount(page)).toBeLessThan(120)
-
-        const scroll = page.locator(".right-col")
-        const before = await scroll.evaluate(el => el.scrollHeight)
-
-        for (let i = 0; i < 4; i++) {
-            await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
-            await expect.poll(() => rowCount(page)).toBeGreaterThan(500)
-            await page.waitForTimeout(300)
-        }
-
-        // the window grew in the direction of the scroll, and the table scrolls
-        expect(await rowCount(page)).toBeGreaterThan(500)
-        expect(await scroll.evaluate(el => el.scrollHeight)).toBeGreaterThan(before)
-        expect(await renderedRowCount(page)).toBeLessThan(120)
-    })
-})
-
-test.describe("the strip measures records, not time", () => {
-    test("marks the rows on screen and follows the scroll", async ({ page }) => {
-        await page.goto("/?demo")
-        await waitForRows(page, 500)
-        await page.getByRole("button", { name: "Stop" }).click()
-
-        const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.45
-
-        await page.mouse.move(chart.x + chart.width * 0.1, y)
-        await page.mouse.down()
-        await page.mouse.move(chart.x + chart.width * 0.7, y, { steps: 8 })
-        await page.mouse.up()
-
-        const strip = page.locator(".timeline-loaded")
-        await expect(strip).toHaveCount(1)
-
-        const stripBox = (await strip.boundingBox())!
-        const bandBox = (await page.locator(".timeline-selection").boundingBox())!
-
-        // hover says exactly what is in the viewport
-        await page.mouse.move(stripBox.x + stripBox.width / 2, stripBox.y + stripBox.height / 2)
-        const label = await page.locator(".timeline-loaded-label").innerText()
-        expect(label).toContain("currently in viewport")
-
-        const match = label.match(/([\d,]+) of ~([\d,]+) rows/)
-        expect(match).not.toBeNull()
-        // what is on screen is a small sliver of the window
-        expect(Number(match![1].replace(/,/g, ""))).toBeLessThan(Number(match![2].replace(/,/g, "")))
-        expect(stripBox.width).toBeLessThan(bandBox.width)
-
-        // scrolling moves the mark
-        await page.locator(".right-col").evaluate(el => { el.scrollTop += 1500 })
-        await expect.poll(async () => (await strip.boundingBox())!.x).not.toBe(stripBox.x)
     })
 })

@@ -700,37 +700,12 @@
   }
 }
 
-// where the viewport sits inside the selection: what the table is showing right now
-.timeline-loaded {
-  position: absolute;
-  top: 4px;
-  height: 16px;
-  z-index: 2;
-  border-radius: 3px;
-  background: color-mix(in srgb, #fff 22%, transparent);
-  border: 1px solid rgba(255, 255, 255, .6);
-  cursor: grab;
-  pointer-events: auto;
-
-  &.dragging {
-    cursor: grabbing;
-    background: color-mix(in srgb, #fff 34%, transparent);
+// the bars the viewport is reading: the position marker on the chart
+.timeline-bar {
+  &.active {
+    background: #fff;
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--info, #4c9aff) 70%, transparent);
   }
-}
-
-.timeline-loaded-label {
-  position: absolute;
-  top: 2px;
-  transform: translateX(-50%);
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(12, 14, 18, .92);
-  border: 1px solid rgba(255, 255, 255, .16);
-  color: #e8eaed;
-  font-size: 10px;
-  white-space: nowrap;
-  pointer-events: none;
-  z-index: 3;
 }
 
 .page-size {
