@@ -439,3 +439,22 @@ export const formatDuration = (ms: number): string => {
 
     return `${(ms / 1000).toFixed(2)} s`
 }
+
+/** How tall the chart may be, in pixels. */
+export const CHART_MIN_HEIGHT = 60
+export const CHART_MAX_HEIGHT = 420
+
+/** Height of the axis and the grips under the bars, in pixels. */
+export const CHART_FURNITURE_HEIGHT = 36
+
+export const clampChartHeight = (height: number): number => {
+    if (!Number.isFinite(height)) {
+        return CHART_MIN_HEIGHT
+    }
+
+    return Math.min(CHART_MAX_HEIGHT, Math.max(CHART_MIN_HEIGHT, Math.round(height)))
+}
+
+/** The bars get the chart's height minus the axis and the gaps under it. */
+export const chartBarHeight = (height: number): number =>
+    Math.max(16, clampChartHeight(height) - CHART_FURNITURE_HEIGHT)

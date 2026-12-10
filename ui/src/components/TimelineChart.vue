@@ -6,6 +6,7 @@ import {
     TimelineSelection,
     barHeights,
     bucketCountInRange,
+    chartBarHeight,
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
@@ -35,6 +36,8 @@ const props = defineProps<{
     groupBy: string | null
     /** Facet names the picker can offer. */
     facetNames: string[]
+    /** How tall the chart is, in pixels. */
+    chartHeight: number
 }>()
 
 const emit = defineEmits<{
@@ -51,10 +54,11 @@ const emit = defineEmits<{
     (e: "buckets", buckets: number): void
     /** Split the bars by this facet (null: one series). */
     (e: "group", name: string | null): void
+    /** The height the user dragged to. */
+    (e: "height", height: number): void
 }>()
 
 const BUCKET_CHOICES = [0, 30, 60, 120, 250]
-const HEIGHT = 44
 
 const root = ref<HTMLElement>()
 const width = ref<number>(0)
@@ -83,7 +87,8 @@ const onBucketChoice = (event: Event) => {
     emit("buckets", Number((event.target as HTMLSelectElement).value))
 }
 
-const scaled = computed(() => barHeights(props.histogram?.counts ?? [], HEIGHT))
+const barHeight = computed(() => chartBarHeight(props.chartHeight))
+const scaled = computed(() => barHeights(props.histogram?.counts ?? [], barHeight.value))
 
 /**
  * Records matching the query inside the selection.
@@ -369,6 +374,14 @@ const legendItems = computed(() =>
 
 const hiddenGroups = computed(() => Math.max(0, (props.histogram?.groups.length ?? 0) - LEGEND_LIMIT))
 
+// The remembered facet must be an option even before the facet list arrives, or
+// the select cannot show it and the choice silently resets.
+const groupChoices = computed(() => {
+    const names = props.facetNames.filter(name => name !== props.groupBy)
+
+    return props.groupBy ? [props.groupBy, ...names] : names
+})
+
 // Hovering a bar explains it: how many lines it holds and which time range it is.
 const hover = ref<{
     index: number
@@ -402,6 +415,46 @@ const onBarLeave = () => {
     hover.value = null
 }
 
+// The chart's height is a drag on its bottom edge. The selection's grip sits on
+// that same edge but on top of it, so moving the window keeps winning there.
+let resizeFrom: { y: number, height: number } | null = null
+
+const onResizeStart = (event: PointerEvent) => {
+    resizeFrom = { y: event.clientY, height: props.chartHeight }
+    ;(event.target as HTMLElement).setPointerCapture(event.pointerId)
+    window.addEventListener("pointermove", onResizeMove)
+    window.addEventListener("pointerup", onResizeEnd)
+}
+
+const onResizeMove = (event: PointerEvent) => {
+    if (!resizeFrom) {
+        return
+    }
+
+    // dragging up grows the chart
+    emit("height", resizeFrom.height + (resizeFrom.y - event.clientY))
+}
+
+const onResizeEnd = () => {
+    resizeFrom = null
+    window.removeEventListener("pointermove", onResizeMove)
+    window.removeEventListener("pointerup", onResizeEnd)
+}
+
+const onResizeKey = (event: KeyboardEvent) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") {
+        return
+    }
+
+    event.preventDefault()
+    emit("height", props.chartHeight + (event.key === "ArrowUp" ? 16 : -16))
+}
+
+onBeforeUnmount(() => {
+    window.removeEventListener("pointermove", onResizeMove)
+    window.removeEventListener("pointerup", onResizeEnd)
+})
+
 const onGroupChoice = (event: Event) => {
     const value = (event.target as HTMLSelectElement).value
 
@@ -411,9 +464,10 @@ const onGroupChoice = (event: Event) => {
 
 <template>
     <div class="timeline" ref="root" :class="{ dragging: drag !== null, empty: !hasData }"
+        :style="{ height: chartHeight + 'px' }" :data-height="chartHeight"
         :data-from-ts="histogram?.firstTs ?? 0" :data-to-ts="histogram?.lastTs ?? 0" @pointerdown="onPointerDown"
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
-        <div class="timeline-bars" v-if="hasData">
+        <div class="timeline-bars" v-if="hasData" :style="{ height: barHeight + 'px' }">
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
                 :class="{ active: activeBars.has(index), stacked: grouped }"
                 :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }"
@@ -456,6 +510,10 @@ const onGroupChoice = (event: Event) => {
             <span v-if="hiddenGroups > 0" class="timeline-legend-more">+{{ hiddenGroups }} more</span>
         </div>
 
+        <div class="timeline-resize" tabindex="0" role="separator" aria-orientation="horizontal"
+            aria-label="Resize the chart" :title="`Drag to resize the chart (${chartHeight}px)`"
+            @pointerdown.stop.prevent="onResizeStart" @keydown="onResizeKey"></div>
+
         <div class="timeline-controls">
             <select class="timeline-buckets" :value="bucketOverride" @change="onBucketChoice"
                 title="How many bars the chart is divided into">
@@ -467,7 +525,7 @@ const onGroupChoice = (event: Event) => {
                 :disabled="facetNames.length === 0"
                 title="Split the bars by one facet">
                 <option value="">one colour</option>
-                <option v-for="name in facetNames" :key="name" :value="name">
+                <option v-for="name in groupChoices" :key="name" :value="name">
                     by {{ name }}
                 </option>
             </select>

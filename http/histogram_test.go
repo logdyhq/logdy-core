@@ -423,3 +423,67 @@ func TestHistogramGroupsFoldTheTailIntoOther(t *testing.T) {
 		assert.NotEqual(t, "(other)", group.Value)
 	}
 }
+
+// messageWithFacets builds a record carrying the given facet values.
+func messageWithFacets(id int, ts int64, facets ...Facet) Message {
+	line := fmt.Sprintf(`{"n":%d}`, id)
+
+	return Message{
+		Id:          fmt.Sprint(id),
+		Content:     line,
+		JsonContent: []byte(line),
+		IsJson:      true,
+		Mtype:       MessageTypeStdout,
+		Ts:          ts,
+		Facets:      facets,
+	}
+}
+
+func TestHistogramGroupsFoldHighCardinalityIntoOther(t *testing.T) {
+	f := newReadApiFixture(t, 5000, 0)
+
+	base := int64(1700000000000)
+
+	// 40 distinct values, one record each: only the biggest 11 are named
+	for i := 0; i < 40; i++ {
+		f.ch <- messageWithFacets(i, base+int64(i)*1000, Facet{Name: "UserId", Value: fmt.Sprintf("u%02d", i)})
+	}
+	waitForTotal(t, f.clients, 40)
+
+	_, body := f.histogram(t, "buckets=4&group=UserId")
+
+	require.Len(t, body.Groups, MAX_HISTOGRAM_GROUPS)
+	assert.Equal(t, OTHER_GROUP_VALUE, body.Groups[len(body.Groups)-1].Value)
+
+	// nothing is lost in the fold
+	total := 0
+	for _, group := range body.Groups {
+		total += group.Total
+	}
+	assert.Equal(t, 40, total)
+	assert.Equal(t, 40, body.Matched)
+}
+
+func TestHistogramGroupsCountEveryValueOfATaggedRecord(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+
+	base := int64(1700000000000)
+	f.ch <- messageWithFacets(1, base, Facet{Name: "Tag", Value: "api"}, Facet{Name: "Tag", Value: "slow"})
+	f.ch <- messageWithFacets(2, base+1000, Facet{Name: "Tag", Value: "api"})
+	waitForTotal(t, f.clients, 2)
+
+	_, body := f.histogram(t, "buckets=2&group=Tag")
+
+	// the record with two tags is in both series, so the stack totals more than
+	// the plain bar — and that is the honest answer
+	assert.Equal(t, 2, body.Matched)
+	require.Len(t, body.Groups, 2)
+	for _, group := range body.Groups {
+		if group.Value == "api" {
+			assert.Equal(t, 2, group.Total)
+		}
+		if group.Value == "slow" {
+			assert.Equal(t, 1, group.Total)
+		}
+	}
+}

@@ -1,7 +1,11 @@
 import { describe, expect, it } from "vitest"
 
 import {
+    CHART_MAX_HEIGHT,
+    CHART_MIN_HEIGHT,
     MAX_HISTOGRAM_BUCKETS,
+    chartBarHeight,
+    clampChartHeight,
     axisStep,
     axisTickLabel,
     axisTicks,
@@ -362,5 +366,21 @@ describe("formatting a duration", () => {
 
     it("falls back to seconds for slow reads", () => {
         expect(formatDuration(1500)).toBe("1.50 s")
+    })
+})
+
+describe("the chart's height", () => {
+    it("clamps what the drag asks for", () => {
+        expect(clampChartHeight(10)).toBe(CHART_MIN_HEIGHT)
+        expect(clampChartHeight(900)).toBe(CHART_MAX_HEIGHT)
+        expect(clampChartHeight(140)).toBe(140)
+        expect(clampChartHeight(Number.NaN)).toBe(CHART_MIN_HEIGHT)
+    })
+
+    it("leaves the axis room inside the box", () => {
+        expect(chartBarHeight(80)).toBe(44)
+        expect(chartBarHeight(200)).toBe(164)
+        // never so short that a bar is invisible
+        expect(chartBarHeight(CHART_MIN_HEIGHT)).toBeGreaterThanOrEqual(16)
     })
 })

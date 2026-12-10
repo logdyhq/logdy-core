@@ -623,3 +623,89 @@ test.describe("grouping the chart by a facet", () => {
         await expect(page.getByText(/scanned [\d,]+ in \d+ ms/)).toBeVisible()
     })
 })
+
+test.describe("resizing the chart", () => {
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    const chartHeight = async (page: import("@playwright/test").Page) =>
+        page.locator(".timeline").evaluate(el => Math.round(el.getBoundingClientRect().height))
+
+    const drag = async (page: import("@playwright/test").Page, byPixels: number) => {
+        const handle = (await page.locator(".timeline-resize").boundingBox())!
+        const x = handle.x + handle.width / 2
+        const y = handle.y + handle.height / 2
+
+        await page.mouse.move(x, y)
+        await page.mouse.down()
+        await page.mouse.move(x, y - byPixels, { steps: 6 })
+        await page.mouse.up()
+    }
+
+    test("dragging the bottom edge makes the chart taller", async ({ page }) => {
+        await openDemo(page)
+
+        const before = await chartHeight(page)
+        const barsBefore = await page.locator(".timeline-bars").evaluate(el => Math.round(el.getBoundingClientRect().height))
+
+        await drag(page, 100)
+
+        await expect.poll(async () => chartHeight(page)).toBeGreaterThan(before + 50)
+        // the bars grow with the box, not just the empty space below them
+        const barsAfter = await page.locator(".timeline-bars").evaluate(el => Math.round(el.getBoundingClientRect().height))
+        expect(barsAfter).toBeGreaterThan(barsBefore + 50)
+    })
+
+    test("the height survives a reload", async ({ page }) => {
+        await openDemo(page)
+        await drag(page, 120)
+
+        const taller = await chartHeight(page)
+        expect(taller).toBeGreaterThan(120)
+
+        await page.reload()
+        await waitForRows(page, 500)
+
+        expect(await chartHeight(page)).toBe(taller)
+    })
+
+    test("it stops at the limits instead of collapsing", async ({ page }) => {
+        await openDemo(page)
+
+        await drag(page, -600)
+        await expect.poll(async () => chartHeight(page)).toBeLessThanOrEqual(70)
+
+        // and the bars are still drawn
+        expect(await page.locator(".timeline-bar").count()).toBeGreaterThan(0)
+        expect(await page.locator(".timeline-bars").evaluate(el => Math.round(el.getBoundingClientRect().height))).toBeGreaterThanOrEqual(16)
+    })
+
+    test("the keyboard resizes it too", async ({ page }) => {
+        await openDemo(page)
+
+        const before = await chartHeight(page)
+        await page.locator(".timeline-resize").focus()
+        await page.keyboard.press("ArrowUp")
+        await page.keyboard.press("ArrowUp")
+
+        await expect.poll(async () => chartHeight(page)).toBeGreaterThan(before + 20)
+    })
+
+    test("the remembered colour grouping survives a reload", async ({ page }) => {
+        await openDemo(page)
+
+        const picker = page.locator(".timeline-group")
+        const facet = await picker.locator("option").nth(1).getAttribute("value")
+        await picker.selectOption(facet!)
+        await expect.poll(async () => picker.inputValue()).toBe(facet)
+
+        await page.reload()
+        await waitForRows(page, 500)
+
+        expect(await page.locator(".timeline-group").inputValue()).toBe(facet)
+        await expect(page.locator(".timeline-legend")).toBeVisible()
+    })
+})

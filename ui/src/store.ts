@@ -6,7 +6,7 @@ import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN } from "./data";
-import { bucketsForWidth, formatDuration } from "./timeline";
+import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
 import moment from "moment";
 
@@ -123,11 +123,19 @@ export const useMainStore = defineStore("main", () => {
     const facets = ref<FacetValues>({})
     /** How many matching records the facet counts cover. */
     const facetRecords = ref<number>(0)
+    // Both are remembered per browser. The keys have to be initialised before the
+    // refs ask for them: a const read in its temporal dead zone throws, and the
+    // storage helpers would silently fall back to their defaults.
+    const GROUP_BY_KEY = "logdy.chartGroup"
+    const CHART_HEIGHT_KEY = "logdy.chartHeight"
+
     /**
      * The facet the chart's bars are split by, or null for one series. Only one
      * facet at a time: stacked stacks are unreadable.
      */
     const groupBy = ref<string | null>(groupByStored())
+    /** How tall the chart is, in pixels: the user can drag it. */
+    const chartHeight = ref<number>(chartHeightStored())
     const facetsLoaded = ref<boolean>(false)
     // The table is a window the backend produced, not a buffer: rows only ever
     // hold the records of the current page.
@@ -1045,13 +1053,43 @@ export const useMainStore = defineStore("main", () => {
         void loadPage("replace")
     }
 
-    const GROUP_BY_KEY = "logdy.chartGroup"
-
     function groupByStored(): string | null {
         try {
             return localStorage.getItem(GROUP_BY_KEY)
         } catch {
             return null
+        }
+    }
+
+    function chartHeightStored(): number {
+        let raw: string | null = null
+
+        // only the storage call is guarded: a programming error must not look like
+        // "the user has no preference yet"
+        try {
+            raw = localStorage.getItem(CHART_HEIGHT_KEY)
+        } catch {
+            return 80
+        }
+
+        const stored = Number(raw)
+
+        return Number.isFinite(stored) && stored > 0 ? clampChartHeight(stored) : 80
+    }
+
+    /** Sets the chart's height, clamped to what still draws a usable chart. */
+    const setChartHeight = (height: number) => {
+        const next = clampChartHeight(height)
+        if (next === chartHeight.value) {
+            return
+        }
+
+        chartHeight.value = next
+
+        try {
+            localStorage.setItem(CHART_HEIGHT_KEY, String(next))
+        } catch {
+            // a blocked storage must not break the drag
         }
     }
 
@@ -1078,8 +1116,10 @@ export const useMainStore = defineStore("main", () => {
     }
 
     // A remembered facet may not exist in this buffer: fall back to one series.
+    // An empty list means "not read yet", not "the facet is gone": the first read
+    // can land before the layout is ready, and that used to drop the grouping.
     watch(facets, () => {
-        if (groupBy.value === null) {
+        if (groupBy.value === null || Object.keys(facets.value).length === 0) {
             return
         }
         if (!facets.value[groupBy.value]) {
@@ -1291,6 +1331,8 @@ export const useMainStore = defineStore("main", () => {
         facetRecords,
         groupBy,
         setGroupBy,
+        chartHeight,
+        setChartHeight,
         isFacetActive,
         clearFacet,
         searchbar,

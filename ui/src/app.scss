@@ -429,7 +429,9 @@
 // The log timeline: counts over the whole buffer, and the timeframe selector.
 .timeline {
   position: relative;
-  height: 80px;
+  // the height is set from the store: the bottom edge drags it
+  min-height: 60px;
+  max-height: 420px;
   margin: 0 4px 4px 4px;
   padding: 4px 6px 0 6px;
   border-bottom: 1px solid var(--hl-bg);
@@ -445,8 +447,43 @@
     display: flex;
     align-items: flex-end;
     gap: 1px;
+    // height comes from the chart's own box
     height: 44px;
     pointer-events: none;
+  }
+
+  // The divider between the chart and the table: drag it to give the chart room.
+  .timeline-resize {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 6px;
+    cursor: ns-resize;
+    z-index: 0;
+
+    &::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      bottom: 1px;
+      width: 28px;
+      height: 2px;
+      transform: translateX(-50%);
+      border-radius: 1px;
+      background: rgba(255, 255, 255, .22);
+      transition: background .12s, width .12s;
+    }
+
+    &:hover::after,
+    &:focus-visible::after {
+      width: 44px;
+      background: rgba(255, 255, 255, .55);
+    }
+
+    &:focus-visible {
+      outline: none;
+    }
   }
 
   .timeline-bar {
@@ -477,6 +514,7 @@
   }
 
   .timeline-selection {
+    z-index: 1;
     position: absolute;
     top: 4px;
     // stop above the axis so the checkpoints stay readable
@@ -780,7 +818,7 @@
 .timeline-legend {
   position: absolute;
   right: 8px;
-  bottom: 2px;
+  bottom: 17px;
   display: flex;
   align-items: center;
   gap: 8px;
