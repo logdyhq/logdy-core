@@ -224,24 +224,34 @@ onMounted(refresh)
 </template>
 
 <style lang="scss" scoped>
+// Same visual language as the settings drawer: the drawer's own text, muted
+// labels and 1px separators. The hints and the table headers used to be painted
+// with --hl-bg2, a *background* token (#3f3f3f in the dark theme) on the modal's
+// #373737: about 1.1:1 of contrast, which reads as "the font colour is broken".
 .docker-picker {
     font-size: 13px;
+    color: var(--font);
 
     h3 {
-        margin: 0 0 6px;
-        font-size: 16px;
+        margin: 0 0 8px;
+        font-size: 18px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        gap: 6px;
     }
 
     .hint {
-        color: var(--hl-bg2);
+        color: var(--text-muted, #bbb);
         margin: 4px 0 12px;
+        line-height: 1.5;
     }
 
     .toolbar {
         display: flex;
         gap: 10px;
         align-items: center;
-        margin-bottom: 10px;
+        margin-bottom: 12px;
     }
 
     .grow {
@@ -250,14 +260,29 @@ onMounted(refresh)
 
     .check {
         white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        cursor: pointer;
     }
 
     .input {
         padding: 5px 8px;
-        border-radius: 6px;
+        border-radius: 4px;
         border: 1px solid var(--hl-bg3);
         background: var(--bg-btn);
-        color: inherit;
+        color: var(--font);
+        font-family: inherit;
+        font-size: 12px;
+
+        &::placeholder {
+            color: var(--text-muted, #bbb);
+        }
+
+        &:focus {
+            outline: none;
+            border-color: var(--info, #4c9aff);
+        }
     }
 
     .small {
@@ -265,14 +290,21 @@ onMounted(refresh)
         margin: 0 4px;
     }
 
+    .err,
+    .notice {
+        margin: 8px 0;
+        padding: 6px 8px;
+        border-radius: 4px;
+    }
+
     .err {
         color: #e57777;
-        margin: 8px 0;
+        background: rgba(229, 119, 119, .12);
     }
 
     .notice {
         color: #7fbf7f;
-        margin: 8px 0;
+        background: rgba(127, 191, 127, .12);
     }
 
     table {
@@ -284,15 +316,20 @@ onMounted(refresh)
     th,
     td {
         text-align: left;
-        padding: 5px 8px;
-        border-bottom: 1px solid var(--hl-bg2);
+        padding: 6px 8px;
+        border-bottom: 1px solid var(--hl-bg3);
     }
 
     th {
         font-weight: 600;
-        color: var(--hl-bg2);
+        color: var(--text-muted, #bbb);
         font-size: 11px;
         text-transform: uppercase;
+        letter-spacing: .04em;
+    }
+
+    tbody tr:hover {
+        background: rgba(255, 255, 255, .04);
     }
 
     tr.running td:first-child {
@@ -300,7 +337,7 @@ onMounted(refresh)
     }
 
     .muted {
-        color: var(--hl-bg2);
+        color: var(--text-muted, #bbb);
     }
 
     .streaming {
@@ -315,7 +352,7 @@ onMounted(refresh)
     }
 
     .btn-sm {
-        padding: 3px 8px;
+        padding: 4px 8px;
         font-size: 12px;
     }
 }

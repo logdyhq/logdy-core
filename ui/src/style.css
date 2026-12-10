@@ -21,6 +21,8 @@ body.dark {
   --hl-bg3: #595959;
   --bg-btn: #1a1a1a;
   --info: rgb(76, 94, 154);
+  /* secondary text: hints, labels, table headers */
+  --text-muted: #b4b4b4;
 }
 
 body.light{
@@ -33,6 +35,7 @@ body.light{
   --bg-btn: #c5c5c5;
   --danger: #ff8282;
   --info: rgb(145, 155, 186);
+  --text-muted: #56606b;
 }
 
 @media (prefers-color-scheme: light) {
@@ -45,6 +48,7 @@ body.light{
     --hl-bg3: #8c8c8c;
     --bg-btn: #c5c5c5;
     --info: rgb(145, 155, 186);
+    --text-muted: #56606b;
   }
   
   body.dark {
@@ -56,6 +60,7 @@ body.light{
     --hl-bg3: #595959;
     --bg-btn: #1a1a1a;
     --info: rgb(76, 94, 154);
+    --text-muted: #b4b4b4;
   }
   a:hover {
     color: #747bff;
