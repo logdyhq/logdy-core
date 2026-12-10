@@ -57,10 +57,21 @@ describe("timeline maths", () => {
     })
 
     it("scales bars to the tallest bucket with a one pixel floor", () => {
-        expect(barHeights([0, 1, 10, 5], 40)).toEqual([0, 4, 40, 20])
+        const heights = barHeights([0, 1, 10, 5], 40)
+
+        expect(heights[0]).toBe(0)
+        expect(heights[2]).toBe(40)
+        // square root keeps a quarter of the peak visible instead of a sliver
+        expect(heights[1]).toBeGreaterThan(10)
+        expect(heights[1]).toBeLessThan(heights[3])
+        expect(heights[3]).toBeLessThan(heights[2])
+    })
+
+    it("gives zero width to empty buckets and a floor to tiny ones", () => {
         expect(barHeights([0, 0], 40)).toEqual([0, 0])
         expect(barHeights([], 40)).toEqual([])
         expect(barHeights([1], 40)).toEqual([40])
+        expect(barHeights([1, 1000], 40)[0]).toBeGreaterThanOrEqual(1)
     })
 
     it("labels a bucket with its start time", () => {

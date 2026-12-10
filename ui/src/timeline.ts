@@ -50,7 +50,10 @@ export const barHeights = (counts: number[], height: number): number[] => {
         return counts.map(() => 0)
     }
 
-    return counts.map(count => (count === 0 ? 0 : Math.max(1, (count / max) * height)))
+    // Square root, not linear: one burst (a file read, a restart) would otherwise
+    // flatten every other bucket into an invisible line. The bar still grows with
+    // the count, it just does not let a single spike own the chart.
+    return counts.map(count => (count === 0 ? 0 : Math.max(1, Math.sqrt(count / max) * height)))
 }
 
 /** Label for one bucket, used in the tooltip. */
