@@ -21,10 +21,8 @@ const props = defineProps<{
     bucketOverride: number
     /** True when the chart is drawing a zoomed window, not the whole buffer. */
     zoomed: boolean
-    /** The time span the rows on screen cover, in milliseconds. */
-    loaded: { from: number, to: number } | null
-    /** How many rows are on screen. */
-    loadedCount: number
+    /** The time span of the rows on screen, and how many there are. */
+    visible: { from: number, to: number, count: number } | null
     /** Where the page was placed in the window (ms); null means "at the newest". */
     cursor: number | null
     /** Current timeframe, in seconds (0 = open ended). */
@@ -251,41 +249,38 @@ const selectionRecords = computed(() => {
 })
 
 /**
- * Where the loaded page sits inside the selected timeframe.
+ * Where the rows on screen sit inside the selected timeframe.
  *
- * The selection is the question ("these 18 days"), the strip is the answer the
- * table is showing right now ("200 of 2,000 records, here"). When the page holds
- * the whole window there is nothing to slide and the strip is hidden.
+ * The selection is the question ("these 18 days"), the strip is the answer ("these
+ * rows, here"). Scrolling moves it, so the chart and the table are never out of
+ * step; when the whole window fits on screen there is nothing to mark.
  */
 const loadedBand = computed(() => {
     const histogram = props.histogram
     const current = selection.value
-    const loaded = props.loaded
+    const visible = props.visible
 
-    if (!histogram || !current || !loaded || props.loadedCount <= 0) {
+    if (!histogram || !current || !visible || visible.count <= 0) {
         return null
     }
 
     const total = selectionRecords.value
-    if (total <= props.loadedCount) {
+    if (total <= visible.count) {
         return null
     }
 
-    const selectionWidth = current.to - current.from
-    const share = Math.min(1, props.loadedCount / total)
+    const from = tsToFraction(Math.max(visible.from, histogram.firstTs), histogram.firstTs, histogram.lastTs)
+    const to = tsToFraction(Math.min(visible.to, histogram.lastTs), histogram.firstTs, histogram.lastTs)
 
-    // The thumb marks where the user put the window, not where the rows happen to
-    // end: dragging it must leave it under the pointer while the table reloads.
-    const anchor = props.cursor !== null && props.cursor > 0 ? props.cursor : loaded.to
-    const right = tsToFraction(Math.min(anchor, histogram.lastTs), histogram.firstTs, histogram.lastTs)
-
-    if (!Number.isFinite(right) || right <= current.from) {
+    if (!Number.isFinite(from) || !Number.isFinite(to)) {
         return null
     }
 
-    const left = Math.max(current.from, right - selectionWidth * share)
+    // the rows on screen: a thin sliver of the window, wide enough to grab
+    const width = Math.max(0.5, (to - from) * 100)
+    const left = Math.max(current.from * 100, Math.min(to * 100, from * 100))
 
-    return { left: left * 100, width: Math.max(0.4, (Math.min(right, current.to) - left) * 100) }
+    return { left, width: Math.min(width, 100 - left) }
 })
 
 const stripHover = ref(false)
@@ -295,11 +290,13 @@ const stripLabel = computed(() => {
     }
 
     const total = selectionRecords.value
-    const share = total > 0 ? Math.round((props.loadedCount / total) * 100) : 0
+    const share = total > 0 ? (props.visible!.count / total) * 100 : 0
+    // a sliver of a huge window is honest but reads better without "0%"
+    const percent = share >= 1 ? ` (${share.toFixed(0)}%)` : ""
 
     return {
         left: loadedBand.value.left + loadedBand.value.width / 2,
-        text: `currently in viewport · ${props.loadedCount.toLocaleString()} of ~${total.toLocaleString()} (${share}%)`,
+        text: `currently in viewport · ${props.visible!.count.toLocaleString()} of ~${total.toLocaleString()} rows${percent}`,
     }
 })
 
@@ -469,7 +466,7 @@ const onBarLeave = () => {
 
         <div v-if="stripBand" class="timeline-loaded" :class="{ dragging: stripDrag !== null }"
             :style="{ left: stripBand.left + '%', width: stripBand.width + '%' }"
-            title="Drag to move the viewport through the window"
+            title="The rows on screen — drag to jump the viewport"
             @pointerdown="startStripDrag" @pointerenter="stripHover = true" @pointerleave="stripHover = false"></div>
 
         <div v-if="stripLabel && (stripHover || stripDrag !== null)" class="timeline-loaded-label"

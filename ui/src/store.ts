@@ -17,6 +17,17 @@ export interface Notification {
     type?: "info" | "error" | "warning" | "success"
 }
 
+/**
+ * What a load did to the list, so a virtualised table can keep its anchor: rows
+ * added or trimmed above the viewport move everything below them.
+ */
+export type LoadShift = {
+    added: number
+    addedAt: "top" | "bottom"
+    dropped: number
+    droppedAt: "top" | "bottom" | null
+}
+
 export interface InitSettings {
     received: boolean;
     analyticsEnabled: boolean;
@@ -72,6 +83,10 @@ export const useMainStore = defineStore("main", () => {
     const breserQueryError = ref<string>("")
     const breserEvalError = ref<string>("")
     const datepicker = ref<{ from: number, to: number }>({ from: 0, to: 0 })
+
+    // A virtualised table can hold a lot, but not the whole buffer in a tab: past
+    // this many rows the far end is dropped and refetched if the user comes back.
+    const MAX_ROWS = 20_000
 
     // How many records a page holds, and how far into the timeframe it sits. The
     // table is a window over the buffer, so both are part of the question it asks.
@@ -765,9 +780,9 @@ export const useMainStore = defineStore("main", () => {
      * "replace" shows the newest matching records; "older" appends the page
      * before the oldest one already on screen, which is what scrolling up does.
      */
-    const loadPage = async (mode: "replace" | "older" | "newer" = "replace") => {
+    const loadPage = async (mode: "replace" | "older" | "newer" = "replace"): Promise<LoadShift | null> => {
         if (!dataSource.value) {
-            return
+            return null
         }
 
         loading.value = true
@@ -785,7 +800,7 @@ export const useMainStore = defineStore("main", () => {
         if (mode === "older") {
             if (!page.value?.hasMoreBefore || oldestSeq.value <= 0) {
                 loading.value = false
-                return
+                return null
             }
             query.beforeSeq = oldestSeq.value
         }
@@ -793,11 +808,13 @@ export const useMainStore = defineStore("main", () => {
         if (mode === "newer") {
             if ((!page.value?.hasMoreAfter && !newerAvailable.value) || newestSeq.value <= 0) {
                 loading.value = false
-                return
+                return null
             }
             query.afterSeq = newestSeq.value
             newerAvailable.value = false
         }
+
+        let shift: LoadShift | null = null
 
         try {
             const result = await dataSource.value.fetchPage(query)
@@ -810,12 +827,25 @@ export const useMainStore = defineStore("main", () => {
                 const seen = new Set((page.value?.items ?? []).map(item => item.seq ?? item.id))
                 const newer = result.items.filter(item => !seen.has(item.seq ?? item.id))
 
+                let items = [...newer, ...(page.value?.items ?? [])]
+                let droppedAt: "top" | "bottom" | null = null
+                let dropped = 0
+
+                if (items.length > MAX_ROWS) {
+                    // the user is walking forward: the far past is what goes
+                    dropped = items.length - MAX_ROWS
+                    items = items.slice(0, MAX_ROWS)
+                    droppedAt = "bottom"
+                }
+
                 page.value = {
                     ...result,
-                    items: [...newer, ...(page.value?.items ?? [])],
+                    items,
                     // the merged window now starts where the old one did
                     hasMoreBefore: result.firstSeq < oldestSeq.value,
                 }
+
+                shift = { added: newer.length, addedAt: "top", dropped, droppedAt }
 
                 // back at the head means following the process again
                 if (!result.hasMoreAfter) {
@@ -828,14 +858,27 @@ export const useMainStore = defineStore("main", () => {
                 const older = result.items.filter(item => !seen.has(item.seq ?? item.id))
 
                 // the pages are newest first, so the older one goes last
+                let items = [...(page.value?.items ?? []), ...older]
+                let droppedAt: "top" | "bottom" | null = null
+                let dropped = 0
+
+                if (items.length > MAX_ROWS) {
+                    // walking backward: the far future is what goes
+                    dropped = items.length - MAX_ROWS
+                    items = items.slice(dropped)
+                    droppedAt = "top"
+                }
+
                 const merged: RecordsPage = {
                     ...result,
-                    items: [...(page.value?.items ?? []), ...older],
+                    items,
                     hasMoreBefore: result.hasMoreBefore,
                     // "load newer" is about records after the ones on screen, not
                     // after the page that was just fetched behind them
                     hasMoreAfter: result.lastSeq > newestSeq.value,
                 }
+
+                shift = { added: older.length, addedAt: "bottom", dropped, droppedAt }
 
                 if (merged.hasMoreAfter) {
                     newerAvailable.value = true
@@ -845,6 +888,7 @@ export const useMainStore = defineStore("main", () => {
             } else {
                 page.value = result
                 following.value = true
+                shift = { added: result.items.length, addedAt: "top", dropped: 0, droppedAt: null }
             }
 
             rebuildRows()
@@ -867,6 +911,8 @@ export const useMainStore = defineStore("main", () => {
         } finally {
             loading.value = false
         }
+
+        return shift
     }
 
     /**
@@ -975,13 +1021,13 @@ export const useMainStore = defineStore("main", () => {
         void loadPage("replace")
     }
 
-    const loadOlder = async () => {
-        await loadPage("older")
+    const loadOlder = async (): Promise<LoadShift | null> => {
+        return loadPage("older")
     }
 
     /** Loads the records that arrived after the ones on screen (walking forward). */
-    const loadNewer = async () => {
-        await loadPage("newer")
+    const loadNewer = async (): Promise<LoadShift | null> => {
+        return loadPage("newer")
     }
 
     // Records that arrived while the window is paged back. The window does not

@@ -8,8 +8,15 @@ export const waitForRows = async (page: Page, expected: number) => {
     }
 }
 
-/** The number of rows the UI is currently showing (as rendered). */
+/** How many rows the window holds (the table renders only the visible ones). */
 export const rowCount = async (page: Page): Promise<number> => {
+    const raw = await page.locator("table.table").first().getAttribute("data-rows")
+
+    return raw === null ? -1 : Number(raw)
+}
+
+/** How many rows are actually in the DOM (virtualisation check). */
+export const renderedRowCount = async (page: Page): Promise<number> => {
     return page.locator(".table tr.row").count()
 }
 

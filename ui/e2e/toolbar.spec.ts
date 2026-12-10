@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-import { rowCount, search, waitForRows } from "./helpers"
+import { renderedRowCount, rowCount, search, waitForRows } from "./helpers"
 
 test.describe("toolbar", () => {
     test("offers the timeframe as a labelled, visible control", async ({ page }) => {
@@ -174,24 +174,31 @@ test.describe("the visible window", () => {
         expect(moved.x).toBeLessThan(strip.x)
     })
 
-    test("the page size is a setting", async ({ page }) => {
+    test("scrolling loads more rows and keeps the DOM small", async ({ page }) => {
         await openDemo(page)
 
-        await expect(page.locator("tr.row")).toHaveCount(500)
+        await expect.poll(() => rowCount(page)).toBe(500)
+        // a virtual list renders a screenful, not the whole window
+        expect(await renderedRowCount(page)).toBeLessThan(120)
 
-        await page.locator(".page-size select").selectOption("1000")
-        await expect.poll(() => rowCount(page)).toBe(1000)
+        const scroll = page.locator(".right-col")
+        const before = await scroll.evaluate(el => el.scrollHeight)
 
-        // and it survives a reload
-        await page.reload()
-        await expect(page.locator(".page-size select")).toHaveValue("1000")
-        await expect.poll(() => rowCount(page)).toBe(1000)
+        for (let i = 0; i < 4; i++) {
+            await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+            await expect.poll(() => rowCount(page)).toBeGreaterThan(500)
+            await page.waitForTimeout(300)
+        }
+
+        // the window grew in the direction of the scroll, and the table scrolls
+        expect(await rowCount(page)).toBeGreaterThan(500)
+        expect(await scroll.evaluate(el => el.scrollHeight)).toBeGreaterThan(before)
+        expect(await renderedRowCount(page)).toBeLessThan(120)
     })
 })
 
 test.describe("the strip measures records, not time", () => {
-    test("its width follows the share of the window the page holds", async ({ page }) => {
-        // the demo holds more records than a page, and its timestamps are theirs
+    test("marks the rows on screen and follows the scroll", async ({ page }) => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
@@ -215,14 +222,14 @@ test.describe("the strip measures records, not time", () => {
         const label = await page.locator(".timeline-loaded-label").innerText()
         expect(label).toContain("currently in viewport")
 
-        const match = label.match(/([\d,]+) of ~([\d,]+)/)
+        const match = label.match(/([\d,]+) of ~([\d,]+) rows/)
         expect(match).not.toBeNull()
+        // what is on screen is a small sliver of the window
+        expect(Number(match![1].replace(/,/g, ""))).toBeLessThan(Number(match![2].replace(/,/g, "")))
+        expect(stripBox.width).toBeLessThan(bandBox.width)
 
-        const pageShare = Number(match![1].replace(/,/g, "")) / Number(match![2].replace(/,/g, ""))
-        const stripShare = stripBox.width / bandBox.width
-
-        expect(pageShare).toBeGreaterThan(0.02)
-        expect(Math.abs(stripShare - pageShare)).toBeLessThan(0.08)
-        expect(stripShare).toBeLessThan(0.95)
+        // scrolling moves the mark
+        await page.locator(".right-col").evaluate(el => { el.scrollTop += 1500 })
+        await expect.poll(async () => (await strip.boundingBox())!.x).not.toBe(stripBox.x)
     })
 })

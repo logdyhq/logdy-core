@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { StyleValue, computed, onMounted, ref, watch } from 'vue';
+import { StyleValue, computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Column, Settings } from "./types"
 import { Layout } from "./config"
 import { storageLayout } from "./storage"
@@ -23,7 +23,7 @@ import HideColumnIcon from "./components/HideColumnIcon.vue"
 import FilterIcon from "./components/icon/Filter.vue"
 import ExportLogs from "./components/ExportLogs.vue"
 import ContextMenu from "./components/ContextMenu.vue";
-import { useMainStore, InitSettings } from './store';
+import { useMainStore, InitSettings, LoadShift } from './store';
 import { startDragging, endDragging, startColumnDragging } from './dragging';
 import * as demo from "./demo";
 import { initKeyEventListeners } from "./key_events"
@@ -297,9 +297,30 @@ onMounted(async () => {
       store.stickedToBottom = true
     }
 
-    // Paging is explicit: the load heads at both ends of the window ask for the
-    // records beyond it, so a scroll never silently replaces what is on screen.
+    recalcWindow()
+
+    // Scrolling towards an edge gets the rows beyond it, so the window follows
+    // the scroll instead of ending at a page boundary.
+    const el = table.value
+    if (!el || store.loading) {
+      return
+    }
+
+    const total = store.displayRows.length
+    const desc = store.layout.settings.entriesOrder === "desc"
+    const nearTop = rowWindow.value.start <= PREFETCH
+    const nearBottom = rowWindow.value.end >= total - PREFETCH
+
+    if (nearTop) {
+      void (desc ? store.loadNewer() : store.loadOlder()).then(applyShift)
+    } else if (nearBottom) {
+      void (desc ? store.loadOlder() : store.loadNewer()).then(applyShift)
+    }
   })
+
+  // the window is recomputed whenever the rows change under it
+  // immediate: in demo mode the rows are already there when this registers
+  watch(() => store.displayRows.length, () => nextTick(recalcWindow), { immediate: true })
 
   // a new query or a facet selection is a new window, not a local filter
   watch(() => store.searchbar, () => { store.resetWindow(); void store.loadPage() })
@@ -340,12 +361,112 @@ const reorderColumns = (colId: string, diff: number) => {
   void render()
 }
 
-const changePageSize = (event: Event) => {
-  store.setPageSize(Number((event.target as HTMLSelectElement).value))
+// The table is a virtual list over the loaded rows: only the rows around the
+// viewport are in the DOM, so a 20k row window scrolls like a 40 row one.
+const ROW_HEIGHT = 20
+const OVERSCAN = 12
+const PREFETCH = 24
+
+const rowWindow = ref({ start: 0, end: 0, visibleStart: 0, visibleEnd: 0 })
+
+const recalcWindow = () => {
+  const el = table.value
+  if (!el) {
+    return
+  }
+
+  const header = el.querySelector("table.table tr") as HTMLElement | null
+  const headOffset = header ? header.getBoundingClientRect().height : 0
+  const total = store.displayRows.length
+
+  // A shorter list must not leave the container scrolled past its own content, or
+  // the window computes to "empty" and the table renders nothing but a spacer.
+  const maxScroll = Math.max(0, total * ROW_HEIGHT + headOffset - el.clientHeight)
+  if (el.scrollTop > maxScroll) {
+    el.scrollTop = maxScroll
+  }
+
+  const visibleCount = Math.ceil(el.clientHeight / ROW_HEIGHT) + 1
+  const firstVisible = Math.min(
+    Math.max(0, Math.floor(Math.max(0, el.scrollTop - headOffset) / ROW_HEIGHT)),
+    Math.max(0, total - 1),
+  )
+
+  rowWindow.value = {
+    start: Math.max(0, firstVisible - OVERSCAN),
+    end: Math.min(total, firstVisible + visibleCount + OVERSCAN),
+    visibleStart: Math.min(total, firstVisible),
+    visibleEnd: Math.min(total, firstVisible + visibleCount),
+  }
+}
+
+const visibleSlice = computed(() =>
+  store.displayRows.slice(rowWindow.value.visibleStart, rowWindow.value.visibleEnd),
+)
+
+/** The time span the rows on screen cover, which is what the chart marks. */
+const visibleRange = computed(() => {
+  const rows = visibleSlice.value
+  if (rows.length === 0) {
+    return null
+  }
+
+  let from = Number.POSITIVE_INFINITY
+  let to = Number.NEGATIVE_INFINITY
+
+  for (const row of rows) {
+    if (!row.msg.ts) {
+      continue
+    }
+    from = Math.min(from, row.msg.ts)
+    to = Math.max(to, row.msg.ts)
+  }
+
+  return Number.isFinite(from) ? { from, to, count: rows.length } : null
+})
+
+/** Keeps the viewport where it is when rows appear above or are trimmed. */
+const applyShift = (shift: LoadShift | null) => {
+  const el = table.value
+  if (!shift || !el) {
+    return
+  }
+
+  if (shift.addedAt === "top") {
+    el.scrollTop += shift.added * ROW_HEIGHT
+  }
+  if (shift.droppedAt === "top") {
+    el.scrollTop -= shift.dropped * ROW_HEIGHT
+  }
+
+  recalcWindow()
 }
 
 const stickToBottom = () => {
   table.value!.scrollTop = table.value!.scrollHeight + 30
+}
+
+/** The thumb was dragged: read the window at that time and show it from its top. */
+const jumpToWindow = async (cursorMs: number | null) => {
+  await store.loadWindow(cursorMs)
+  await nextTick()
+
+  if (table.value) {
+    table.value.scrollTop = 0
+  }
+  recalcWindow()
+}
+
+const jumpToNewest = async () => {
+  const shift = await store.loadNewer()
+  if (table.value) {
+    table.value.scrollTop = 0
+  }
+  applyShift(shift)
+}
+
+const loadOlderNow = async () => {
+  applyShift(await store.loadOlder())
 }
 
 const changeDemoMode = (mode: "json" | "string") => {
@@ -423,9 +544,9 @@ const updateSampleLine = () => {
       </div>
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
-      :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :loaded="store.loadedWindow"
-      :loaded-count="store.loadedCount" :cursor="store.loadCursor"
-      @range="applyTimelineRange" @zoomout="store.zoomOut" @window="store.loadWindow"
+      :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
+      :cursor="store.loadCursor"
+      @range="applyTimelineRange" @zoomout="store.zoomOut" @window="jumpToWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">
@@ -438,14 +559,6 @@ const updateSampleLine = () => {
           <template v-if="!leftColHidden">
             <div class="counter">
               <span class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
-              <br />
-              <label class="page-size" title="How many records a page holds">
-                loaded
-                <select :value="store.pageSize" @change="changePageSize">
-                  <option v-for="size in store.PAGE_SIZES" :key="size" :value="size">{{ size.toLocaleString() }}</option>
-                </select>
-                records
-              </label>
               <br />
               <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
                 messages</button>
@@ -492,14 +605,15 @@ const updateSampleLine = () => {
           </template>
         </div>
         <template v-else>
-          <div class="load-more top" v-if="store.hasNewer" @click="store.loadNewer()">
-            ▲ load newer
+          <div class="load-more top" :class="{ clickable: store.hasNewer }" @click="store.hasNewer && jumpToNewest()">
+            {{ store.hasNewer ? "▲ newer records" : "end of window · now" }}
           </div>
           <div class="btn stick" @click="stickToBottom" :class="{ sticked: store.stickedToBottom }">
             <template v-if="!store.stickedToBottom">Stick to bottom</template>
             <template v-else>Sticked</template>
           </div>
-          <table class="table" cellspacing="0" cellpadding="0">
+          <table class="table" cellspacing="0" cellpadding="0" :data-rows="store.displayRows.length"
+            :data-window="`${rowWindow.start}-${rowWindow.end}`">
             <tr>
               <th></th>
               <th v-for="col in columns" :style="{ width: col.width + 'px', cursor: 'auto' }" class="column-name"
@@ -517,7 +631,11 @@ const updateSampleLine = () => {
               <th v-if="store.correlationFilter">Trace
               </th>
             </tr>
-            <tr class="row" :class="{ opened: row.opened, open: row.open }" v-for="row in store.displayRows"
+            <tr v-if="rowWindow.start > 0" class="spacer" :style="{ height: rowWindow.start * ROW_HEIGHT + 'px' }">
+              <td :colspan="columns.length + 2"></td>
+            </tr>
+            <tr class="row" :class="{ opened: row.opened, open: row.open }"
+              v-for="row in store.displayRows.slice(rowWindow.start, rowWindow.end)"
               @click="store.openLogDrawer(row)" :style="(row.msg.style as StyleValue || {})">
               <td>
                 <span class="mark" :class="{ active: row.starred }" @click.stop="store.toggleRowMark(row)">
@@ -550,9 +668,13 @@ const updateSampleLine = () => {
                 <template v-else>-</template>
               </td>
             </tr>
+            <tr v-if="rowWindow.end < store.displayRows.length" class="spacer"
+              :style="{ height: (store.displayRows.length - rowWindow.end) * ROW_HEIGHT + 'px' }">
+              <td :colspan="columns.length + 2"></td>
+            </tr>
           </table>
-          <div class="load-more bottom" v-if="store.hasOlder" @click="store.loadOlder()">
-            ▼ load older
+          <div class="load-more bottom" :class="{ clickable: store.hasOlder }" @click="store.hasOlder && loadOlderNow()">
+            {{ store.hasOlder ? "▼ older records" : "start of window" }}
           </div>
         </template>
       </div>
