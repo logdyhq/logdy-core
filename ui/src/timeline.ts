@@ -373,3 +373,69 @@ export const bucketCountInRange = (
 
     return total
 }
+
+/** Colours for the stacked series, in the order the groups arrive. */
+export const GROUP_COLORS = [
+    "#5b8def",
+    "#f2994a",
+    "#6fcf97",
+    "#bb6bd9",
+    "#f2c94c",
+    "#56ccf2",
+    "#eb5757",
+    "#9b51e0",
+    "#27ae60",
+    "#f765a3",
+    "#8d6e63",
+    "#bdbdbd",
+]
+
+export const groupColor = (index: number): string => GROUP_COLORS[index % GROUP_COLORS.length]
+
+export type StackSegment = {
+    value: string
+    count: number
+    height: number
+    color: string
+}
+
+/**
+ * The pieces of one bar, bottom first.
+ *
+ * The bar's own height is square-root scaled so a single burst cannot flatten
+ * the rest of the chart; inside the bar the values keep their true proportions,
+ * or the stack would misrepresent the mix it exists to show.
+ */
+export const stackSegments = (
+    groups: { value: string, counts: number[] }[],
+    index: number,
+    barHeight: number,
+): StackSegment[] => {
+    const parts = groups
+        .map((group, order) => ({ value: group.value, count: group.counts[index] ?? 0, order }))
+        .filter(part => part.count > 0)
+
+    const total = parts.reduce((sum, part) => sum + part.count, 0)
+    if (total === 0 || barHeight <= 0) {
+        return []
+    }
+
+    return parts.map(part => ({
+        value: part.value,
+        count: part.count,
+        height: Math.max(1, (part.count / total) * barHeight),
+        color: groupColor(part.order),
+    }))
+}
+
+/** "scanned 1,446 in 18 ms" — sub-second work reads better in milliseconds. */
+export const formatDuration = (ms: number): string => {
+    if (!Number.isFinite(ms) || ms < 0) {
+        return "0 ms"
+    }
+    if (ms < 1000) {
+        return `${Math.round(ms)} ms`
+    }
+
+    return `${(ms / 1000).toFixed(2)} s`
+}

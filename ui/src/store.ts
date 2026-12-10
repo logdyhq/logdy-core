@@ -6,7 +6,7 @@ import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN } from "./data";
-import { bucketsForWidth } from "./timeline";
+import { bucketsForWidth, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
 import moment from "moment";
 
@@ -123,6 +123,11 @@ export const useMainStore = defineStore("main", () => {
     const facets = ref<FacetValues>({})
     /** How many matching records the facet counts cover. */
     const facetRecords = ref<number>(0)
+    /**
+     * The facet the chart's bars are split by, or null for one series. Only one
+     * facet at a time: stacked stacks are unreadable.
+     */
+    const groupBy = ref<string | null>(groupByStored())
     const facetsLoaded = ref<boolean>(false)
     // The table is a window the backend produced, not a buffer: rows only ever
     // hold the records of the current page.
@@ -978,6 +983,7 @@ export const useMainStore = defineStore("main", () => {
                 buckets: histogramBuckets.value,
                 fromTs: viewRange.value?.from,
                 toTs: viewRange.value?.to,
+                group: groupBy.value ?? undefined,
             })
 
             if (wholeBuffer && histogram.value.lastTs > histogram.value.firstTs) {
@@ -1038,6 +1044,49 @@ export const useMainStore = defineStore("main", () => {
 
         void loadPage("replace")
     }
+
+    const GROUP_BY_KEY = "logdy.chartGroup"
+
+    function groupByStored(): string | null {
+        try {
+            return localStorage.getItem(GROUP_BY_KEY)
+        } catch {
+            return null
+        }
+    }
+
+    /** Splits the chart's bars by a facet (null: one series). */
+    const setGroupBy = (name: string | null) => {
+        const next = name && name.length > 0 ? name : null
+        if (next === groupBy.value) {
+            return
+        }
+
+        groupBy.value = next
+
+        try {
+            if (next === null) {
+                localStorage.removeItem(GROUP_BY_KEY)
+            } else {
+                localStorage.setItem(GROUP_BY_KEY, next)
+            }
+        } catch {
+            // a blocked storage must not break the chart
+        }
+
+        void loadHistogram()
+    }
+
+    // A remembered facet may not exist in this buffer: fall back to one series.
+    watch(facets, () => {
+        if (groupBy.value === null) {
+            return
+        }
+        if (!facets.value[groupBy.value]) {
+            groupBy.value = null
+            void loadHistogram()
+        }
+    })
 
     /** The upper time bound of the current read: the cursor if it is tighter. */
     const readTimeTo = (): number | undefined => {
@@ -1126,10 +1175,7 @@ export const useMainStore = defineStore("main", () => {
             return "scanned nothing"
         }
 
-        const seconds = elapsed / 1000
-        const time = seconds >= 0.01 ? `${seconds.toFixed(2)} s` : "<0.01 s"
-
-        return `scanned ${scanned.toLocaleString()} in ${time}`
+        return `scanned ${scanned.toLocaleString()} in ${formatDuration(elapsed)}`
     })
 
     /** True while the window shows the newest records and follows new ones. */
@@ -1243,6 +1289,8 @@ export const useMainStore = defineStore("main", () => {
 
         facets,
         facetRecords,
+        groupBy,
+        setGroupBy,
         isFacetActive,
         clearFacet,
         searchbar,

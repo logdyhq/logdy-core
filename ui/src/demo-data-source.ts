@@ -206,8 +206,10 @@ export class DemoDataSource implements DataSource {
         const all = this.messages.filter(inWindow)
         const counts = new Array(buckets).fill(0)
 
+        const group = query.group ?? ""
+
         if (all.length === 0) {
-            return { firstTs: 0, lastTs: 0, bucketMs: 0, counts, matched: 0, scanned: 0, truncated: false }
+            return { firstTs: 0, lastTs: 0, bucketMs: 0, counts, matched: 0, scanned: 0, truncated: false, group, groups: [] }
         }
 
         const first = Math.min(...all.map(message => message.ts))
@@ -216,10 +218,35 @@ export class DemoDataSource implements DataSource {
         const bucketMs = last > first ? Math.max(1, Math.floor((last - first) / buckets)) : 1
 
         const matched = this.matching(query).filter(inWindow)
+        const series = new Map<string, { total: number, counts: number[] }>()
+
         for (const message of matched) {
             const index = last > first ? Math.min(buckets - 1, Math.max(0, Math.floor((message.ts - first) / bucketMs))) : 0
             counts[index]++
+
+            if (group === "") {
+                continue
+            }
+
+            // the same facet values the sidebar counts, so the two agree
+            const values = buildRowContent(this.columns(), message, this.correlationField())
+                .facets.filter(facet => facet.name === group)
+            const names = values.length > 0 ? values.map(facet => facet.value) : ["(none)"]
+
+            for (const name of names) {
+                if (!series.has(name)) {
+                    series.set(name, { total: 0, counts: new Array(buckets).fill(0) })
+                }
+
+                const entry = series.get(name)!
+                entry.total++
+                entry.counts[index]++
+            }
         }
+
+        const groups = [...series.entries()]
+            .map(([value, entry]) => ({ value, total: entry.total, counts: entry.counts }))
+            .sort((a, b) => (b.total - a.total) || a.value.localeCompare(b.value))
 
         return {
             firstTs: first,
@@ -229,6 +256,8 @@ export class DemoDataSource implements DataSource {
             matched: matched.length,
             scanned: all.length,
             truncated: false,
+            group,
+            groups,
         }
     }
 

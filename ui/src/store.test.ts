@@ -53,6 +53,8 @@ const fakeSource = (
             matched: 3,
             scanned: 3,
             truncated: false,
+            group: "",
+            groups: [],
         })),
         fetchFacets: vi.fn(async () => ({
             facets: {
@@ -416,7 +418,7 @@ describe("paging the window", () => {
 
         await store.loadPage()
 
-        expect(store.scanLabel).toBe("scanned 103,344 in 0.12 s")
+        expect(store.scanLabel).toBe("scanned 103,344 in 120 ms")
     })
 
     it("reports a read too fast to time", async () => {
@@ -425,7 +427,7 @@ describe("paging the window", () => {
 
         await store.loadPage()
 
-        expect(store.scanLabel).toBe("scanned 34 in <0.01 s")
+        expect(store.scanLabel).toBe("scanned 34 in 0 ms")
     })
 })
 
@@ -609,7 +611,7 @@ describe("evicting rows", () => {
 
         const fake = {
             fetchPage,
-            fetchHistogram: vi.fn(async () => ({ firstTs: 0, lastTs: 1, bucketMs: 1, counts: [0], matched: 0, scanned: 0, truncated: false })),
+            fetchHistogram: vi.fn(async () => ({ firstTs: 0, lastTs: 1, bucketMs: 1, counts: [0], matched: 0, scanned: 0, truncated: false, group: "", groups: [] })),
             fetchFacets: vi.fn(async () => ({ facets: {}, facetRecords: 0, scanned: 0, elapsedMs: 0 })),
             latestSeq: vi.fn(async () => 60_000),
         } as unknown as DataSource
@@ -680,5 +682,33 @@ describe("time-bounded reads", () => {
 
         expect(query.timeTo).toBe(1700001800000)
         expect(query.timeFrom).toBe(1700000000000)
+    })
+})
+
+describe("grouping the chart", () => {
+    it("asks the histogram for the chosen facet", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.setGroupBy("Method")
+        await vi.waitFor(() => expect((source.fetchHistogram as ReturnType<typeof vi.fn>).mock.calls.length).toBeGreaterThan(0))
+
+        const query = (source.fetchHistogram as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as RecordsQuery
+        expect(query.group).toBe("Method")
+        expect(store.groupBy).toBe("Method")
+    })
+
+    it("goes back to a single series when the facet disappears", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.setGroupBy("Method")
+        await store.loadFacets(true)
+        // the facet read for this buffer has no Method: the grouping cannot stand
+        store.facets = { Level: { name: "Level", toggled: true, items: [] } }
+
+        await vi.waitFor(() => expect(store.groupBy).toBeNull())
     })
 })

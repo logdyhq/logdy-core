@@ -460,6 +460,20 @@
     &:hover {
       opacity: 1;
     }
+
+    // a grouped bar is a stack of values, bottom first
+    &.stacked {
+      display: flex;
+      flex-direction: column-reverse;
+      background: transparent;
+      overflow: hidden;
+    }
+
+    .timeline-segment {
+      display: block;
+      width: 100%;
+      flex: 0 0 auto;
+    }
   }
 
   .timeline-selection {
@@ -581,6 +595,40 @@
 
     strong {
       color: #fff;
+    }
+
+    .timeline-hover-series {
+      display: grid;
+      gap: 1px;
+      margin-top: 3px;
+      padding-top: 3px;
+      border-top: 1px solid rgba(255, 255, 255, .14);
+    }
+
+    .timeline-hover-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      line-height: 1.35;
+    }
+
+    .timeline-swatch {
+      width: 7px;
+      height: 7px;
+      border-radius: 2px;
+      flex: 0 0 auto;
+    }
+
+    .timeline-hover-value {
+      color: #c7ccd4;
+      max-width: 130px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .timeline-hover-count {
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
     }
 
     .timeline-hover-range {
@@ -727,4 +775,29 @@
 
 .timeline-view-count {
   opacity: .65;
+}
+
+.timeline-legend {
+  position: absolute;
+  right: 8px;
+  bottom: 2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(12, 14, 18, .6);
+  color: #c7ccd4;
+  font-size: 9px;
+  pointer-events: none;
+
+  .timeline-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+  }
+
+  .timeline-legend-more {
+    opacity: .7;
+  }
 }

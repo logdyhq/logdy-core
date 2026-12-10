@@ -3,7 +3,9 @@ package http
 import (
 	"fmt"
 	"net/http"
+	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/logdyhq/logdy-core/models"
 )
@@ -31,6 +33,25 @@ type HistogramRequest struct {
 	// a range on the chart zooms into it, which is how a user drills down.
 	FromTs int64
 	ToTs   int64
+	// Group splits every bucket by the values of one facet, which is what lets the
+	// chart stack its bars instead of drawing one colour.
+	Group string
+}
+
+// MaxHistogramGroups caps how many facet values a grouped histogram carries. A
+// facet of identifiers would otherwise turn one chart into hundreds of series.
+const (
+	MAX_HISTOGRAM_GROUPS = 12
+	MAX_GROUP_VALUES     = 200
+	OTHER_GROUP_VALUE    = "(other)"
+	NONE_GROUP_VALUE     = "(none)"
+)
+
+// HistogramGroup is one facet value's share of the chart: a count per bucket.
+type HistogramGroup struct {
+	Value  string `json:"value"`
+	Total  int    `json:"total"`
+	Counts []int  `json:"counts"`
 }
 
 // HistogramResult is the chart data: a time range, a bucket width and one count
@@ -44,6 +65,10 @@ type HistogramResult struct {
 	Matched    int    `json:"matched"`
 	Scanned    int    `json:"scanned"`
 	Truncated  bool   `json:"truncated"`
+	// Group is the facet the buckets are split by (empty when it is one series).
+	Group string `json:"group,omitempty"`
+	// Groups holds one entry per value, ordered by total, biggest first.
+	Groups []HistogramGroup `json:"groups,omitempty"`
 }
 
 // Histogram scans the buffer once and buckets the matching timestamps.
@@ -156,6 +181,14 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 	}
 	result.BucketMs = bucketMs
 
+	// groupOf maps a facet value to its series; nil unless the caller asked for one.
+	var series map[string]*HistogramGroup
+
+	if req.Group != "" {
+		result.Group = req.Group
+		series = map[string]*HistogramGroup{}
+	}
+
 	for _, msg := range candidates {
 		if !inWindow(msg.Ts) {
 			continue
@@ -184,9 +217,90 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 		result.Counts[index]++
 		result.Matched++
+
+		if series == nil {
+			continue
+		}
+
+		// A record can carry several values of the same facet (a tag list): each
+		// one gets the record, so a stacked bar can total more than the plain one.
+		for _, value := range groupValues(msg, req.Group) {
+			group, ok := series[value]
+			if !ok {
+				if len(series) >= MAX_GROUP_VALUES {
+					value = OTHER_GROUP_VALUE
+				}
+
+				if group, ok = series[value]; !ok {
+					group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
+					series[value] = group
+				}
+			}
+
+			group.Counts[index]++
+			group.Total++
+		}
 	}
 
+	result.Groups = topGroups(series, buckets)
+
 	return result, nil
+}
+
+// groupValues returns the values one record holds for a facet. A record without
+// the facet still belongs somewhere: it is counted as (none), so the stacked bars
+// add up to the chart's total.
+func groupValues(msg models.Message, name string) []string {
+	values := make([]string, 0, 2)
+
+	for _, facet := range msg.Facets {
+		if facet.Name == name {
+			values = append(values, facet.Value)
+		}
+	}
+
+	if len(values) == 0 {
+		return []string{NONE_GROUP_VALUE}
+	}
+
+	return values
+}
+
+// topGroups orders the series by total and folds the tail into (other), so a
+// high-cardinality facet cannot flood the chart.
+func topGroups(series map[string]*HistogramGroup, buckets int) []HistogramGroup {
+	if len(series) == 0 {
+		return nil
+	}
+
+	groups := make([]HistogramGroup, 0, len(series))
+	for _, group := range series {
+		groups = append(groups, *group)
+	}
+
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Total != groups[j].Total {
+			return groups[i].Total > groups[j].Total
+		}
+
+		return groups[i].Value < groups[j].Value
+	})
+
+	if len(groups) <= MAX_HISTOGRAM_GROUPS {
+		return groups
+	}
+
+	other := HistogramGroup{Value: OTHER_GROUP_VALUE, Counts: make([]int, buckets)}
+	for _, group := range groups[MAX_HISTOGRAM_GROUPS-1:] {
+		other.Total += group.Total
+		for index, count := range group.Counts {
+			other.Counts[index] += count
+		}
+	}
+
+	kept := append([]HistogramGroup{}, groups[:MAX_HISTOGRAM_GROUPS-1]...)
+
+	return append(kept, other)
 }
 
 func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
@@ -242,6 +356,11 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 				scan = MAX_SCAN_LIMIT
 			}
 			req.Scan = scan
+		}
+
+		// One facet only: a stack of stacks is not a chart anybody can read.
+		if group := strings.TrimSpace(query.Get("group")); group != "" {
+			req.Group = group
 		}
 
 		filter, err := buildQueryFilter(query.Get("q"))

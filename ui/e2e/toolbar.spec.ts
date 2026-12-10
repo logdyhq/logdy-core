@@ -521,3 +521,104 @@ test.describe("scanning only the selected window", () => {
         await expect.poll(() => reads.some(url => url.includes("from=") && url.includes("to="))).toBe(true)
     })
 })
+
+test.describe("grouping the chart by a facet", () => {
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    const picker = (page: import("@playwright/test").Page) => page.locator(".timeline-group")
+
+    /** How many distinct colours the bars are drawn with. */
+    const barColours = async (page: import("@playwright/test").Page) =>
+        page.evaluate(() => {
+            const colours = new Set<string>()
+            // the active bar is highlighted white: it is not a series colour
+            for (const bar of document.querySelectorAll(".timeline-bar:not(.active)")) {
+                for (const segment of bar.querySelectorAll<HTMLElement>(".timeline-segment")) {
+                    colours.add(getComputedStyle(segment).backgroundColor)
+                }
+                if (bar.querySelector(".timeline-segment") === null) {
+                    colours.add(getComputedStyle(bar).backgroundColor)
+                }
+            }
+
+            return [...colours]
+        })
+
+    test("offers the facets and starts with one colour", async ({ page }) => {
+        await openDemo(page)
+
+        const options = await picker(page).locator("option").allInnerTexts()
+        expect(options.length).toBeGreaterThan(1)
+        expect(options[0]).toBe("one colour")
+        expect(await picker(page).inputValue()).toBe("")
+
+        // a single colour for the whole chart until a facet is chosen
+        expect(await barColours(page)).toHaveLength(1)
+    })
+
+    test("stacks the bars in several colours once a facet is picked", async ({ page }) => {
+        await openDemo(page)
+
+        const facet = await picker(page).locator("option").nth(1).getAttribute("value")
+        await picker(page).selectOption(facet!)
+
+        await expect.poll(async () => (await barColours(page)).length).toBeGreaterThan(1)
+
+        // the legend names the values that own the colours
+        const legend = await page.locator(".timeline-legend").innerText()
+        expect(legend.length).toBeGreaterThan(0)
+        expect(await page.locator(".timeline-legend .timeline-swatch").count()).toBeGreaterThan(1)
+    })
+
+    test("the tooltip shows the total and every value's count", async ({ page }) => {
+        await openDemo(page)
+
+        const facet = await picker(page).locator("option").nth(1).getAttribute("value")
+        await picker(page).selectOption(facet!)
+
+        const bar = page.locator(".timeline-bar").nth(120)
+        await bar.hover()
+
+        const tooltip = page.locator(".timeline-hover")
+        await expect(tooltip).toBeVisible()
+
+        const rows = tooltip.locator(".timeline-hover-row")
+        await expect.poll(async () => rows.count()).toBeGreaterThan(0)
+
+        // the parts add up to the total the tooltip announces
+        const totalText = await tooltip.locator("strong").innerText()
+        const total = Number(totalText.replace(/,/g, ""))
+        const counts = await rows.locator(".timeline-hover-count").allInnerTexts()
+        const sum = counts.reduce((acc, value) => acc + Number(value.replace(/,/g, "")), 0)
+
+        expect(sum).toBeGreaterThan(0)
+        expect(sum).toBeLessThanOrEqual(total)
+        if (counts.length === 1) {
+            expect(sum).toBe(total)
+        }
+    })
+
+    test("goes back to one colour when the grouping is cleared", async ({ page }) => {
+        await openDemo(page)
+
+        const facet = await picker(page).locator("option").nth(1).getAttribute("value")
+        await picker(page).selectOption(facet!)
+        await expect.poll(async () => (await barColours(page)).length).toBeGreaterThan(1)
+
+        await picker(page).selectOption("")
+
+        await expect.poll(async () => (await barColours(page)).length).toBe(1)
+        await expect(page.locator(".timeline-legend")).toHaveCount(0)
+    })
+
+    test("the scan line reads in milliseconds", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 100)
+
+        await expect(page.getByText(/scanned [\d,]+ in \d+ ms/)).toBeVisible()
+    })
+})

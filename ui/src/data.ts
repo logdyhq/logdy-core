@@ -35,6 +35,13 @@ export type FacetCount = {
  * over its whole buffer. The chart draws it and lets the user drag a range out
  * of it, so the range covers every record, not just the page on screen.
  */
+/** One facet value's share of the chart, for stacked bars. */
+export type HistogramGroup = {
+    value: string
+    total: number
+    counts: number[]
+}
+
 export type Histogram = {
     firstTs: number
     lastTs: number
@@ -43,6 +50,10 @@ export type Histogram = {
     matched: number
     scanned: number
     truncated: boolean
+    /** The facet the bars are split by, empty when there is one series. */
+    group: string
+    /** The series, biggest first. Empty when the chart is not grouped. */
+    groups: HistogramGroup[]
 }
 
 /** One selected facet value, e.g. level=error. */
@@ -67,6 +78,8 @@ export type RecordsQuery = {
     /** Zoom window for the chart, in milliseconds (0 = open). */
     fromTs?: number
     toTs?: number
+    /** Facet the chart's bars are split by. */
+    group?: string
 
     /**
      * Timestamps bounding the read itself (ms). On a buffer whose timestamps are
@@ -238,6 +251,10 @@ export class HttpDataSource implements DataSource {
             params.set("to", String(query.toTs))
         }
 
+        if (query.group) {
+            params.set("group", query.group)
+        }
+
         if (query.query && query.query.trim().length > 0) {
             params.set("q", query.query)
         }
@@ -253,15 +270,7 @@ export class HttpDataSource implements DataSource {
 
         const body = await response.json()
 
-        return {
-            firstTs: Number(body.first_ts ?? 0),
-            lastTs: Number(body.last_ts ?? 0),
-            bucketMs: Number(body.bucket_ms ?? 0),
-            counts: Array.isArray(body.counts) ? body.counts.map((count: unknown) => Number(count)) : [],
-            matched: Number(body.matched ?? 0),
-            scanned: Number(body.scanned ?? 0),
-            truncated: Boolean(body.truncated),
-        }
+        return toHistogram(body)
     }
 
     async latestSeq(): Promise<number> {
@@ -312,6 +321,24 @@ export const errorMessage = (body: string, status: number): string => {
 }
 
 /** Turns the API response into a page, tolerating an older backend's shape. */
+export const toHistogram = (body: any): Histogram => ({
+    firstTs: Number(body?.first_ts ?? 0),
+    lastTs: Number(body?.last_ts ?? 0),
+    bucketMs: Number(body?.bucket_ms ?? 0),
+    counts: Array.isArray(body?.counts) ? body.counts.map((count: unknown) => Number(count)) : [],
+    matched: Number(body?.matched ?? 0),
+    scanned: Number(body?.scanned ?? 0),
+    truncated: Boolean(body?.truncated),
+    group: String(body?.group ?? ""),
+    groups: Array.isArray(body?.groups)
+        ? body.groups.map((group: any) => ({
+            value: String(group?.value ?? ""),
+            total: Number(group?.total ?? 0),
+            counts: Array.isArray(group?.counts) ? group.counts.map((count: unknown) => Number(count)) : [],
+        }))
+        : [],
+})
+
 export const toFacets = (body: any): FacetsPage => {
     const facets: Record<string, FacetCount[]> = {}
     for (const name of Object.keys(body?.facets ?? {})) {

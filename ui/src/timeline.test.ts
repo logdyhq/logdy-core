@@ -6,6 +6,8 @@ import {
     axisTickLabel,
     axisTicks,
     bucketCountInRange,
+    formatDuration,
+    stackSegments,
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
@@ -305,5 +307,60 @@ describe("counting a range from the buckets", () => {
     it("is zero without buckets", () => {
         expect(bucketCountInRange([], first, bucketMs, 0, 40_000)).toBe(0)
         expect(bucketCountInRange(counts, first, 0, 0, 40_000)).toBe(0)
+    })
+})
+
+describe("stacked bars", () => {
+    const groups = [
+        { value: "GET", counts: [3, 0] },
+        { value: "POST", counts: [1, 2] },
+    ]
+
+    it("splits the bar in proportion to the values", () => {
+        const segments = stackSegments(groups, 0, 40)
+
+        expect(segments.map(segment => segment.value)).toEqual(["GET", "POST"])
+        expect(segments.map(segment => segment.count)).toEqual([3, 1])
+        // proportions held inside the bar
+        expect(segments[0].height).toBeCloseTo(30, 5)
+        expect(segments[1].height).toBeCloseTo(10, 5)
+    })
+
+    it("keeps a value visible when it is tiny next to another", () => {
+        const segments = stackSegments([{ value: "big", counts: [999] }, { value: "tiny", counts: [1] }], 0, 20)
+
+        expect(segments[1].height).toBeGreaterThanOrEqual(1)
+    })
+
+    it("draws nothing for an empty bucket", () => {
+        expect(stackSegments(groups, 1, 0)).toEqual([])
+        expect(stackSegments([], 0, 20)).toEqual([])
+    })
+
+    it("gives each value its own colour, stable across bars", () => {
+        const first = stackSegments(groups, 0, 40)
+        const later = stackSegments(groups, 1, 40)
+
+        expect(first[0].color).not.toBe(first[1].color)
+
+        // the same series keeps its colour from bar to bar, even where another
+        // value is missing from the stack
+        const colourOf = (segments: typeof first, value: string) =>
+            segments.find(segment => segment.value === value)?.color
+
+        expect(colourOf(first, "POST")).toBe(colourOf(later, "POST"))
+        expect(colourOf(first, "GET")).toBe("#5b8def")
+    })
+})
+
+describe("formatting a duration", () => {
+    it("uses milliseconds below a second", () => {
+        expect(formatDuration(18)).toBe("18 ms")
+        expect(formatDuration(0.4)).toBe("0 ms")
+        expect(formatDuration(999)).toBe("999 ms")
+    })
+
+    it("falls back to seconds for slow reads", () => {
+        expect(formatDuration(1500)).toBe("1.50 s")
     })
 })

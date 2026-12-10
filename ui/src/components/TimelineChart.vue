@@ -9,6 +9,8 @@ import {
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
+    groupColor,
+    stackSegments,
     axisTicks,
     fractionToTs,
     hitTestSelection,
@@ -29,6 +31,10 @@ const props = defineProps<{
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
+    /** The facet the bars are split by, or null for one series. */
+    groupBy: string | null
+    /** Facet names the picker can offer. */
+    facetNames: string[]
 }>()
 
 const emit = defineEmits<{
@@ -43,6 +49,8 @@ const emit = defineEmits<{
     (e: "width", width: number): void
     /** An explicit bar count; 0 means "as many as fit". */
     (e: "buckets", buckets: number): void
+    /** Split the bars by this facet (null: one series). */
+    (e: "group", name: string | null): void
 }>()
 
 const BUCKET_CHOICES = [0, 30, 60, 120, 250]
@@ -329,8 +337,46 @@ const tickLeft = (fraction: number): string => `${Math.min(98, Math.max(2, fract
 
 const tickTitle = (ts: number): string => new Date(ts).toLocaleString()
 
+/**
+ * The stacked pieces of one bar, bottom first.
+ *
+ * Colours come from the series order, so a value keeps its colour from bar to bar
+ * even where another value is missing.
+ */
+const segmentsOf = (index: number): { value: string, count: number, height: number, color: string }[] => {
+    const histogram = props.histogram
+    const height = scaled.value[index] ?? 0
+
+    if (!histogram || histogram.groups.length === 0) {
+        return []
+    }
+
+    return stackSegments(histogram.groups, index, height)
+}
+
+/** True when the chart is drawing one bar per bucket split into series. */
+const grouped = computed(() => (props.histogram?.groups.length ?? 0) > 0)
+
+const LEGEND_LIMIT = 6
+
+// The tooltip names the values, but a colour needs a key before anybody hovers.
+const legendItems = computed(() =>
+    (props.histogram?.groups ?? []).slice(0, LEGEND_LIMIT).map((group, index) => ({
+        value: group.value,
+        color: groupColor(index),
+    })),
+)
+
+const hiddenGroups = computed(() => Math.max(0, (props.histogram?.groups.length ?? 0) - LEGEND_LIMIT))
+
 // Hovering a bar explains it: how many lines it holds and which time range it is.
-const hover = ref<{ index: number, count: number, range: string, left: number } | null>(null)
+const hover = ref<{
+    index: number
+    count: number
+    range: string
+    left: number
+    series: { value: string, count: number, color: string }[]
+} | null>(null)
 
 const onBarEnter = (index: number) => {
     const histogram = props.histogram
@@ -340,9 +386,12 @@ const onBarEnter = (index: number) => {
 
     const center = ((index + 0.5) / histogram.counts.length) * 100
 
+    const stack = segmentsOf(index)
+
     hover.value = {
         index,
         count: histogram.counts[index] ?? 0,
+        series: stack.map(segment => ({ value: segment.value, count: segment.count, color: segment.color })),
         range: formatBucketRange(index, histogram.firstTs, histogram.bucketMs),
         // keep the tooltip inside the chart at both ends
         left: Math.min(92, Math.max(8, center)),
@@ -352,6 +401,12 @@ const onBarEnter = (index: number) => {
 const onBarLeave = () => {
     hover.value = null
 }
+
+const onGroupChoice = (event: Event) => {
+    const value = (event.target as HTMLSelectElement).value
+
+    emit("group", value.length > 0 ? value : null)
+}
 </script>
 
 <template>
@@ -360,9 +415,11 @@ const onBarLeave = () => {
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
         <div class="timeline-bars" v-if="hasData">
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
-                :class="{ active: activeBars.has(index) }"
+                :class="{ active: activeBars.has(index), stacked: grouped }"
                 :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }"
                 @pointerenter="onBarEnter(index)" @pointerleave="onBarLeave">
+                <span v-for="segment in segmentsOf(index)" :key="segment.value" class="timeline-segment"
+                    :style="{ height: segment.height + 'px', background: segment.color }"></span>
             </div>
         </div>
 
@@ -383,6 +440,20 @@ const onBarLeave = () => {
             :style="{ left: hover.left + '%' }">
             <strong>{{ hover.count.toLocaleString() }}</strong> {{ hover.count === 1 ? "line" : "lines" }}
             <span class="timeline-hover-range">{{ hover.range }}</span>
+            <div v-if="hover.series.length > 0" class="timeline-hover-series">
+                <div v-for="entry in hover.series" :key="entry.value" class="timeline-hover-row">
+                    <span class="timeline-swatch" :style="{ background: entry.color }"></span>
+                    <span class="timeline-hover-value">{{ entry.value }}</span>
+                    <span class="timeline-hover-count">{{ entry.count.toLocaleString() }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div v-if="grouped && legendItems.length > 0" class="timeline-legend">
+            <span v-for="item in legendItems" :key="item.value" class="timeline-legend-item">
+                <span class="timeline-swatch" :style="{ background: item.color }"></span>{{ item.value }}
+            </span>
+            <span v-if="hiddenGroups > 0" class="timeline-legend-more">+{{ hiddenGroups }} more</span>
         </div>
 
         <div class="timeline-controls">
@@ -390,6 +461,14 @@ const onBarLeave = () => {
                 title="How many bars the chart is divided into">
                 <option v-for="choice in BUCKET_CHOICES" :key="choice" :value="choice">
                     {{ choice === 0 ? "auto bars" : choice + " bars" }}
+                </option>
+            </select>
+            <select class="timeline-group" :value="groupBy ?? ''" @change="onGroupChoice"
+                :disabled="facetNames.length === 0"
+                title="Split the bars by one facet">
+                <option value="">one colour</option>
+                <option v-for="name in facetNames" :key="name" :value="name">
+                    by {{ name }}
                 </option>
             </select>
             <button v-if="zoomed" class="timeline-zoom-out" @click="emit('zoomout')"

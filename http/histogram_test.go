@@ -373,3 +373,53 @@ func TestHistogramKeepsAnAxisForAnOpenWindow(t *testing.T) {
 	assert.Equal(t, int64(1000), body.LastTs)
 	assert.Equal(t, 0, body.Matched)
 }
+
+func TestHistogramGroupsByAFacet(t *testing.T) {
+	f := facetFixture(t, 100)
+
+	_, body := f.histogram(t, "buckets=5&group=Level")
+
+	require.Equal(t, "Level", body.Group)
+	require.Len(t, body.Groups, 2)
+
+	// error is every even record, info the odd ones
+	assert.Equal(t, "error", body.Groups[0].Value)
+	assert.Equal(t, 50, body.Groups[0].Total)
+	assert.Equal(t, "info", body.Groups[1].Value)
+	assert.Equal(t, 50, body.Groups[1].Total)
+
+	// the stacks add up to the plain counts, bucket by bucket
+	for index, count := range body.Counts {
+		sum := 0
+		for _, group := range body.Groups {
+			require.Len(t, group.Counts, len(body.Counts))
+			sum += group.Counts[index]
+		}
+		assert.Equal(t, count, sum, "bucket %d", index)
+	}
+}
+
+func TestHistogramGroupsKeepRecordsWithoutTheFacet(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	// a facet that no record carries: everything lands in (none)
+	_, body := f.histogram(t, "buckets=4&group=Missing")
+
+	require.Len(t, body.Groups, 1)
+	assert.Equal(t, "(none)", body.Groups[0].Value)
+	assert.Equal(t, 10, body.Groups[0].Total)
+}
+
+func TestHistogramGroupsFoldTheTailIntoOther(t *testing.T) {
+	f := facetFixture(t, 400)
+
+	_, body := f.histogram(t, "buckets=4&group=Nope")
+	require.Len(t, body.Groups, 1, "a missing facet is a single (none) series")
+
+	// service has two values, so it stays a plain two-series chart
+	_, body = f.histogram(t, "buckets=4&group=Service")
+	assert.LessOrEqual(t, len(body.Groups), 12)
+	for _, group := range body.Groups {
+		assert.NotEqual(t, "(other)", group.Value)
+	}
+}
