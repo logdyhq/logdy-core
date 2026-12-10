@@ -9,8 +9,10 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -249,8 +251,14 @@ func TestLogs(t *testing.T) {
 		query := request.URL.Query()
 		assert.Equal(t, "/containers/api/logs", request.URL.Path)
 		assert.Equal(t, "all", query.Get("tail"))
-		assert.Equal(t, "10m", query.Get("since"))
-		assert.Equal(t, "2026-12-09T20:00:00Z", query.Get("until"))
+		// the daemon has no idea what "10m" means: the duration becomes the Unix
+		// timestamp that is all it parses
+		since, err := strconv.ParseInt(query.Get("since"), 10, 64)
+		require.NoError(t, err)
+		assert.InDelta(t, time.Now().Add(-10*time.Minute).Unix(), since, 60)
+		until, err := strconv.ParseInt(query.Get("until"), 10, 64)
+		require.NoError(t, err)
+		assert.Equal(t, time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC).Unix(), until)
 		assert.Equal(t, "1", query.Get("follow"))
 		assert.Equal(t, "1", query.Get("timestamps"))
 		// both streams are read unless the caller says otherwise
@@ -321,4 +329,53 @@ func TestContainerJSONShape(t *testing.T) {
 	require.NoError(t, err)
 
 	assert.JSONEq(t, `{"id":"1","name":"api","image":"img","state":"running","status":"Up","created":5}`, string(raw))
+}
+
+func TestRelativeSinceTurnsDurationsIntoUnixSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		in   string
+		want time.Time
+	}{
+		{"30m", now.Add(-30 * time.Minute)},
+		{"2h", now.Add(-2 * time.Hour)},
+		{"7d", now.Add(-7 * 24 * time.Hour)},
+		{"1d12h", now.Add(-36 * time.Hour)},
+	}
+
+	for _, tc := range cases {
+		// Docker parses `since` as an integer: it only takes Unix seconds
+		got, err := strconv.ParseInt(relativeSince(tc.in, now), 10, 64)
+		require.NoError(t, err, "duration %q", tc.in)
+		assert.Equal(t, tc.want.Unix(), got, "duration %q", tc.in)
+	}
+}
+
+func TestRelativeSinceTurnsTimestampsIntoUnixSeconds(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	moment := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+
+	for _, value := range []string{
+		"2026-12-10T10:00:00Z",
+		"2026-12-10T10:00:00.000Z",
+	} {
+		assert.Equal(t, strconv.FormatInt(moment.Unix(), 10), relativeSince(value, now), "value %q", value)
+	}
+}
+
+func TestRelativeSincePassesThroughWhatDockerUnderstands(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+
+	// a number is already what the daemon wants, and a typo has to reach Docker so
+	// its own message explains it
+	for _, value := range []string{
+		"1700000000",
+		"1700000000000",
+		"not-a-time",
+	} {
+		assert.Equal(t, value, relativeSince(value, now))
+	}
+
+	assert.Equal(t, "", relativeSince("  ", now))
 }

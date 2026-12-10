@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,8 +52,9 @@ type LogOptions struct {
 	// Tail is the number of historical lines: 0 streams new lines only,
 	// AllLogs (-1) loads the whole history.
 	Tail int
-	// Since and Until are Docker's time filters: RFC 3339 timestamps or a
-	// relative duration such as "10m".
+	// Since and Until are Docker's time filters. The daemon only understands
+	// timestamps, so a relative duration such as "10m" or "2d" is what a user
+	// types and Logs converts it; see relativeSince.
 	Since  string
 	Until  string
 	Follow bool
@@ -76,10 +78,10 @@ func (o LogOptions) query() url.Values {
 	}
 
 	if o.Since != "" {
-		q.Set("since", o.Since)
+		q.Set("since", relativeSince(o.Since, time.Now()))
 	}
 	if o.Until != "" {
-		q.Set("until", o.Until)
+		q.Set("until", relativeSince(o.Until, time.Now()))
 	}
 	if o.Follow {
 		q.Set("follow", "1")
@@ -95,6 +97,64 @@ func (o LogOptions) query() url.Values {
 	}
 
 	return q
+}
+
+// relativeSince turns the forms a user types into what the daemon accepts.
+//
+// Docker's log API parses `since` with strconv.ParseInt: it only understands Unix
+// seconds. RFC 3339 and `--since 30m` are conveniences of the CLI, which converts
+// them before sending the request; the daemon answers
+// `strconv.ParseInt: parsing "30m": invalid syntax` if they arrive as typed.
+//
+// So "30m", "2h", "7d", "1d12h", "2026-12-10T10:00:00Z" and "2026-12-10 10:00"
+// all become a Unix timestamp. Anything else (a number, or a typo the daemon
+// should complain about) is passed through unchanged.
+func relativeSince(value string, now time.Time) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+
+	if duration, ok := parseRelativeDuration(value); ok {
+		return strconv.FormatInt(now.Add(-duration).Unix(), 10)
+	}
+
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	} {
+		if moment, err := time.ParseInLocation(layout, value, time.Local); err == nil {
+			return strconv.FormatInt(moment.Unix(), 10)
+		}
+	}
+
+	return value
+}
+
+// dayUnitPattern matches a day count inside a duration, e.g. the "7d" in "7d".
+var dayUnitPattern = regexp.MustCompile(`(\d+(?:\.\d+)?)d`)
+
+// parseRelativeDuration reads "30m", "2h", "7d" or "1d12h".
+func parseRelativeDuration(value string) (time.Duration, bool) {
+	// Days are not a Go duration unit and "7d" is what people type for a week.
+	normalized := dayUnitPattern.ReplaceAllStringFunc(value, func(match string) string {
+		days, err := strconv.ParseFloat(strings.TrimSuffix(match, "d"), 64)
+		if err != nil {
+			return match
+		}
+
+		return strconv.FormatFloat(days*24, 'f', -1, 64) + "h"
+	})
+
+	duration, err := time.ParseDuration(normalized)
+	if err != nil || duration <= 0 {
+		return 0, false
+	}
+
+	return duration, true
 }
 
 // APIError is a non-2xx answer from the daemon. The message is Docker's own,

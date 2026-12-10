@@ -72,11 +72,40 @@ arguments and leave the terminal prompt empty, then use the Docker button in the
 web UI. Streams can be started and stopped there while Logdy is running, and
 stopping one keeps the lines already loaded.
 
-The daemon address is taken from `--host`, then `DOCKER_HOST`, then the default
-local socket (`/var/run/docker.sock`). Plain `unix://` and `tcp://` daemons are
-supported; TLS and ssh daemons are not yet. Every line keeps the timestamp the
-container wrote it with, and messages are tagged with their container name, so
-the Origins filter shows one entry per container.
+| flag | meaning |
+| --- | --- |
+| `--host` | daemon address; defaults to `DOCKER_HOST`, then `unix:///var/run/docker.sock` |
+| `--tail` | historical lines per container (default 1000, `all` for the whole history) |
+| `--since` | only what is newer than this: `30m`, `2h`, `7d`, `1d12h`, or a timestamp (`2026-12-10T10:00:00Z`) |
+| `--no-follow` | load what is there and stop, instead of following new lines |
+| `--all` | list containers that are not running too |
+
+Plain `unix://` and `tcp://` daemons are supported (including a remote
+`DOCKER_HOST`); TLS and ssh daemons are not yet. `--since` is converted for you:
+the daemon's log API only parses Unix seconds, so a duration or an RFC 3339
+timestamp typed at the flag (as `docker logs` accepts them) becomes one before the
+request is sent. Every line keeps the timestamp
+the container wrote it with, so the chart and the time filters work on container
+logs exactly as they do on files.
+
+`logdy docker` brings its own layout, so the table opens with **Time ·
+Container · Stream · Message** and two facets (*Container* and *Stream*) instead
+of one opaque column of raw JSON. It is only a default: a `logdy.config.json`
+saved from the UI replaces it, and the saved file keeps winning on the next start.
+
+Which container a line came from is part of the record and of the query language,
+so two followed containers can be told apart:
+
+```bash
+logdy docker api db
+# then in the search bar, or in a read-API call:
+#   origin.container == "api"
+#   origin.container_id == "3f5c1a9…"   (the id survives a rename)
+#   origin.container == "api" and origin.container != "" and data.level == "error"
+```
+
+The picker in the browser does the same thing in one click: selecting a facet
+value adds `origin.container == "…"` to the query.
 
 > Logdy talks to the Docker API, which is root-equivalent on the host. The
 > container picker is only enabled by the `docker` command, never by the other
@@ -318,13 +347,30 @@ network.
 | `bytes` | payload budget for the page (default 256 KiB, max 1 MiB) |
 | `scan` | records to examine at most (default 20000); bounds a filtered read |
 | `q` | a [Breser](https://logdy.dev/docs/breser) query over `{data, raw, ts, origin}` |
+| `from` / `to` | timestamps in ms that bound the *scan*, not just the result (see below) |
 | `after_seq` | continue after a seq number |
 | `cursor` | continue after a seq, bound to the process generation |
 | `around_seq` + `before`/`after` | context around one record |
 
+`from` and `to` exist because a timeframe alone only filters: the buffer is
+ordered by sequence number, so a query with `ts >= …` still walks the whole scan
+budget. When the buffered timestamps are non-decreasing (the normal case) the
+read binary-searches the buffer and examines only the records inside the window —
+an order of magnitude less work on a narrow selection. A backdated or replayed
+feed clears that property and reads fall back to the full walk; the query still
+decides which records are returned either way, so `from`/`to` can only make a
+read cheaper, never change its answer.
+
+```bash
+# the same question, but only the records in this hour are examined
+curl "http://localhost:8080/api/v1/records?q=level == \"error\"&from=1793366400000&to=1793370000000"
+```
+
 Every response carries `first_seq` and `last_seq` (the retained window),
 `dropped` (how many records were evicted between your cursor and the oldest one
-still available), `scanned`, `returned`, `truncated` and `next_cursor`. A cursor
+still available), `scanned`, `returned`, `truncated` and `next_cursor`, plus
+`elapsed_ms` — what the read cost, in milliseconds, which is also what the UI's
+"scanned N in M ms" line shows. A cursor
 from a previous process is refused with `409 {"error":"process restarted"}`
 instead of silently resuming at the wrong place. `next_after_seq` advances over
 records that were *scanned*, including ones the query filtered out, so a page
@@ -345,6 +391,55 @@ page.
 
 This means the TypeScript columns an agent sees through the API are the same ones
 a human sees in the browser: one implementation, not two.
+
+### Facets
+
+`GET /api/v1/facets` counts the values of every faceted column for a query. The
+counts describe the **buffer**, not a page: a reader that scrolls to older
+records must not see the sidebar numbers move under it.
+
+| query parameter | meaning |
+| --- | --- |
+| `q` | a Breser query; the same one `/records` takes |
+| `facet` | repeatable `Name:value` selection, narrowing the counts exactly as it narrows records |
+| `from` / `to` | timestamps in ms bounding the scan |
+| `scan` | records to examine at most |
+
+```json
+{"generation":"…","facets":{"Level":[{"value":"error","count":2828},{"value":"info","count":7209}]},
+ "facet_records":2828,"scanned":2828,"elapsed_ms":6.2}
+```
+
+`facet_records` is how many records matched; `scanned` is how many were examined
+— they differ when a timeframe leaves most of the buffer outside the window.
+
+### Histogram
+
+`GET /api/v1/histogram` buckets the matching records over time: the data behind
+the chart.
+
+| query parameter | meaning |
+| --- | --- |
+| `buckets` | how many bars (default 60, max 500) |
+| `from` / `to` | the charted window in ms; it also bounds the scan |
+| `q` | only count records matching this query |
+| `facet` | repeatable `Name:value` selection |
+| `group` | split every bucket by one facet's values, for stacked bars |
+| `scan` | records to examine at most |
+
+```json
+{"first_ts":1793366400000,"last_ts":1793370000000,"bucket_ms":60000,
+ "counts":[12,40,8],"matched":60,"scanned":60,
+ "group":"Method",
+ "groups":[{"value":"GET","total":35,"counts":[7,22,6]},
+           {"value":"POST","total":25,"counts":[5,18,2]}]}
+```
+
+`groups` is present only with `group=`, ordered biggest first and capped at 12
+series: a record without the facet counts as `(none)`, a record carrying several
+values of it counts once per value (so a stack can add up to more than `counts`),
+and the tail folds into `(other)`. The bars keep the bucket counts they always
+had; `groups` is the same data split, not an extra scan.
 
 ### Fingerprints
 
@@ -424,8 +519,23 @@ make dev LINES=1000 RATE=10 PORT=9000            # small and quiet
 make dev LINES=500000 BUFFER_SIZE=1G MAX_MESSAGES=600000   # stress run
 ```
 
-`make help` lists the other targets: `setup`, `ui`, `build`, `logs`, `demo`,
-`test`, `test-e2e`, `coverage`, `fmt`, `clean`.
+`make help` lists the other targets: `setup`, `ui`, `build`, `docker`, `logs`,
+`demo`, `test`, `test-e2e`, `check`, `coverage`, `fmt`, `clean`.
+
+`make docker` is the quickest way to look at real container logs: it builds and
+runs `logdy docker` against the local daemon, which brings the container layout
+(columns and facets) with it.
+
+```bash
+make docker                                  # list containers, pick in the terminal
+make docker CONTAINERS="api db"              # straight to these, last 1000 lines
+make docker CONTAINERS=api TAIL=all          # whole history, keep following
+make docker CONTAINERS=api FOLLOW=0          # snapshot, no following
+make docker ALL=1                            # include stopped containers
+```
+
+It honours `PORT` like `make dev` (`make docker PORT=9000`), so two sessions can
+run side by side.
 
 The generated records look like this, and the scaffold filters on them:
 

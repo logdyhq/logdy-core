@@ -1,6 +1,11 @@
 SHELL := /bin/bash
 BIN := bin/logdy
 PORT ?= 8123
+# docker target: history to load, whether to keep following, whether to list
+# containers that are not running
+TAIL ?= 1000
+FOLLOW ?= 1
+ALL ?= 0
 LINES ?= 100000
 # spread the generated lines over the past two months, with incidents
 SPREAD ?= 60d
@@ -10,7 +15,7 @@ RATE ?= 3
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup ui build dev logs demo test test-e2e coverage check fmt clean
+.PHONY: help setup ui build dev docker logs demo test test-e2e coverage check fmt clean
 
 help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -30,6 +35,15 @@ build: ## build the logdy binary into bin/logdy
 
 dev: ## build everything, generate logs and serve the UI locally
 	@PORT=$(PORT) LINES=$(LINES) RATE=$(RATE) SPREAD=$(SPREAD) BUFFER_SIZE=$(BUFFER_SIZE) MAX_MESSAGES=$(MAX_MESSAGES) ./scripts/dev.sh
+
+# Reading the local Docker daemon: `make docker` opens the picker, or name the
+# containers with CONTAINERS="api db". TAIL is the history to load ("all" for
+# everything), FOLLOW=0 loads it once and stops.
+docker: build ## stream local Docker containers into the UI (CONTAINERS="api db")
+	@$(BIN) docker --port $(PORT) --tail $(TAIL) \
+		$(if $(filter 0,$(FOLLOW)),--no-follow,) \
+		$(if $(filter 1,$(ALL)),--all,) \
+		$(CONTAINERS)
 
 logs: ## write a random log file to .dev/app.log
 	@mkdir -p .dev
