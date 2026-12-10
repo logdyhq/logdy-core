@@ -5,6 +5,7 @@ import {
     DragState,
     TimelineSelection,
     barHeights,
+    bucketCountInRange,
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
@@ -23,6 +24,8 @@ const props = defineProps<{
     zoomed: boolean
     /** The time span of the rows on screen, and how many there are. */
     visible: { from: number, to: number, count: number } | null
+    /** Records matching the query inside the selected window (0: not known yet). */
+    windowCount: number
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
@@ -73,6 +76,36 @@ const onBucketChoice = (event: Event) => {
 }
 
 const scaled = computed(() => barHeights(props.histogram?.counts ?? [], HEIGHT))
+
+/**
+ * Records matching the query inside the selection.
+ *
+ * The bars cover the selection plus the context around it, so their total is not
+ * the window's count: the sidebar facets describe the window, and the chart has to
+ * agree with them or the two numbers look like a contradiction.
+ */
+const windowMatched = computed(() => {
+    const histogram = props.histogram
+    const current = selection.value
+
+    if (!histogram) {
+        return 0
+    }
+    if (!current) {
+        return histogram.matched
+    }
+
+    // the facet read is exact; the buckets are the fallback while it is in flight
+    if (props.windowCount > 0) {
+        return props.windowCount
+    }
+
+    const span = histogram.lastTs - histogram.firstTs
+    const from = histogram.firstTs + current.from * span
+    const to = histogram.firstTs + current.to * span
+
+    return bucketCountInRange(histogram.counts, histogram.firstTs, histogram.bucketMs, from, to)
+})
 
 const hasData = computed(() => {
     const histogram = props.histogram
@@ -372,8 +405,11 @@ const onBarLeave = () => {
             </span>
         </div>
 
-        <div class="timeline-label" v-if="hasData && histogram">
-            <span v-if="zoomed" class="timeline-zoomed">zoomed · </span>{{ histogram.matched.toLocaleString() }} matching
+        <div class="timeline-label" v-if="hasData && histogram"
+            :title="selection ? 'Records matching the query inside the selected window; the bars also show the time around it' : 'Records matching the query in the buffer'">
+            <span v-if="zoomed" class="timeline-zoomed">zoomed · </span>{{ windowMatched.toLocaleString() }}
+            {{ selection ? "in window" : "matching" }}
+            <span v-if="selection" class="timeline-view-count"> · {{ histogram.matched.toLocaleString() }} in view</span>
             <span v-if="histogram.truncated"> · last {{ histogram.scanned.toLocaleString() }} scanned</span>
         </div>
         <div class="timeline-label" v-else>No data in the buffer yet</div>

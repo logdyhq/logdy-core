@@ -431,3 +431,68 @@ test.describe("the table stays light while scrolling", () => {
         expect(await renderedRowCount(page)).toBeLessThan(150)
     })
 })
+
+test.describe("the window count and the facets", () => {
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    /**
+     * The largest facet group total: a facet whose values cover every matching
+     * record sums to the window's record count.
+     */
+    const biggestFacetTotal = async (page: import("@playwright/test").Page) =>
+        page.evaluate(() => {
+            const totals = [...document.querySelectorAll(".facet")].map(group =>
+                [...group.querySelectorAll(".facet-val")]
+                    .map(value => Number((value.getAttribute("title") ?? "0").replace(/,/g, "")))
+                    .reduce((sum, count) => sum + count, 0),
+            )
+
+            return totals.length > 0 ? Math.max(...totals) : -1
+        })
+
+    const windowCount = async (page: import("@playwright/test").Page) => {
+        const label = await page.locator(".timeline-label").innerText()
+        const match = label.match(/([\d,]+) in window/)
+
+        return match ? Number(match[1].replace(/,/g, "")) : -1
+    }
+
+    test("agree once a window is selected", async ({ page }) => {
+        await openDemo(page)
+
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.45
+
+        await page.mouse.move(chart.x + chart.width * 0.3, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * 0.6, y, { steps: 8 })
+        await page.mouse.up()
+
+        // the chart says "N in window" and the sidebar facets describe that same
+        // window: the numbers must not disagree
+        await expect.poll(async () => windowCount(page)).toBeGreaterThan(0)
+        await expect.poll(async () => biggestFacetTotal(page)).toBe(await windowCount(page))
+    })
+
+    test("the view count around the window is at least the window", async ({ page }) => {
+        await openDemo(page)
+
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.45
+
+        await page.mouse.move(chart.x + chart.width * 0.3, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * 0.6, y, { steps: 8 })
+        await page.mouse.up()
+
+        const label = await page.locator(".timeline-label").innerText()
+        const inWindow = Number((label.match(/([\d,]+) in window/) ?? ["", "0"])[1].replace(/,/g, ""))
+        const inView = Number((label.match(/([\d,]+) in view/) ?? ["", "0"])[1].replace(/,/g, ""))
+
+        expect(inView).toBeGreaterThan(inWindow)
+    })
+})

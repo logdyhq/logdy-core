@@ -344,3 +344,32 @@ export const axisTicks = (firstTs: number, lastTs: number, widthPx: number): Axi
 
     return ticks
 }
+
+/**
+ * How many records fall inside a time range, from the chart's own buckets.
+ *
+ * The chart's bars cover a wider range than the selection (they include the
+ * context on either side), so the count of the *window* has to be taken from the
+ * buckets inside it rather than from the bars' total.
+ */
+export const bucketCountInRange = (
+    counts: number[],
+    firstTs: number,
+    bucketMs: number,
+    fromMs: number,
+    toMs: number,
+): number => {
+    if (counts.length === 0 || bucketMs <= 0) {
+        return 0
+    }
+
+    let total = 0
+    counts.forEach((count, index) => {
+        const centre = firstTs + (index + 0.5) * bucketMs
+        if (centre >= fromMs && centre <= toMs) {
+            total += count
+        }
+    })
+
+    return total
+}

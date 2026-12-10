@@ -5,6 +5,7 @@ import {
     axisStep,
     axisTickLabel,
     axisTicks,
+    bucketCountInRange,
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
@@ -282,5 +283,27 @@ describe("time axis", () => {
 
         expect(axisTickLabel(midnight, HOUR)).not.toMatch(/^00:00$/)
         expect(axisTickLabel(midnight + HOUR, HOUR)).toBe("01:00")
+    })
+})
+
+describe("counting a range from the buckets", () => {
+    // four buckets of 10s, one record each: 0-10s, 10-20s, 20-30s, 30-40s
+    const counts = [1, 1, 1, 1]
+    const first = 0
+    const bucketMs = 10_000
+
+    it("counts the buckets inside the range", () => {
+        expect(bucketCountInRange(counts, first, bucketMs, 5_000, 25_000)).toBe(3)
+        expect(bucketCountInRange(counts, first, bucketMs, 0, 40_000)).toBe(4)
+    })
+
+    it("ignores buckets outside it", () => {
+        expect(bucketCountInRange(counts, first, bucketMs, 12_000, 18_000)).toBe(1)
+        expect(bucketCountInRange(counts, first, bucketMs, 100_000, 200_000)).toBe(0)
+    })
+
+    it("is zero without buckets", () => {
+        expect(bucketCountInRange([], first, bucketMs, 0, 40_000)).toBe(0)
+        expect(bucketCountInRange(counts, first, 0, 0, 40_000)).toBe(0)
     })
 })
