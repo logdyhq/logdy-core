@@ -10,7 +10,7 @@ RATE ?= 3
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup ui build dev logs demo test test-e2e coverage fmt clean
+.PHONY: help setup ui build dev logs demo test test-e2e coverage check fmt clean
 
 help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -44,6 +44,17 @@ test: ## Go tests and UI unit tests
 
 test-e2e: ## end-to-end suites (Go binary and Playwright)
 	go test ./tests/ -count=1 -timeout 300s
+	cd ui && npx playwright test
+
+check: ## everything CI runs, so a green here means a green PR
+	go test ./...
+	./scripts/coverage.sh 95
+	go test ./tests/ -count=1 -timeout 300s
+	cd ui && npm test
+	@$(MAKE) --no-print-directory ui
+	@test -z "$$(git status --porcelain http/assets)" || ( \
+		echo "http/assets is out of date: the rebuilt UI must be committed"; \
+		git status --porcelain http/assets | head -20; exit 1)
 	cd ui && npx playwright test
 
 coverage: ## fail if backend statement coverage drops below 95%
