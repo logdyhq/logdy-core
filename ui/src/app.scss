@@ -475,10 +475,11 @@
   // the horizontal handle: grab it to slide the window
   .timeline-grip {
     position: absolute;
-    top: 3px;
+    bottom: 2px;
     left: 50%;
     transform: translateX(-50%);
-    width: 34px;
+    width: 102px;
+    max-width: calc(100% - 8px);
     height: 7px;
     border-radius: 4px;
     background: rgba(255, 255, 255, .55);
@@ -491,7 +492,8 @@
       position: absolute;
       left: 50%;
       top: 50%;
-      width: 14px;
+      width: 42px;
+      max-width: 85%;
       height: 1px;
       transform: translate(-50%, -50%);
       background: rgba(0, 0, 0, .45);

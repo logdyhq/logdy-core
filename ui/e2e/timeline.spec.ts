@@ -272,7 +272,8 @@ test.describe("drag affordances", () => {
         await waitForRows(page, 0)
 
         const box = (await page.locator(".timeline").boundingBox())!
-        const y = box.y + box.height * 0.7
+        // above the grip row (it sits at the bottom of the window) but inside the band
+        const y = box.y + box.height * 0.4
 
         // create a window so there is something to grab, then zoom back out so the
         // band is narrower than the chart and there is empty space beside it
