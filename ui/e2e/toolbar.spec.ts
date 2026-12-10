@@ -634,6 +634,7 @@ test.describe("resizing the chart", () => {
     const chartHeight = async (page: import("@playwright/test").Page) =>
         page.locator(".timeline").evaluate(el => Math.round(el.getBoundingClientRect().height))
 
+    /** Drags the divider by `byPixels` (positive: down, which grows the chart). */
     const drag = async (page: import("@playwright/test").Page, byPixels: number) => {
         const handle = (await page.locator(".timeline-resize").boundingBox())!
         const x = handle.x + handle.width / 2
@@ -641,27 +642,42 @@ test.describe("resizing the chart", () => {
 
         await page.mouse.move(x, y)
         await page.mouse.down()
-        await page.mouse.move(x, y - byPixels, { steps: 6 })
-        await page.mouse.up()
+        await page.mouse.move(x, y + byPixels, { steps: 6 })
+
+        return { x, y }
     }
 
-    test("dragging the bottom edge makes the chart taller", async ({ page }) => {
+    test("dragging the divider down makes the chart taller", async ({ page }) => {
         await openDemo(page)
 
         const before = await chartHeight(page)
         const barsBefore = await page.locator(".timeline-bars").evaluate(el => Math.round(el.getBoundingClientRect().height))
 
-        await drag(page, 100)
+        const { x, y } = await drag(page, 100)
+
+        // the divider stays under the cursor instead of running away from it
+        const handle = (await page.locator(".timeline-resize").boundingBox())!
+        expect(Math.abs(handle.y + handle.height / 2 - (y + 100))).toBeLessThan(12)
+
+        await page.mouse.up()
 
         await expect.poll(async () => chartHeight(page)).toBeGreaterThan(before + 50)
         // the bars grow with the box, not just the empty space below them
         const barsAfter = await page.locator(".timeline-bars").evaluate(el => Math.round(el.getBoundingClientRect().height))
         expect(barsAfter).toBeGreaterThan(barsBefore + 50)
+
+        // and dragging up gives the room back
+        const taller = await chartHeight(page)
+        await drag(page, -60)
+        await page.mouse.up()
+        await expect.poll(async () => chartHeight(page)).toBeLessThan(taller)
+        expect(x).toBeGreaterThan(0)
     })
 
     test("the height survives a reload", async ({ page }) => {
         await openDemo(page)
         await drag(page, 120)
+        await page.mouse.up()
 
         const taller = await chartHeight(page)
         expect(taller).toBeGreaterThan(120)
@@ -676,6 +692,7 @@ test.describe("resizing the chart", () => {
         await openDemo(page)
 
         await drag(page, -600)
+        await page.mouse.up()
         await expect.poll(async () => chartHeight(page)).toBeLessThanOrEqual(70)
 
         // and the bars are still drawn
@@ -688,8 +705,9 @@ test.describe("resizing the chart", () => {
 
         const before = await chartHeight(page)
         await page.locator(".timeline-resize").focus()
-        await page.keyboard.press("ArrowUp")
-        await page.keyboard.press("ArrowUp")
+        // the divider follows the arrows: down is taller
+        await page.keyboard.press("ArrowDown")
+        await page.keyboard.press("ArrowDown")
 
         await expect.poll(async () => chartHeight(page)).toBeGreaterThan(before + 20)
     })

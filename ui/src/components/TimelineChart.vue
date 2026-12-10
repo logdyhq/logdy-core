@@ -431,8 +431,10 @@ const onResizeMove = (event: PointerEvent) => {
         return
     }
 
-    // dragging up grows the chart
-    emit("height", resizeFrom.height + (resizeFrom.y - event.clientY))
+    // The divider follows the pointer: dragging it down gives the chart more
+    // room, dragging it up takes room away. The old version inverted this, so the
+    // edge ran away from the cursor at twice the speed it was dragged.
+    emit("height", resizeFrom.height + (event.clientY - resizeFrom.y))
 }
 
 const onResizeEnd = () => {
@@ -447,7 +449,8 @@ const onResizeKey = (event: KeyboardEvent) => {
     }
 
     event.preventDefault()
-    emit("height", props.chartHeight + (event.key === "ArrowUp" ? 16 : -16))
+    // the arrow keys follow the divider too
+    emit("height", props.chartHeight + (event.key === "ArrowDown" ? 16 : -16))
 }
 
 onBeforeUnmount(() => {
@@ -511,7 +514,7 @@ const onGroupChoice = (event: Event) => {
         </div>
 
         <div class="timeline-resize" tabindex="0" role="separator" aria-orientation="horizontal"
-            aria-label="Resize the chart" :title="`Drag to resize the chart (${chartHeight}px)`"
+            aria-label="Resize the chart" :title="`Drag down for a taller chart (${chartHeight}px)`"
             @pointerdown.stop.prevent="onResizeStart" @keydown="onResizeKey"></div>
 
         <div class="timeline-controls">
