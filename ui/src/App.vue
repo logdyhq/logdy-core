@@ -291,6 +291,26 @@ onMounted(async () => {
 
   initKeyEventListeners()
 
+  // A wheel against the edge of the loaded window does not move the scroll, so it
+  // fires no scroll event: without this the window would stop at its first page
+  // and reaching further up (or down) would feel broken.
+  table.value?.addEventListener("wheel", (event: WheelEvent) => {
+    const el = table.value
+    if (!el || store.loading) {
+      return
+    }
+
+    const atTop = el.scrollTop <= 2
+    const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+    const desc = store.layout.settings.entriesOrder === "desc"
+
+    if (atTop && event.deltaY < 0) {
+      void (desc ? store.loadNewer() : store.loadOlder()).then(applyShift)
+    } else if (atBottom && event.deltaY > 0) {
+      void (desc ? store.loadOlder() : store.loadNewer()).then(applyShift)
+    }
+  }, { passive: true })
+
   table.value?.addEventListener("scroll", () => {
     if (!shouldStickToBottom()) {
       store.stickedToBottom = false

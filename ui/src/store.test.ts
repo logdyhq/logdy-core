@@ -540,3 +540,45 @@ describe("facet counts", () => {
         expect(store.facetRecords).toBe(50)
     })
 })
+
+describe("scrolling away from a clicked bar", () => {
+    const queries = (source: DataSource) =>
+        (source.fetchPage as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as RecordsQuery)
+
+    it("lifts the cursor when the window grows forward", async () => {
+        const { source } = fakeSource(async () => page({ hasMoreAfter: true }))
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        await store.loadWindow(1700000500000)
+
+        const placed = queries(source).at(-1)!
+        expect(placed.query).toContain("ts <= 1700000500000")
+        expect(store.loadCursor).toBe(1700000500000)
+
+        await store.loadNewer()
+
+        const forward = queries(source).at(-1)!
+
+        // the cursor placed the first page; going forward is bounded by the
+        // timeframe only, or nothing newer could ever load
+        expect(store.loadCursor).toBeNull()
+        expect(forward.query).not.toContain("ts <= 1700000500000")
+        expect(forward.query).toContain("ts <= 1700001000000")
+        expect(forward.afterSeq).toBeGreaterThan(0)
+    })
+
+    it("keeps the cursor when the window grows backward", async () => {
+        const { source } = fakeSource(async () => page({ hasMoreBefore: true }))
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        await store.loadWindow(1700000500000)
+        await store.loadOlder()
+
+        expect(store.loadCursor).toBe(1700000500000)
+        expect(queries(source).at(-1)!.beforeSeq).toBeGreaterThan(0)
+    })
+})

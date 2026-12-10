@@ -789,6 +789,13 @@ export const useMainStore = defineStore("main", () => {
             facetsLoaded.value = true
             void loadFacets(true)
         }
+
+        // A cursor places the first page (a click on the chart); going forward
+        // lifts it, or the window could never grow past the bar that was clicked
+        // and scrolling up would hit "end of window" in the middle of the range.
+        if (mode === "newer" && loadCursor.value !== null) {
+            loadCursor.value = null
+        }
         if (!dataSource.value) {
             return null
         }

@@ -324,3 +324,90 @@ test.describe("facet counts while scrolling", () => {
         await expect.poll(async () => facetItems(page)).not.toEqual(before)
     })
 })
+
+test.describe("scrolling inside a selected range", () => {
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    /** Selects most of the demo window, then clicks a bar in its middle. */
+    const jumpIntoTheMiddle = async (page: import("@playwright/test").Page) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.45
+
+        await page.mouse.move(chart.x + chart.width * 0.05, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * 0.75, y, { steps: 8 })
+        await page.mouse.up()
+
+        const target = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            const centre = Math.floor(bars.length * 0.45)
+            const pick = bars.slice(centre - 15, centre + 15).find(bar => bar.getBoundingClientRect().height > 6)
+
+            if (!pick) {
+                return null
+            }
+
+            const box = pick.getBoundingClientRect()
+
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        })
+
+        expect(target).not.toBeNull()
+
+        const before = await page.locator("tr.row").first().innerText()
+        await page.mouse.click(target!.x, target!.y)
+        await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(before)
+    }
+
+    const wheel = async (page: import("@playwright/test").Page, deltaY: number) => {
+        const box = (await page.locator(".right-col").boundingBox())!
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.wheel(0, deltaY)
+        await page.waitForTimeout(600)
+    }
+
+    test("scrolling up after a jump loads the newer records", async ({ page }) => {
+        await openDemo(page)
+        await jumpIntoTheMiddle(page)
+
+        const rowsBefore = await rowCount(page)
+
+        // at the top of the loaded window, one wheel up must fetch what is above
+        await wheel(page, -400)
+
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBefore)
+    })
+
+    test("scrolling up from a jump can reach the end of the window", async ({ page }) => {
+        await openDemo(page)
+        await jumpIntoTheMiddle(page)
+
+        // the demo holds ~1,800 records, so a handful of loads reach the end.
+        // Each load prepends rows, so go back to the top before each tick.
+        for (let attempt = 0; attempt < 12; attempt++) {
+            if ((await page.locator(".load-more.top").innerText()).startsWith("end of window")) {
+                return
+            }
+
+            await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
+            await page.waitForTimeout(200)
+            await wheel(page, -400)
+        }
+
+        expect(await page.locator(".load-more.top").innerText()).toContain("end of window")
+    })
+
+    test("scrolling down after a jump loads the older records", async ({ page }) => {
+        await openDemo(page)
+        await jumpIntoTheMiddle(page)
+
+        const rowsBefore = await rowCount(page)
+        await wheel(page, 400)
+
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBefore)
+    })
+})
