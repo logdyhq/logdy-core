@@ -190,3 +190,96 @@ test.describe("the highlighted bars", () => {
         await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
     })
 })
+
+test.describe("wheel scrolling", () => {
+    /** Opens the demo with the stream stopped, so the dataset holds still. */
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    const scrollTop = (page: import("@playwright/test").Page) =>
+        page.locator(".right-col").evaluate(el => el.scrollTop)
+
+    const wheelAt = async (page: import("@playwright/test").Page, deltaY: number) => {
+        const box = (await page.locator(".right-col").boundingBox())!
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.wheel(0, deltaY)
+        await page.waitForTimeout(800)
+    }
+
+    test("a small tick away from the edges moves a little and stops", async ({ page }) => {
+        await openDemo(page)
+
+        const before = await scrollTop(page)
+        await wheelAt(page, 120)
+        const after = await scrollTop(page)
+
+        // one tick is a small move, not a runaway
+        expect(after - before).toBeGreaterThan(0)
+        expect(after - before).toBeLessThan(600)
+
+        // and it has stopped: the position is the same a moment later
+        const settled = await scrollTop(page)
+        await page.waitForTimeout(700)
+        expect(await scrollTop(page)).toBe(settled)
+    })
+
+    test("a small tick after a jump into the middle moves only a little", async ({ page }) => {
+        // the browser's scroll anchoring used to drag the table to the end here,
+        // because the virtual list changes the rows above the viewport
+        await openDemo(page)
+
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = el.scrollHeight / 2 })
+        await page.waitForTimeout(600)
+
+        const before = await scrollTop(page)
+        await wheelAt(page, 120)
+        const after = await scrollTop(page)
+
+        expect(after - before).toBeGreaterThan(0)
+        expect(after - before).toBeLessThan(400)
+        expect(await rowCount(page)).toBe(500)
+    })
+
+    test("a small tick away from the edges loads nothing", async ({ page }) => {
+        await openDemo(page)
+
+        await wheelAt(page, 120)
+        await page.waitForTimeout(600)
+
+        expect(await rowCount(page)).toBe(500)
+    })
+
+    test("one long gesture at the edge loads one page, not a chain", async ({ page }) => {
+        await openDemo(page)
+
+        // one wheel gesture all the way to the bottom: exactly one page is fetched
+        await wheelAt(page, 10_000)
+
+        expect(await rowCount(page)).toBe(1000)
+
+        // and the table rests instead of walking through the window by itself
+        const settled = await scrollTop(page)
+        await page.waitForTimeout(1200)
+        expect(await rowCount(page)).toBe(1000)
+        expect(await scrollTop(page)).toBe(settled)
+    })
+
+    test("scrolling back up after paging loads the newer rows", async ({ page }) => {
+        await openDemo(page)
+
+        await wheelAt(page, 10_000)
+        expect(await rowCount(page)).toBe(1000)
+
+        const firstRow = await page.locator("tr.row").first().innerText()
+
+        // back to the top of the loaded window, then one tick further up
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
+        await page.waitForTimeout(500)
+        await wheelAt(page, -120)
+
+        await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
+    })
+})

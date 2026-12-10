@@ -366,6 +366,10 @@ const reorderColumns = (colId: string, diff: number) => {
 const ROW_HEIGHT = 20
 const OVERSCAN = 12
 const PREFETCH = 24
+// Rows are rendered in blocks: the DOM only changes when the viewport crosses a
+// block boundary. Re-rendering on every scroll event interrupts the browser's
+// smooth scroll animation, which then keeps going on its own.
+const BLOCK_ROWS = 50
 
 const rowWindow = ref({ start: 0, end: 0, visibleStart: 0, visibleEnd: 0 })
 
@@ -392,9 +396,11 @@ const recalcWindow = () => {
     Math.max(0, total - 1),
   )
 
+  const blockStart = Math.floor(firstVisible / BLOCK_ROWS) * BLOCK_ROWS
+
   rowWindow.value = {
-    start: Math.max(0, firstVisible - OVERSCAN),
-    end: Math.min(total, firstVisible + visibleCount + OVERSCAN),
+    start: Math.max(0, blockStart - OVERSCAN),
+    end: Math.min(total, blockStart + BLOCK_ROWS + visibleCount + OVERSCAN),
     visibleStart: Math.min(total, firstVisible),
     visibleEnd: Math.min(total, firstVisible + visibleCount),
   }
