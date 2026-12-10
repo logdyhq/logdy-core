@@ -739,15 +739,19 @@ export const useMainStore = defineStore("main", () => {
         }
 
         if (mode === "newer") {
-            if (!page.value?.hasMoreAfter || newestSeq.value <= 0) {
+            if ((!page.value?.hasMoreAfter && !newerAvailable.value) || newestSeq.value <= 0) {
                 loading.value = false
                 return
             }
             query.afterSeq = newestSeq.value
+            newerAvailable.value = false
         }
 
         try {
             const result = await dataSource.value.fetchPage(query)
+
+            // the read is authoritative about whether anything newer exists
+            newerAvailable.value = false
 
             if (mode === "newer") {
                 // the pages are newest first, so the newer one goes on top
@@ -757,7 +761,13 @@ export const useMainStore = defineStore("main", () => {
                 page.value = {
                     ...result,
                     items: [...newer, ...(page.value?.items ?? [])],
-                    hasMoreBefore: page.value?.hasMoreBefore ?? result.hasMoreBefore,
+                    // the merged window now starts where the old one did
+                    hasMoreBefore: result.firstSeq < oldestSeq.value,
+                }
+
+                // back at the head means following the process again
+                if (!result.hasMoreAfter) {
+                    following.value = true
                 }
             } else if (mode === "older") {
                 // de-duplicate by id: a page fetched while records were being
@@ -770,6 +780,13 @@ export const useMainStore = defineStore("main", () => {
                     ...result,
                     items: [...(page.value?.items ?? []), ...older],
                     hasMoreBefore: result.hasMoreBefore,
+                    // "load newer" is about records after the ones on screen, not
+                    // after the page that was just fetched behind them
+                    hasMoreAfter: result.lastSeq > newestSeq.value,
+                }
+
+                if (merged.hasMoreAfter) {
+                    newerAvailable.value = true
                 }
                 page.value = merged
                 following.value = false
@@ -866,8 +883,12 @@ export const useMainStore = defineStore("main", () => {
         await loadPage("newer")
     }
 
+    // Records that arrived while the window is paged back. The window does not
+    // follow them (that would undo the paging), but it can point them out.
+    const newerAvailable = ref(false)
+
     /** True when the window is not at the newest records. */
-    const hasNewer = computed(() => Boolean(page.value?.hasMoreAfter))
+    const hasNewer = computed(() => Boolean(page.value?.hasMoreAfter) || newerAvailable.value)
     const hasOlder = computed(() => Boolean(page.value?.hasMoreBefore))
 
     /**
@@ -898,7 +919,13 @@ export const useMainStore = defineStore("main", () => {
      * filter and facet rules as every other row.
      */
     const markNewData = () => {
-        if (!following.value || refreshTimer) {
+        if (!following.value) {
+            // paged back: do not disturb the window, but say that there is more
+            newerAvailable.value = true
+            return
+        }
+
+        if (refreshTimer) {
             return
         }
 
@@ -974,6 +1001,7 @@ export const useMainStore = defineStore("main", () => {
         loadOlder,
         loadNewer,
         hasNewer,
+        newerAvailable,
         hasOlder,
         scanLabel,
         markNewData,

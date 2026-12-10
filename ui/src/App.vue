@@ -229,7 +229,9 @@ const addDemoData = (count: number = 1) => {
     return
   }
   demoSource.add(count, store.demoContent === 'json')
-  void store.loadPage()
+  // the same signal the process gives when records arrive, so a paged window is
+  // pointed at the new records instead of being reset to the newest page
+  store.markNewData()
 }
 
 const renderDemoMode = () => {
