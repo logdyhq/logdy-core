@@ -152,9 +152,12 @@ export class DemoDataSource implements DataSource {
         }
 
         const buckets = query.buckets && query.buckets > 0 ? query.buckets : 60
-        const all = this.messages.filter(message =>
-            (!query.fromTs || message.ts >= query.fromTs) && (!query.toTs || message.ts <= query.toTs),
-        )
+
+        // a zoom window narrows what the chart shows and what it counts
+        const inWindow = (message: Message) =>
+            (!query.fromTs || message.ts >= query.fromTs) && (!query.toTs || message.ts <= query.toTs)
+
+        const all = this.messages.filter(inWindow)
         const counts = new Array(buckets).fill(0)
 
         if (all.length === 0) {
@@ -166,7 +169,7 @@ export class DemoDataSource implements DataSource {
 
         const bucketMs = last > first ? Math.max(1, Math.floor((last - first) / buckets)) : 1
 
-        const matched = this.matching(query)
+        const matched = this.matching(query).filter(inWindow)
         for (const message of matched) {
             const index = last > first ? Math.min(buckets - 1, Math.max(0, Math.floor((message.ts - first) / bucketMs))) : 0
             counts[index]++
