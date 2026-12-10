@@ -115,6 +115,7 @@ const band = computed(() => {
 
 // a drag in progress
 const drag = ref<DragState | null>(null)
+const dragging = computed(() => drag.value !== null)
 const preview = ref<TimelineSelection | null>(null)
 
 const fractionFor = (event: PointerEvent): number => {
@@ -140,19 +141,31 @@ const onPointerDown = (event: PointerEvent) => {
     const fraction = fractionFor(event)
     const hit = hitTestSelection(fraction, selection.value, root.value?.getBoundingClientRect().width ?? 0)
 
-    // A band that fills the chart cannot be moved: an inside drag draws a new
-    // selection instead, which is how you drill deeper. Once zoomed out the band
-    // is narrower than the view again and dragging it moves the window.
-    const bandFillsView = selection.value !== null && (selection.value.to - selection.value.from) >= 0.99
-
-    if (hit === "inside" && !bandFillsView) {
-        drag.value = { mode: "move", anchor: fraction, initial: { ...selection.value! } }
-    } else if (hit === "resize-left" || hit === "resize-right") {
+    if (hit === "resize-left" || hit === "resize-right") {
         drag.value = { mode: hit, anchor: fraction, initial: { ...selection.value! } }
     } else {
+        // Everything else draws: the window body is pointer-transparent, so this
+        // also covers starting a new region inside the current one.
         drag.value = { mode: "create", anchor: fraction, initial: { from: fraction, to: fraction } }
     }
 
+    preview.value = drag.value.initial
+    root.value?.setPointerCapture(event.pointerId)
+}
+
+/** Starts a move from the horizontal grip in the middle of the window. */
+const startMove = (event: PointerEvent) => {
+    if (!selection.value || !hasData.value) {
+        return
+    }
+
+    event.stopPropagation()
+
+    drag.value = {
+        mode: "move",
+        anchor: fractionFor(event),
+        initial: { ...selection.value },
+    }
     preview.value = drag.value.initial
     root.value?.setPointerCapture(event.pointerId)
 }
@@ -267,6 +280,8 @@ const onBarLeave = () => {
             :style="{ left: band.left + '%', width: band.width + '%' }">
             <span class="timeline-handle left" :class="{ active: drag?.mode === 'resize-left' }"></span>
             <span class="timeline-handle right" :class="{ active: drag?.mode === 'resize-right' }"></span>
+            <span v-if="!dragging" class="timeline-grip" title="Drag to move the window"
+                @pointerdown="startMove"></span>
         </div>
 
         <template v-if="dragLabels">

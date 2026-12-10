@@ -312,24 +312,44 @@ describe("zooming the timeline", () => {
         expect(store.viewRange!.from).toBe(1700000000000)
     })
 
-    it("steps back one zoom level at a time", async () => {
+    it("stretches the view so the previous one fills about 77% of it", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
 
-        store.applyTimeframe({ from: 1700000000, to: 1700005000 })
-        const firstView = { ...store.viewRange! }
-        store.applyTimeframe({ from: 1700001000, to: 1700004000 })
-        const secondView = { ...store.viewRange! }
-
-        expect(secondView.to - secondView.from).toBeLessThan(firstView.to - firstView.from)
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        const before = { ...store.viewRange! }
 
         store.zoomOut()
-        expect(store.viewRange).toEqual(firstView)
+        const after = { ...store.viewRange! }
+
+        const grown = (after.to - after.from) / (before.to - before.from)
+        expect(grown).toBeCloseTo(1 / 0.775, 2)
+
+        // the previous view is now the middle 77.5% of the chart
+        const kept = (before.to - before.from) / (after.to - after.from)
+        expect(kept).toBeCloseTo(0.775, 2)
+
+        // and the window itself is untouched
+        expect(store.datepicker).toEqual({ from: 1700000000, to: 1700001000 })
+    })
+
+    it("zooms all the way out when the buffer is smaller than the view", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700000100000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // the window covers half the buffer, so the padded view is the buffer
+        store.applyTimeframe({ from: 1700000025, to: 1700000075 })
+        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700000100000 })
 
         store.zoomOut()
-        expect(store.viewRange).toBeNull()
+
         expect(store.zoomedIn).toBe(false)
+        expect(store.viewRange).toBeNull()
     })
 
     it("clearing the timeframe zooms all the way out and forgets the history", async () => {
@@ -344,6 +364,7 @@ describe("zooming the timeline", () => {
         expect(store.viewRange).toBeNull()
         expect(store.datepicker).toEqual({ from: 0, to: 0 })
 
+        // zooming out with nothing selected is a no-op
         store.zoomOut()
         expect(store.viewRange).toBeNull()
     })
