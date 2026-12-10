@@ -26,10 +26,16 @@ export class DemoDataSource implements DataSource {
     /** Adds generated records, applying the layout middlewares like the process. */
     add(count: number, json: boolean) {
         const middlewares = this.middlewares()
+        const now = Date.now()
+
+        // A batch is backfilled over the recent past instead of all landing in the
+        // same millisecond: the timeline chart is about traffic over time, and a
+        // burst of 200 identical timestamps would make it a single spike.
+        const spacing = count > 1 ? 320 : 0
 
         for (let i = 0; i < count; i++) {
             const data = generateData(json)
-            const ts = Date.now()
+            const ts = now - (count - 1 - i) * spacing
 
             let message: Message = {
                 id: `demo-${this.seq}-${ts}`,
