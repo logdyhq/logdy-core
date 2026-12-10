@@ -699,3 +699,34 @@
     bottom: 0;
   }
 }
+
+// the page's own span inside the selection: what the table is showing right now
+.timeline-loaded {
+  position: absolute;
+  top: 5px;
+  height: 10px;
+  z-index: 2;
+  border-radius: 3px;
+  background: color-mix(in srgb, #fff 22%, transparent);
+  border: 1px solid rgba(255, 255, 255, .6);
+  cursor: grab;
+  pointer-events: auto;
+
+  &.dragging {
+    cursor: grabbing;
+    background: color-mix(in srgb, #fff 34%, transparent);
+  }
+}
+
+.page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  opacity: .8;
+
+  select {
+    padding: 1px 3px;
+    font-size: 12px;
+  }
+}

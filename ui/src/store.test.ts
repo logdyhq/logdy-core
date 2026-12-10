@@ -417,3 +417,68 @@ describe("paging the window", () => {
         expect(store.scanLabel).toBe("scanned 34 in <0.01 s")
     })
 })
+
+describe("the visible window", () => {
+    const queries = (source: DataSource) =>
+        (source.fetchPage as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as RecordsQuery)
+
+    it("moves the page with a time cursor inside the timeframe", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        const before = queries(source).at(-1)!
+
+        await store.loadWindow(1700000500000)
+        const after = queries(source).at(-1)!
+
+        expect(store.loadCursor).toBe(1700000500000)
+        expect(after.query).toContain("ts <= 1700000500000")
+        expect(before.query).not.toContain("ts <= 1700000500000")
+    })
+
+    it("forgets the cursor when the timeframe changes", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        await store.loadWindow(1700000500000)
+        expect(store.loadCursor).toBe(1700000500000)
+
+        store.applyTimeframe({ from: 1700002000, to: 1700003000 })
+        expect(store.loadCursor).toBeNull()
+    })
+
+    it("treats a cursor at the end of the timeframe as the newest page", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        await store.loadWindow(1700001000000)
+
+        expect(store.loadCursor).toBeNull()
+    })
+
+    it("reports the time span the rows cover", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // message(n) is stamped 1700000000000 + n milliseconds
+        expect(store.loadedWindow).toEqual({ from: 1700000000001, to: 1700000000003 })
+    })
+
+    it("pages with the configured size", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        expect(queries(source).at(-1)!.limit).toBe(500)
+
+        store.setPageSize(2000)
+        await vi.waitFor(() => expect(queries(source).at(-1)!.limit).toBe(2000))
+    })
+})
