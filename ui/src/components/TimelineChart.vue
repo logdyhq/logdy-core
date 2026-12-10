@@ -18,13 +18,19 @@ const props = defineProps<{
     histogram: Histogram | null
     /** The pinned bar count, 0 for automatic. */
     bucketOverride: number
+    /** True when the chart is drawing a zoomed window, not the whole buffer. */
+    zoomed: boolean
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
 }>()
 
 const emit = defineEmits<{
-    (e: "range", range: { from: number, to: number }): void
+    // `zoom` is true for a new selection: the chart should follow it. Moving or
+    // resizing an existing window must not re-zoom, or the context it was drawn
+    // in disappears.
+    (e: "range", range: { from: number, to: number, zoom: boolean }): void
+    (e: "zoomout"): void
     /** The chart width, so the parent can ask for as many bars as fit. */
     (e: "width", width: number): void
     /** An explicit bar count; 0 means "as many as fit". */
@@ -124,11 +130,21 @@ const onPointerDown = (event: PointerEvent) => {
         return
     }
 
+    // The controls live inside the chart. Capturing the pointer here would steal
+    // their click (the button never receives it), so let them handle their own.
+    if ((event.target as HTMLElement)?.closest?.(".timeline-controls")) {
+        return
+    }
+
     const fraction = fractionFor(event)
     const hit = hitTestSelection(fraction, selection.value, root.value?.getBoundingClientRect().width ?? 0)
 
-    // inside the band drags the whole window; the edges resize it
-    if (hit === "inside") {
+    // A band that fills the chart cannot be moved: an inside drag draws a new
+    // selection instead, which is how you drill deeper. Once zoomed out the band
+    // is narrower than the view again and dragging it moves the window.
+    const bandFillsView = selection.value !== null && (selection.value.to - selection.value.from) >= 0.99
+
+    if (hit === "inside" && !bandFillsView) {
         drag.value = { mode: "move", anchor: fraction, initial: { ...selection.value! } }
     } else if (hit === "resize-left" || hit === "resize-right") {
         drag.value = { mode: hit, anchor: fraction, initial: { ...selection.value! } }
@@ -165,7 +181,10 @@ const onPointerUp = () => {
         return
     }
 
-    emit("range", selectionToRange(result, histogram.firstTs, histogram.lastTs))
+    emit("range", {
+        ...selectionToRange(result, histogram.firstTs, histogram.lastTs),
+        zoom: state.mode === "create",
+    })
 }
 
 // While dragging, the two edges say which times they are on: the chart is a time
@@ -216,7 +235,8 @@ const onBarLeave = () => {
 </script>
 
 <template>
-    <div class="timeline" ref="root" :class="{ dragging: drag !== null, empty: !hasData }" @pointerdown="onPointerDown"
+    <div class="timeline" ref="root" :class="{ dragging: drag !== null, empty: !hasData }"
+        :data-from-ts="histogram?.firstTs ?? 0" :data-to-ts="histogram?.lastTs ?? 0" @pointerdown="onPointerDown"
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
         <div class="timeline-bars" v-if="hasData">
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
@@ -249,10 +269,14 @@ const onBarLeave = () => {
                     {{ choice === 0 ? "auto bars" : choice + " bars" }}
                 </option>
             </select>
+            <button v-if="zoomed" class="timeline-zoom-out" @click="emit('zoomout')"
+                title="Zoom the chart back out one level">
+                ⟲ zoom out
+            </button>
         </div>
 
         <div class="timeline-label" v-if="hasData && histogram">
-            {{ histogram.matched.toLocaleString() }} matching
+            <span v-if="zoomed" class="timeline-zoomed">zoomed · </span>{{ histogram.matched.toLocaleString() }} matching
             <span v-if="histogram.truncated"> · last {{ histogram.scanned.toLocaleString() }} scanned</span>
         </div>
         <div class="timeline-label" v-else>No data in the buffer yet</div>

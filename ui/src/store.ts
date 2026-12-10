@@ -113,6 +113,11 @@ export const useMainStore = defineStore("main", () => {
     const page = ref<RecordsPage | null>(null)
     // Distribution of matching records over the whole buffer, drawn by the chart.
     const histogram = ref<Histogram | null>(null)
+    // The stretch of time the chart draws, in milliseconds (null = everything).
+    // Selecting a range zooms into it; zooming out keeps the selection and widens
+    // the view, so the window can be moved again instead of filling the chart.
+    const viewRange = ref<{ from: number, to: number } | null>(null)
+    const viewHistory = ref<({ from: number, to: number } | null)[]>([])
     // How many bars the chart asks for: 0 means "as many as fit the width".
     const histogramBucketOverride = ref<number>(readBucketOverride())
     const histogramWidth = ref<number>(0)
@@ -227,9 +232,42 @@ export const useMainStore = defineStore("main", () => {
         return terms.join(' and ')
     })
 
+    /**
+     * Applies a timeframe and zooms the chart into it.
+     *
+     * The chart has to follow the selection, otherwise a one hour window is drawn
+     * as a sliver of two months and there is nothing to read in it.
+     */
+    const applyTimeframe = (range: { from: number, to: number, zoom?: boolean }) => {
+        // A move or an edge drag adjusts the window inside the current view: only a
+        // fresh selection zooms, otherwise the context it was drawn in vanishes.
+        if (range.zoom !== false) {
+            viewHistory.value.push(viewRange.value)
+            viewRange.value = range.from > 0 || range.to > 0
+                ? { from: range.from * 1000, to: range.to * 1000 || 0 }
+                : null
+        }
+
+        datepicker.value = { from: range.from, to: range.to }
+
+        void loadPage()
+    }
+
+    /** Steps the chart back out one zoom level, keeping the timeframe. */
+    const zoomOut = () => {
+        const previous = viewHistory.value.pop()
+        viewRange.value = previous ?? null
+
+        void loadPage()
+    }
+
     const clearTimeframe = () => {
+        viewHistory.value = []
+        viewRange.value = null
         datepicker.value = { from: 0, to: 0 }
     }
+
+    const zoomedIn = computed(() => viewRange.value !== null)
 
     const openLogDrawer = (row: Row, delta: number = 0) => {
         closeLogDrawer()
@@ -678,6 +716,8 @@ export const useMainStore = defineStore("main", () => {
                 facets: selectedFacetValues(),
                 scan: DEFAULT_SCAN,
                 buckets: histogramBuckets.value,
+                fromTs: viewRange.value?.from,
+                toTs: viewRange.value?.to,
             })
         } catch {
             // A bad query already shows its error in the search bar; the chart is
@@ -786,6 +826,10 @@ export const useMainStore = defineStore("main", () => {
         datepickerLabel,
         timeframeActive,
         clearTimeframe,
+        applyTimeframe,
+        zoomOut,
+        zoomedIn,
+        viewRange,
         effectiveQuery
     };
 });

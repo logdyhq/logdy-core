@@ -158,6 +158,10 @@ test.describe("window manipulation", () => {
         await waitForRows(page, 0)
 
         await dragOn(page, 0.2, 0.4)
+        // a fresh selection zooms in; zoom back out to see the band as a window
+        await page.locator(".timeline-zoom-out").click()
+        await expect.poll(async () => (await band(page)).width).toBeLessThan(0.9)
+
         const created = await band(page)
 
         // grab the middle of the band and pull it right
@@ -173,6 +177,9 @@ test.describe("window manipulation", () => {
         await waitForRows(page, 0)
 
         await dragOn(page, 0.2, 0.4)
+        await page.locator(".timeline-zoom-out").click()
+        await expect.poll(async () => (await band(page)).width).toBeLessThan(0.9)
+
         const created = await band(page)
 
         // pull the right handle further right
@@ -247,11 +254,19 @@ test.describe("drag affordances", () => {
         const box = (await page.locator(".timeline").boundingBox())!
         const y = box.y + box.height * 0.7
 
-        // create a window so there is something to grab
+        // create a window so there is something to grab, then zoom back out so the
+        // band is narrower than the chart and there is empty space beside it
         await page.mouse.move(box.x + box.width * 0.2, y)
         await page.mouse.down()
         await page.mouse.move(box.x + box.width * 0.45, y, { steps: 6 })
         await page.mouse.up()
+
+        await page.locator(".timeline-zoom-out").click()
+        await expect.poll(async () => {
+            const band = await page.locator(".timeline-selection").boundingBox()
+
+            return band ? band.width / box.width : 0
+        }).toBeLessThan(0.9)
 
         return { box, y }
     }
@@ -291,5 +306,93 @@ test.describe("drag affordances", () => {
 
         // and they go away once the drag ends
         await expect(page.locator(".timeline-edge-label")).toHaveCount(0)
+    })
+})
+
+test.describe("zoom to selection", () => {
+    const dragOn = async (page: import("@playwright/test").Page, from: number, to: number) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.7
+
+        await page.mouse.move(chart.x + chart.width * from, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
+        await page.mouse.up()
+    }
+
+    const chartRange = async (page: import("@playwright/test").Page) => {
+        const chart = page.locator(".timeline")
+
+        return {
+            from: Number(await chart.getAttribute("data-from-ts")),
+            to: Number(await chart.getAttribute("data-to-ts")),
+        }
+    }
+
+    const bandWidth = async (page: import("@playwright/test").Page) => {
+        const band = (await page.locator(".timeline-selection").boundingBox())!
+        const chart = (await page.locator(".timeline").boundingBox())!
+
+        return band.width / chart.width
+    }
+
+    test("selecting zooms the chart into the selection", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        const before = await chartRange(page)
+
+        await dragOn(page, 0.2, 0.45)
+
+        // the chart now draws the selection: the band fills it and says "zoomed"
+        await expect(page.locator(".timeline-label")).toContainText("zoomed")
+        await expect(page.locator(".timeline-zoom-out")).toBeVisible()
+        expect(await bandWidth(page)).toBeGreaterThan(0.95)
+
+        const after = await chartRange(page)
+        expect(after.from).toBeGreaterThan(before.from)
+        expect(after.to).toBeLessThan(before.to)
+    })
+
+    test("selecting again drills deeper", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.45)
+        const first = await chartRange(page)
+
+        await dragOn(page, 0.3, 0.6)
+        const second = await chartRange(page)
+
+        // the second selection is a slice of the first, not a move of it
+        expect(second.from).toBeGreaterThanOrEqual(first.from)
+        expect(second.to).toBeLessThanOrEqual(first.to)
+        expect(second.to - second.from).toBeLessThan(first.to - first.from)
+    })
+
+    test("zooming out gives the wider context back", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.45)
+        await dragOn(page, 0.3, 0.6)
+
+        await page.locator(".timeline-zoom-out").click()
+
+        // one level back: the band is narrower than the view again
+        await expect.poll(() => bandWidth(page)).toBeLessThan(0.95)
+        await expect(page.locator(".timeline-label")).toContainText("zoomed")
+    })
+
+    test("clearing the timeframe zooms all the way out", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.45)
+        await page.locator(".timeframe-clear").click()
+
+        await expect(page.locator(".timeline-selection")).toHaveCount(0)
+        await expect(page.locator(".timeline-zoom-out")).toHaveCount(0)
+        await expect(page.locator(".timeline-label")).not.toContainText("zoomed")
     })
 })

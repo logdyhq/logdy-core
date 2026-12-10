@@ -278,3 +278,54 @@ func TestHistogramSubMillisecondBuckets(t *testing.T) {
 	assert.Equal(t, int64(1), body.BucketMs)
 	assert.Equal(t, 20, body.Matched)
 }
+
+func TestHistogramZoomsIntoAWindow(t *testing.T) {
+	f := histogramFixture(t, 100)
+
+	// the fixture is one second apart, starting at base
+	last := int64(1700000000000) + 99_000
+
+	_, body := f.histogram(t, fmt.Sprintf("buckets=10&from=%d&to=%d", last-30_000, last))
+
+	assert.Equal(t, last-30_000, body.FirstTs)
+	assert.Equal(t, last, body.LastTs)
+	assert.Equal(t, 31, body.Matched, "only the records inside the window (both ends inclusive) are counted")
+}
+
+func TestHistogramZoomExcludesEverythingOutside(t *testing.T) {
+	f := histogramFixture(t, 100)
+
+	// a window in the far past, before any record
+	_, body := f.histogram(t, "buckets=5&from=1000&to=2000")
+
+	assert.Equal(t, int64(1000), body.FirstTs)
+	assert.Equal(t, int64(2000), body.LastTs)
+	assert.Equal(t, 0, body.Matched)
+	assert.Len(t, body.Counts, 5)
+}
+
+func TestHistogramZoomCombinesWithTheQuery(t *testing.T) {
+	f := histogramFixture(t, 100)
+
+	base := int64(1700000000000)
+
+	_, body := f.histogram(t, fmt.Sprintf(`buckets=5&from=%d&to=%d&q=level == "error"`, base, base+19_000))
+
+	assert.Equal(t, 10, body.Matched)
+}
+
+func TestHistogramRejectsAnInvertedWindow(t *testing.T) {
+	f := histogramFixture(t, 10)
+
+	recorder, _ := f.histogram(t, "from=2000&to=1000")
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestHistogramRejectsBadWindowParameters(t *testing.T) {
+	f := histogramFixture(t, 10)
+
+	for _, query := range []string{"from=abc", "to=-1"} {
+		recorder, _ := f.histogram(t, query)
+		assert.Equal(t, http.StatusBadRequest, recorder.Code, query)
+	}
+}

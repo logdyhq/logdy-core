@@ -152,7 +152,9 @@ export class DemoDataSource implements DataSource {
         }
 
         const buckets = query.buckets && query.buckets > 0 ? query.buckets : 60
-        const all = this.messages
+        const all = this.messages.filter(message =>
+            (!query.fromTs || message.ts >= query.fromTs) && (!query.toTs || message.ts <= query.toTs),
+        )
         const counts = new Array(buckets).fill(0)
 
         if (all.length === 0) {

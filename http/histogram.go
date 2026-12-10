@@ -27,6 +27,10 @@ type HistogramRequest struct {
 	Buckets int
 	// Scan caps how many buffered records are examined (<=0: all of them).
 	Scan int
+	// FromTs and ToTs bound the charted window (milliseconds, 0 = open). Selecting
+	// a range on the chart zooms into it, which is how a user drills down.
+	FromTs int64
+	ToTs   int64
 }
 
 // HistogramResult is the chart data: a time range, a bucket width and one count
@@ -80,15 +84,49 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		return result, nil
 	}
 
-	// First pass: the range comes from every record so the axis is stable while
-	// the query narrows the bars.
-	first, last := candidates[0].Ts, candidates[0].Ts
+	// The range comes from every record in the window so the axis is stable while
+	// the query narrows the bars. A zoom window narrows that further: the chart
+	// shows only the selected stretch of time.
+	inWindow := func(ts int64) bool {
+		if req.FromTs > 0 && ts < req.FromTs {
+			return false
+		}
+		if req.ToTs > 0 && ts > req.ToTs {
+			return false
+		}
+
+		return true
+	}
+
+	first, last := int64(0), int64(0)
+	found := false
 	for _, msg := range candidates {
+		if !inWindow(msg.Ts) {
+			continue
+		}
+
+		if !found {
+			first, last = msg.Ts, msg.Ts
+			found = true
+			continue
+		}
+
 		if msg.Ts < first {
 			first = msg.Ts
 		}
 		if msg.Ts > last {
 			last = msg.Ts
+		}
+	}
+
+	if !found {
+		// an empty zoom window still has an axis: the one that was asked for
+		first, last = req.FromTs, req.ToTs
+		if first == 0 {
+			first = last
+		}
+		if last == 0 {
+			last = first
 		}
 	}
 
@@ -105,6 +143,10 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 	result.BucketMs = bucketMs
 
 	for _, msg := range candidates {
+		if !inWindow(msg.Ts) {
+			continue
+		}
+
 		if req.Filter != nil {
 			ok, err := req.Filter(msg)
 			if err != nil {
@@ -151,6 +193,29 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 				return
 			}
 			req.Buckets = buckets
+		}
+
+		if raw := query.Get("from"); raw != "" {
+			from, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || from < 0 {
+				httpError(fmt.Sprintf("invalid from %q", raw), w, http.StatusBadRequest)
+				return
+			}
+			req.FromTs = from
+		}
+
+		if raw := query.Get("to"); raw != "" {
+			to, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || to < 0 {
+				httpError(fmt.Sprintf("invalid to %q", raw), w, http.StatusBadRequest)
+				return
+			}
+			req.ToTs = to
+		}
+
+		if req.FromTs > 0 && req.ToTs > 0 && req.ToTs < req.FromTs {
+			httpError(fmt.Sprintf("from %d is after to %d", req.FromTs, req.ToTs), w, http.StatusBadRequest)
+			return
 		}
 
 		if raw := query.Get("scan"); raw != "" {

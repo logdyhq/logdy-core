@@ -241,3 +241,74 @@ describe("page based view", () => {
         expect(store.viewError).toBe("")
     })
 })
+
+describe("zooming the timeline", () => {
+    const histogramQueries = (source: DataSource) =>
+        (source.fetchHistogram as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as RecordsQuery)
+
+    it("zooms the chart into a fresh selection", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+
+        expect(store.zoomedIn).toBe(true)
+        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700001000000 })
+
+        // the read is asynchronous: the histogram follows it
+        await vi.waitFor(() => {
+            const queries = histogramQueries(source)
+            const last = queries[queries.length - 1]
+
+            expect(last.fromTs).toBe(1700000000000)
+            expect(last.toTs).toBe(1700001000000)
+        })
+    })
+
+    it("does not zoom when the window is only moved", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        store.applyTimeframe({ from: 1700002000, to: 1700003000, zoom: false })
+
+        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700001000000 })
+        expect(store.datepicker).toEqual({ from: 1700002000, to: 1700003000 })
+    })
+
+    it("steps back one zoom level at a time", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700005000 })
+        store.applyTimeframe({ from: 1700001000, to: 1700004000 })
+
+        expect(store.viewRange).toEqual({ from: 1700001000000, to: 1700004000000 })
+
+        store.zoomOut()
+        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700005000000 })
+
+        store.zoomOut()
+        expect(store.viewRange).toBeNull()
+        expect(store.zoomedIn).toBe(false)
+    })
+
+    it("clearing the timeframe zooms all the way out and forgets the history", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700005000 })
+        store.applyTimeframe({ from: 1700001000, to: 1700004000 })
+        store.clearTimeframe()
+
+        expect(store.viewRange).toBeNull()
+        expect(store.datepicker).toEqual({ from: 0, to: 0 })
+
+        store.zoomOut()
+        expect(store.viewRange).toBeNull()
+    })
+})
