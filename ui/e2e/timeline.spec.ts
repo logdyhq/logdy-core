@@ -418,3 +418,80 @@ test.describe("zoom to selection", () => {
         await expect(page.locator(".timeline-label")).not.toContainText("zoomed")
     })
 })
+
+test.describe("time axis", () => {
+    const tickLabels = async (page: import("@playwright/test").Page) =>
+        page.locator(".timeline-tick").allInnerTexts()
+
+    const dragOn = async (page: import("@playwright/test").Page, from: number, to: number) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.55
+
+        await page.mouse.move(chart.x + chart.width * from, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
+        await page.mouse.up()
+    }
+
+    test("marks the whole buffer with dates", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        const labels = await tickLabels(page)
+
+        expect(labels.length).toBeGreaterThanOrEqual(4)
+        expect(labels.length).toBeLessThanOrEqual(12)
+        // two months of data: month and day, not a clock
+        expect(labels.join(" ")).toMatch(/[A-Z][a-z]{2} \d{2}/)
+        expect(labels.join(" ")).not.toMatch(/\d{2}:\d{2}/)
+    })
+
+    test("keeps the checkpoints inside the chart", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        const chart = (await page.locator(".timeline").boundingBox())!
+
+        for (const tick of await page.locator(".timeline-tick").all()) {
+            const box = (await tick.boundingBox())!
+
+            expect(box.x).toBeGreaterThanOrEqual(chart.x - 2)
+            expect(box.x + box.width).toBeLessThanOrEqual(chart.x + chart.width + 2)
+        }
+    })
+
+    test("switches to clock times as the chart zooms in", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        expect((await tickLabels(page)).join(" ")).not.toMatch(/\d{2}:\d{2}/)
+
+        // drill twice: the same width now covers hours instead of months
+        await dragOn(page, 0.42, 0.52)
+        await dragOn(page, 0.05, 0.3)
+
+        const labels = await tickLabels(page)
+
+        expect(labels.length).toBeGreaterThanOrEqual(3)
+        expect(labels.join(" ")).toMatch(/\d{2}:\d{2}/)
+    })
+
+    test("does not crowd the axis on a narrow chart", async ({ page }) => {
+        await page.setViewportSize({ width: 700, height: 800 })
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        const labels = await tickLabels(page)
+        const chart = await page.locator(".timeline").boundingBox()
+
+        expect(labels.length).toBeGreaterThanOrEqual(2)
+
+        // labels must not overlap: each starts after the previous one ends
+        const boxes = await Promise.all((await page.locator(".timeline-tick").all()).map(t => t.boundingBox()))
+        for (let i = 1; i < boxes.length; i++) {
+            expect(boxes[i]!.x).toBeGreaterThanOrEqual(boxes[i - 1]!.x + boxes[i - 1]!.width - 1)
+        }
+
+        expect(boxes[boxes.length - 1]!.x + boxes[boxes.length - 1]!.width).toBeLessThanOrEqual(chart!.x + chart!.width + 2)
+    })
+})

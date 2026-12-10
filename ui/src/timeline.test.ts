@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest"
 
 import {
     MAX_HISTOGRAM_BUCKETS,
+    axisStep,
+    axisTickLabel,
+    axisTicks,
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
@@ -217,5 +220,67 @@ describe("drag edge labels", () => {
     it("shows seconds for short selections", () => {
         expect(formatTimelineEdge(ts, 30 * 1000)).toMatch(/^\d{1,2}:\d{2}:\d{2}$/)
         expect(formatTimelineEdge(ts, 5 * 60 * 1000)).toMatch(/^\d{1,2}:\d{2}:\d{2}$/)
+    })
+})
+
+describe("time axis", () => {
+    const HOUR = 3600 * 1000
+    const DAY = 24 * HOUR
+
+    it("spreads ticks over a two month window", () => {
+        const first = Date.UTC(2026, 9, 1)
+        const ticks = axisTicks(first, first + 60 * DAY, 1200)
+
+        expect(ticks.length).toBeGreaterThanOrEqual(4)
+        expect(ticks.length).toBeLessThanOrEqual(10)
+        expect(ticks.every(tick => tick.ts >= first && tick.ts <= first + 60 * DAY)).toBe(true)
+        // days, not hours: labels carry a month name
+        expect(ticks[1].label).toMatch(/[A-Za-z]{3}/)
+    })
+
+    it("switches to hours and minutes when zoomed in", () => {
+        const first = Date.UTC(2026, 9, 1, 12)
+        const ticks = axisTicks(first, first + 2 * HOUR, 1200)
+
+        expect(ticks.length).toBeGreaterThanOrEqual(3)
+        expect(ticks.every(tick => /^\d{2}:\d{2}$/.test(tick.label))).toBe(true)
+    })
+
+    it("shows seconds for a very short window", () => {
+        const first = Date.UTC(2026, 9, 1, 12)
+        const ticks = axisTicks(first, first + 60 * 1000, 1200)
+
+        expect(ticks.length).toBeGreaterThanOrEqual(3)
+        expect(ticks.every(tick => /^\d{2}:\d{2}:\d{2}$/.test(tick.label))).toBe(true)
+    })
+
+    it("aligns ticks to round times", () => {
+        const first = Date.UTC(2026, 9, 1, 12, 7, 33)
+        const step = axisStep(2 * HOUR, 1200)
+
+        for (const tick of axisTicks(first, first + 2 * HOUR, 1200)) {
+            expect(tick.ts % step).toBe(0)
+        }
+    })
+
+    it("fits the ticks to the width", () => {
+        const first = Date.UTC(2026, 9, 1)
+        const wide = axisTicks(first, first + 30 * DAY, 1600)
+        const narrow = axisTicks(first, first + 30 * DAY, 400)
+
+        expect(narrow.length).toBeLessThan(wide.length)
+        expect(narrow.length).toBeGreaterThanOrEqual(2)
+    })
+
+    it("returns nothing for an empty range", () => {
+        expect(axisTicks(1000, 1000, 1200)).toEqual([])
+    })
+
+    it("names the day at midnight between hour ticks", () => {
+        // local midnight: the axis follows the clock on the wall
+        const midnight = new Date(2026, 9, 2, 0, 0, 0).getTime()
+
+        expect(axisTickLabel(midnight, HOUR)).not.toMatch(/^00:00$/)
+        expect(axisTickLabel(midnight + HOUR, HOUR)).toBe("01:00")
     })
 })

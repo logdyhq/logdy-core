@@ -8,6 +8,7 @@ import {
     dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
+    axisTicks,
     fractionToTs,
     hitTestSelection,
     selectionToRange,
@@ -206,6 +207,26 @@ const dragLabels = computed(() => {
     }
 })
 
+/**
+ * The time axis: checkpoints at round times, as many as fit the width.
+ *
+ * They are the chart's map: the zoom level decides whether a checkpoint says
+ * "Nov 3" or "14:30", so the same axis works for two months and for ten minutes.
+ */
+const ticks = computed(() => {
+    const histogram = props.histogram
+    if (!histogram || !hasData.value) {
+        return []
+    }
+
+    return axisTicks(histogram.firstTs, histogram.lastTs, width.value || 800)
+})
+
+/** Keeps the first and last labels inside the chart. */
+const tickLeft = (fraction: number): string => `${Math.min(98, Math.max(2, fraction * 100))}%`
+
+const tickTitle = (ts: number): string => new Date(ts).toLocaleString()
+
 // Hovering a bar explains it: how many lines it holds and which time range it is.
 const hover = ref<{ index: number, count: number, range: string, left: number } | null>(null)
 
@@ -270,6 +291,13 @@ const onBarLeave = () => {
                 title="Zoom the chart back out one level">
                 ⟲ zoom out
             </button>
+        </div>
+
+        <div class="timeline-axis" v-if="ticks.length > 0">
+            <span v-for="tick in ticks" :key="tick.ts" class="timeline-tick"
+                :style="{ left: tickLeft(tick.fraction) }" :title="tickTitle(tick.ts)">
+                {{ tick.label }}
+            </span>
         </div>
 
         <div class="timeline-label" v-if="hasData && histogram">

@@ -425,7 +425,7 @@
 // The log timeline: counts over the whole buffer, and the timeframe selector.
 .timeline {
   position: relative;
-  height: 62px;
+  height: 80px;
   margin: 0 4px 4px 4px;
   padding: 4px 6px 0 6px;
   border-bottom: 1px solid var(--hl-bg);
@@ -461,7 +461,8 @@
   .timeline-selection {
     position: absolute;
     top: 4px;
-    bottom: 4px;
+    // stop above the axis so the checkpoints stay readable
+    bottom: 18px;
     background: color-mix(in srgb, var(--info, #4c9aff) 32%, transparent);
     border-left: 2px solid var(--info, #4c9aff);
     border-right: 2px solid var(--info, #4c9aff);
@@ -591,6 +592,27 @@
   .timeline-label .timeline-zoomed {
     color: var(--info, #4c9aff);
     font-weight: 600;
+  }
+
+  // the time axis: checkpoints for orientation, not decoration
+  .timeline-axis {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 2px;
+    height: 14px;
+    pointer-events: none;
+  }
+
+  .timeline-tick {
+    position: absolute;
+    transform: translateX(-50%);
+    padding-left: 5px;
+    border-left: 1px solid rgba(255, 255, 255, .16);
+    font-size: 10px;
+    line-height: 12px;
+    color: var(--text-secondary, rgba(255, 255, 255, .55));
+    white-space: nowrap;
   }
 
   .timeline-label {
