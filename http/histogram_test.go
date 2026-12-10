@@ -180,3 +180,101 @@ func TestHistogramSkipsRecordsOutsideTheRange(t *testing.T) {
 	assert.Equal(t, now-10_000, body.FirstTs)
 	assert.Equal(t, now+10_000, body.LastTs)
 }
+
+func TestHistogramClampsTheBucketCount(t *testing.T) {
+	f := histogramFixture(t, 10)
+
+	_, body := f.histogram(t, "buckets=100000")
+
+	assert.Len(t, body.Counts, MAX_HISTOGRAM_BUCKETS)
+}
+
+func TestHistogramClampsTheScanBudget(t *testing.T) {
+	f := histogramFixture(t, 10)
+
+	_, body := f.histogram(t, "scan=9999999")
+
+	assert.Equal(t, 10, body.Scanned)
+	assert.False(t, body.Truncated)
+}
+
+func TestHistogramDefaultsTheBucketCount(t *testing.T) {
+	f := histogramFixture(t, 10)
+
+	result, err := f.clients.Histogram(HistogramRequest{})
+	require.NoError(t, err)
+
+	assert.Len(t, result.Counts, DEFAULT_HISTOGRAM_BUCKETS)
+}
+
+func TestHistogramReportsQueryEvaluationErrors(t *testing.T) {
+	f := histogramFixture(t, 5)
+
+	recorder, _ := f.histogram(t, `q=@length(missing) > 0`)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestHistogramRejectsOtherMethods(t *testing.T) {
+	f := histogramFixture(t, 5)
+
+	handler := readApiMiddleware(f.config, handleV1Histogram(f.clients))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/histogram", nil)
+	recorder := httptest.NewRecorder()
+	handler(recorder, req)
+
+	assert.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+}
+
+func TestHistogramHandlesOutOfOrderTimestamps(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+
+	base := int64(1700000000000)
+	for i, offset := range []int64{5000, 1000, 9000, 0} {
+		line := fmt.Sprintf(`{"n":%d}`, i)
+		f.ch <- Message{Id: fmt.Sprint(i), Content: line, JsonContent: []byte(line), IsJson: true, Ts: base + offset}
+	}
+	waitForTotal(t, f.clients, 4)
+
+	_, body := f.histogram(t, "buckets=3")
+
+	assert.Equal(t, base, body.FirstTs)
+	assert.Equal(t, base+9000, body.LastTs)
+	assert.Equal(t, 4, body.Matched)
+}
+
+func TestHistogramClampsTheLastBucket(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+
+	base := int64(1700000000000)
+	// two records 100ms apart, ten buckets of 10ms: the newest lands exactly on
+	// the bucket count and must be clamped into the last one
+	for i, ts := range []int64{base, base + 100} {
+		line := fmt.Sprintf(`{"n":%d}`, i)
+		f.ch <- Message{Id: fmt.Sprint(i), Content: line, JsonContent: []byte(line), IsJson: true, Ts: ts}
+	}
+	waitForTotal(t, f.clients, 2)
+
+	_, body := f.histogram(t, "buckets=10")
+
+	require.Len(t, body.Counts, 10)
+	assert.Equal(t, 1, body.Counts[0])
+	assert.Equal(t, 1, body.Counts[9])
+}
+
+func TestHistogramSubMillisecondBuckets(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+
+	base := int64(1700000000000)
+	// 20ms of data into 60 buckets would be 0ms wide: the width floors at 1ms
+	for i := 0; i < 20; i++ {
+		line := fmt.Sprintf(`{"n":%d}`, i)
+		f.ch <- Message{Id: fmt.Sprint(i), Content: line, JsonContent: []byte(line), IsJson: true, Ts: base + int64(i)}
+	}
+	waitForTotal(t, f.clients, 20)
+
+	_, body := f.histogram(t, "buckets=60")
+
+	assert.Equal(t, int64(1), body.BucketMs)
+	assert.Equal(t, 20, body.Matched)
+}
