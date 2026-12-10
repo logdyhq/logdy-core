@@ -84,9 +84,11 @@ export const useMainStore = defineStore("main", () => {
     const breserEvalError = ref<string>("")
     const datepicker = ref<{ from: number, to: number }>({ from: 0, to: 0 })
 
-    // A virtualised table can hold a lot, but not the whole buffer in a tab: past
-    // this many rows the far end is dropped and refetched if the user comes back.
-    const MAX_ROWS = 20_000
+    // A virtualised table can hold a lot, but not the whole buffer in a tab. A row
+    // costs about 11 KB once its cells and fields are built (measured: 5,500 rows
+    // added ~54 MB of heap), so 5,000 rows keeps the window useful at roughly 50 MB.
+    // Past that the far end is dropped and refetched if the user comes back.
+    const MAX_ROWS = 5_000
 
     // How many records a page holds, and how far into the timeframe it sits. The
     // table is a window over the buffer, so both are part of the question it asks.

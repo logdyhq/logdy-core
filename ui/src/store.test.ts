@@ -582,3 +582,72 @@ describe("scrolling away from a clicked bar", () => {
         expect(queries(source).at(-1)!.beforeSeq).toBeGreaterThan(0)
     })
 })
+
+describe("evicting rows", () => {
+    /** A page of `count` records ending at `endSeq`, newest first. */
+    const seqPage = (endSeq: number, count: number, overrides: Partial<RecordsPage> = {}): RecordsPage => ({
+        ...page(),
+        items: Array.from({ length: count }, (_, index) => message(endSeq - index)),
+        firstSeq: 1,
+        lastSeq: 60_000,
+        hasMoreBefore: true,
+        hasMoreAfter: true,
+        ...overrides,
+    })
+
+    const source = (): { source: DataSource, loads: () => number } => {
+        let next = 10_000
+        const fetchPage = vi.fn(async (query: RecordsQuery) => {
+            if (query.beforeSeq === undefined) {
+                return seqPage(next, 500)
+            }
+
+            next -= 500
+
+            return seqPage(next, 500)
+        })
+
+        const fake = {
+            fetchPage,
+            fetchHistogram: vi.fn(async () => ({ firstTs: 0, lastTs: 1, bucketMs: 1, counts: [0], matched: 0, scanned: 0, truncated: false })),
+            fetchFacets: vi.fn(async () => ({ facets: {}, facetRecords: 0, scanned: 0, elapsedMs: 0 })),
+            latestSeq: vi.fn(async () => 60_000),
+        } as unknown as DataSource
+
+        return { source: fake, loads: () => fetchPage.mock.calls.length }
+    }
+
+    it("keeps the window bounded while scrolling back", async () => {
+        const fake = source()
+        store.setDataSource(fake.source)
+        await store.loadPage()
+
+        let dropped = 0
+
+        for (let i = 0; i < 14; i++) {
+            const shift = await store.loadOlder()
+            dropped += shift?.dropped ?? 0
+        }
+
+        expect(store.displayRows.length).toBeLessThanOrEqual(5_000)
+        expect(dropped).toBeGreaterThan(0)
+        expect(fake.loads()).toBeGreaterThan(10)
+    })
+
+    it("drops the newest rows when walking back, not the ones on screen", async () => {
+        const fake = source()
+        store.setDataSource(fake.source)
+        await store.loadPage()
+
+        for (let i = 0; i < 14; i++) {
+            await store.loadOlder()
+        }
+
+        const seqs = store.displayRows.map(row => row.msg.seq ?? 0)
+
+        // the window is a contiguous run of sequence numbers ending at the oldest
+        // page fetched
+        expect(Math.max(...seqs) - Math.min(...seqs)).toBe(seqs.length - 1)
+        expect(Math.min(...seqs)).toBeLessThan(4_000)
+    })
+})

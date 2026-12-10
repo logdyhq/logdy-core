@@ -411,3 +411,23 @@ test.describe("scrolling inside a selected range", () => {
         await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBefore)
     })
 })
+
+test.describe("the table stays light while scrolling", () => {
+    test("renders a screenful no matter how far the window has grown", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+
+        const scroll = page.locator(".right-col")
+
+        // pull several windows in, each one bigger than a screen
+        for (let i = 0; i < 3; i++) {
+            await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+            await page.waitForTimeout(900)
+        }
+
+        expect(await rowCount(page)).toBeGreaterThan(500)
+        // the DOM never grows with the window
+        expect(await renderedRowCount(page)).toBeLessThan(150)
+    })
+})
