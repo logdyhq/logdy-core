@@ -424,6 +424,7 @@ const updateSampleLine = () => {
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :loaded="store.loadedWindow"
+      :loaded-count="store.loadedCount"
       @range="applyTimelineRange" @zoomout="store.zoomOut" @window="store.loadWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
     <div class="layout" @mouseup="endDragging">
