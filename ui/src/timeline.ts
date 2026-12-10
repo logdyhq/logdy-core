@@ -230,3 +230,117 @@ export const formatTimelineEdge = (ts: number, selectionSpanMs: number): string 
 
     return `${clock}:${two(date.getSeconds())}`
 }
+
+/** The steps an axis can use, from seconds to a month. */
+const AXIS_STEPS = [
+    1000, 2000, 5000, 10000, 15000, 30000,
+    60 * 1000, 2 * 60 * 1000, 5 * 60 * 1000, 10 * 60 * 1000, 15 * 60 * 1000, 30 * 60 * 1000,
+    3600 * 1000, 3 * 3600 * 1000, 6 * 3600 * 1000, 12 * 3600 * 1000,
+    24 * 3600 * 1000, 2 * 24 * 3600 * 1000, 7 * 24 * 3600 * 1000,
+    14 * 24 * 3600 * 1000, 30 * 24 * 3600 * 1000,
+]
+
+export type AxisTick = {
+    ts: number
+    /** Where the tick sits, 0..1 across the chart. */
+    fraction: number
+    label: string
+}
+
+/**
+ * Picks the axis granularity for a time range and a width.
+ *
+ * The axis should read like a clock, not like a measurement: round steps only,
+ * as many as fit without the labels touching.
+ */
+export const axisStep = (spanMs: number, widthPx: number, minPxPerTick = 84): number => {
+    if (spanMs <= 0) {
+        return AXIS_STEPS[AXIS_STEPS.length - 1]
+    }
+
+    const maxTicks = Math.max(2, Math.floor(widthPx / minPxPerTick))
+
+    for (const step of AXIS_STEPS) {
+        if (spanMs / step <= maxTicks) {
+            return step
+        }
+    }
+
+    return AXIS_STEPS[AXIS_STEPS.length - 1]
+}
+
+const TWO = (value: number): string => String(value).padStart(2, "0")
+
+/** Midnight before `ts`, in the viewer's timezone. */
+const startOfLocalDay = (ts: number): number => {
+    const date = new Date(ts)
+    date.setHours(0, 0, 0, 0)
+
+    return date.getTime()
+}
+
+/** A tick label: as much date as the step needs, never more. */
+export const axisTickLabel = (ts: number, stepMs: number): string => {
+    const date = new Date(ts)
+    const day = date.toLocaleDateString(undefined, { month: "short", day: "2-digit" })
+    const clock = `${TWO(date.getHours())}:${TWO(date.getMinutes())}`
+
+    if (stepMs >= 24 * 3600 * 1000) {
+        return day
+    }
+
+    // a midnight tick between hour ticks is the day boundary: name the day
+    if (stepMs >= 3600 * 1000 && date.getHours() === 0 && date.getMinutes() === 0) {
+        return day
+    }
+
+    if (stepMs < 60 * 1000) {
+        return `${clock}:${TWO(date.getSeconds())}`
+    }
+
+    return clock
+}
+
+/**
+ * The checkpoints along the chart's time axis.
+ *
+ * They are aligned to round times (the top of the hour, midnight) rather than to
+ * the range's ends, which is what makes them usable for navigation: "Nov 3 14:00"
+ * is a place, "Nov 3 14:07" is a leftover of where the window happened to start.
+ */
+export const axisTicks = (firstTs: number, lastTs: number, widthPx: number): AxisTick[] => {
+    const span = lastTs - firstTs
+    if (span <= 0 || !Number.isFinite(span)) {
+        return []
+    }
+
+    const step = axisStep(span, widthPx, 84)
+    const ticks: AxisTick[] = []
+
+    // Hours and days have to line up with the clock on the wall. Aligning to the
+    // epoch would put "03:30" on the axis in a half hour timezone.
+    const base = step >= 3600 * 1000 ? startOfLocalDay(firstTs) : 0
+    const first = base + Math.ceil((firstTs - base) / step) * step
+
+    // day steps follow the calendar, not 86,400,000 ms (DST exists)
+    const advance = (ts: number): number => {
+        if (step < 24 * 3600 * 1000) {
+            return ts + step
+        }
+
+        const next = new Date(ts)
+        next.setDate(next.getDate() + Math.round(step / (24 * 3600 * 1000)))
+
+        return next.getTime()
+    }
+
+    for (let ts = first; ts <= lastTs; ts = advance(ts)) {
+        ticks.push({
+            ts,
+            fraction: (ts - firstTs) / span,
+            label: axisTickLabel(ts, step),
+        })
+    }
+
+    return ticks
+}
