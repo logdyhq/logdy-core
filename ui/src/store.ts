@@ -5,7 +5,7 @@ import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
-import { RecordsPage, RecordsQuery, DataSource, QueryError, DEFAULT_LIMIT, DEFAULT_SCAN } from "./data";
+import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_LIMIT, DEFAULT_SCAN, DEFAULT_HISTOGRAM_BUCKETS } from "./data";
 import { buildRowContent } from "./rows";
 import moment from "moment";
 
@@ -87,6 +87,8 @@ export const useMainStore = defineStore("main", () => {
     // The table is a window the backend produced, not a buffer: rows only ever
     // hold the records of the current page.
     const page = ref<RecordsPage | null>(null)
+    // Distribution of matching records over the whole buffer, drawn by the chart.
+    const histogram = ref<Histogram | null>(null)
     const loading = ref<boolean>(false)
     // Message from the backend (a bad query, a failed read), shown instead of the
     // rows so a broken query never looks like an empty buffer.
@@ -149,7 +151,11 @@ export const useMainStore = defineStore("main", () => {
         const to = datepicker.value.to > 0 ? moment(datepicker.value.to * 1000) : undefined
 
         if (from && to && from.format('YYYY-MM-DD') === to.format('YYYY-MM-DD')) {
-            return `${from.format('MMM DD, HH:mmA')} – ${to.format('HH:mmA')}`
+            // a short range is seconds wide: minutes alone would read as isempty
+            const seconds = to.diff(from, 'second')
+            return seconds < 120
+                ? `${from.format('HH:mm:ss')} – ${to.format('HH:mm:ss')}`
+                : `${from.format('MMM DD, HH:mmA')} – ${to.format('HH:mmA')}`
         }
 
         const start = from ? from.format('MMM DD, HH:mmA') : 'beginning'
@@ -584,6 +590,8 @@ export const useMainStore = defineStore("main", () => {
 
             rebuildRows()
             rebuildFacets(result.facets)
+
+            void loadHistogram()
         } catch (error: any) {
             const message = String(error?.message ?? error)
 
@@ -599,6 +607,30 @@ export const useMainStore = defineStore("main", () => {
             }
         } finally {
             loading.value = false
+        }
+    }
+
+    /**
+     * Reads the chart data. It follows the same query and facet selection as the
+     * table, but always over the whole buffer, so the chart describes the log and
+     * not the page.
+     */
+    const loadHistogram = async () => {
+        if (!dataSource.value) {
+            return
+        }
+
+        try {
+            histogram.value = await dataSource.value.fetchHistogram({
+                query: breserQuery.value,
+                facets: selectedFacetValues(),
+                scan: DEFAULT_SCAN,
+                buckets: DEFAULT_HISTOGRAM_BUCKETS,
+            })
+        } catch {
+            // A bad query already shows its error in the search bar; the chart is
+            // not the place to report it twice.
+            histogram.value = null
         }
     }
 
@@ -672,6 +704,8 @@ export const useMainStore = defineStore("main", () => {
         clearRowIds,
         displayRows,
         page,
+        histogram,
+        loadHistogram,
         loading,
         viewError,
         setDataSource,

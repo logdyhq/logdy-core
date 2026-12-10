@@ -206,7 +206,8 @@
   
   .layout {
     display: flex;
-    height: calc(100vh - 66px);
+    // the top bar plus the timeline chart above the table
+    height: calc(100vh - 132px);
     overflow: hidden;
   
     .mid-col {
@@ -421,3 +422,71 @@
   }
 
   @import url(facet.scss);
+// The log timeline: counts over the whole buffer, and the timeframe selector.
+.timeline {
+  position: relative;
+  height: 62px;
+  margin: 0 4px 4px 4px;
+  padding: 4px 6px 0 6px;
+  border-bottom: 1px solid var(--hl-bg);
+  cursor: crosshair;
+  user-select: none;
+  overflow: hidden;
+
+  &.empty {
+    cursor: default;
+  }
+
+  .timeline-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    height: 44px;
+    pointer-events: none;
+  }
+
+  .timeline-bar {
+    flex: 0 0 auto;
+    background: var(--info, #4c9aff);
+    opacity: .55;
+    border-radius: 1px 1px 0 0;
+    pointer-events: auto;
+    transition: opacity .1s;
+
+    &:hover {
+      opacity: 1;
+    }
+  }
+
+  .timeline-selection {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    background: color-mix(in srgb, var(--info, #4c9aff) 32%, transparent);
+    border-left: 2px solid var(--info, #4c9aff);
+    border-right: 2px solid var(--info, #4c9aff);
+    pointer-events: none;
+  }
+
+  .timeline-drag {
+    position: absolute;
+    top: 4px;
+    bottom: 4px;
+    background: color-mix(in srgb, #fff 16%, transparent);
+    border: 1px dashed #fff;
+    pointer-events: none;
+  }
+
+  .timeline-label {
+    position: absolute;
+    right: 8px;
+    top: 5px;
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, .55);
+    font-size: 10px;
+    letter-spacing: .02em;
+    color: #e8eaed;
+    pointer-events: none;
+  }
+}

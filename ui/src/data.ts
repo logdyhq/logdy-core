@@ -28,6 +28,21 @@ export type FacetCount = {
     count: number
 }
 
+/**
+ * The distribution of matching records over time, as the process computed it
+ * over its whole buffer. The chart draws it and lets the user drag a range out
+ * of it, so the range covers every record, not just the page on screen.
+ */
+export type Histogram = {
+    firstTs: number
+    lastTs: number
+    bucketMs: number
+    counts: number[]
+    matched: number
+    scanned: number
+    truncated: boolean
+}
+
 /** One selected facet value, e.g. level=error. */
 export type FacetSelection = Record<string, string[]>
 
@@ -45,6 +60,8 @@ export type RecordsQuery = {
     afterSeq?: number
     /** Newest first when true. */
     descending?: boolean
+    /** How many bars the histogram is divided into. */
+    buckets?: number
 }
 
 /**
@@ -54,6 +71,8 @@ export type RecordsQuery = {
  */
 export interface DataSource {
     fetchPage(query: RecordsQuery): Promise<RecordsPage>
+    /** Counts per time bucket over the whole buffer, for the chart. */
+    fetchHistogram(query: RecordsQuery): Promise<Histogram>
     /** Sequence number to start following from. */
     latestSeq(): Promise<number>
 }
@@ -63,6 +82,7 @@ export const DEFAULT_LIMIT = 200
 // facet counts and queries cover the whole buffer, not just its newest slice;
 // over 100k records a full scan takes ~130ms unfiltered, ~330ms filtered.
 export const DEFAULT_SCAN = 200_000
+export const DEFAULT_HISTOGRAM_BUCKETS = 60
 
 const toSelection = (facets?: FacetSelection): [string, string][] => {
     if (!facets) {
@@ -139,6 +159,38 @@ export class HttpDataSource implements DataSource {
         const body = await response.json()
 
         return toPage(body)
+    }
+
+    async fetchHistogram(query: RecordsQuery): Promise<Histogram> {
+        const params = new URLSearchParams()
+
+        params.set("buckets", String(query.buckets ?? DEFAULT_HISTOGRAM_BUCKETS))
+        params.set("scan", String(query.scan ?? DEFAULT_SCAN))
+
+        if (query.query && query.query.trim().length > 0) {
+            params.set("q", query.query)
+        }
+
+        for (const [name, value] of toSelection(query.facets)) {
+            params.append("facet", `${name}:${value}`)
+        }
+
+        const response = await this.clientFetch(`api/v1/histogram?${params.toString()}`)
+        if (!response.ok) {
+            throw new QueryError(errorMessage(await response.text(), response.status), "parse")
+        }
+
+        const body = await response.json()
+
+        return {
+            firstTs: Number(body.first_ts ?? 0),
+            lastTs: Number(body.last_ts ?? 0),
+            bucketMs: Number(body.bucket_ms ?? 0),
+            counts: Array.isArray(body.counts) ? body.counts.map((count: unknown) => Number(count)) : [],
+            matched: Number(body.matched ?? 0),
+            scanned: Number(body.scanned ?? 0),
+            truncated: Boolean(body.truncated),
+        }
     }
 
     async latestSeq(): Promise<number> {

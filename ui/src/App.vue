@@ -32,6 +32,7 @@ import { client } from "./api"
 import { HttpDataSource } from "./data"
 import { DemoDataSource } from "./demo-data-source"
 import TopBar from "./components/TopBar.vue"
+import TimelineChart from "./components/TimelineChart.vue"
 import Close from './components/icon/Close.vue';
 import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
@@ -251,6 +252,12 @@ const clearSearchbar = () => {
   searchbar.value = ""
 }
 
+/** A drag across the timeline selects a timeframe and re-reads the buffer. */
+const applyTimelineRange = (range: { from: number, to: number }) => {
+  store.datepicker = { ...range }
+  void store.loadPage()
+}
+
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
   if (newVal && store.initSettings?.analyticsEnabled) {
     loadAnalytics(false)
@@ -408,6 +415,8 @@ const updateSampleLine = () => {
         <TopBar />
       </div>
     </div>
+    <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
+      @range="applyTimelineRange" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">
         <div class="left-col" :style="{ width: store.layout.settings.leftColWidth + 'px' }"

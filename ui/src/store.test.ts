@@ -43,6 +43,15 @@ const fakeSource = (fetcher: (query: RecordsQuery) => Promise<RecordsPage>) => {
             calls.push(query)
             return fetcher(query)
         }),
+        fetchHistogram: vi.fn(async () => ({
+            firstTs: 1700000000000,
+            lastTs: 1700000003000,
+            bucketMs: 1000,
+            counts: [1, 1, 1],
+            matched: 3,
+            scanned: 3,
+            truncated: false,
+        })),
         latestSeq: vi.fn(async () => 3),
     }
 

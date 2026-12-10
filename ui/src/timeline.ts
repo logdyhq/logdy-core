@@ -1,0 +1,61 @@
+/**
+ * Helpers for the log timeline chart.
+ *
+ * The chart shows counts per time bucket over the whole buffer and doubles as the
+ * timeframe selector: a drag across it becomes a time range. The conversions
+ * between pixels, fractions and timestamps live here so they can be tested
+ * without a browser.
+ */
+
+/** Maps a timestamp into 0..1 across the charted range. */
+export const tsToFraction = (ts: number, firstTs: number, lastTs: number): number => {
+    if (lastTs <= firstTs) {
+        return 0
+    }
+
+    return Math.min(1, Math.max(0, (ts - firstTs) / (lastTs - firstTs)))
+}
+
+/** Maps a 0..1 position back to a timestamp. */
+export const fractionToTs = (fraction: number, firstTs: number, lastTs: number): number => {
+    const clamped = Math.min(1, Math.max(0, fraction))
+
+    return Math.round(firstTs + clamped * (lastTs - firstTs))
+}
+
+/**
+ * The selected range as the timeframe stores it: whole seconds, ordered, with a
+ * minimum width so a sloppy click cannot collapse to an empty range.
+ */
+export const dragToRange = (
+    startFraction: number,
+    endFraction: number,
+    firstTs: number,
+    lastTs: number,
+): { from: number, to: number } => {
+    const start = Math.min(startFraction, endFraction)
+    const end = Math.max(startFraction, endFraction)
+
+    const from = Math.floor(fractionToTs(start, firstTs, lastTs) / 1000)
+    const to = Math.ceil(fractionToTs(end, firstTs, lastTs) / 1000)
+
+    return { from, to: Math.max(to, from + 1) }
+}
+
+/** Bar heights scaled to the tallest bucket, with a floor so a single record shows. */
+export const barHeights = (counts: number[], height: number): number[] => {
+    const max = counts.reduce((peak, count) => Math.max(peak, count), 0)
+
+    if (max === 0) {
+        return counts.map(() => 0)
+    }
+
+    return counts.map(count => (count === 0 ? 0 : Math.max(1, (count / max) * height)))
+}
+
+/** Label for one bucket, used in the tooltip. */
+export const bucketLabel = (index: number, firstTs: number, bucketMs: number): string => {
+    const start = new Date(firstTs + index * bucketMs * 1000)
+
+    return start.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
+}

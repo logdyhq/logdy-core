@@ -1,7 +1,7 @@
 import { BreserFilterData, BreserSetQuery, buildFilterPayload, interpretFilterResult } from "./breser"
 import { applyMiddlewares, buildRowContent } from "./rows"
 import { generateData } from "./demo"
-import type { DataSource, FacetCount, RecordsPage, RecordsQuery } from "./data"
+import type { DataSource, FacetCount, Histogram, RecordsPage, RecordsQuery } from "./data"
 import type { Column, Middleware, Message } from "./types"
 
 /** The demo keeps an array, like a tiny process buffer, so paging works. */
@@ -59,6 +59,78 @@ export class DemoDataSource implements DataSource {
 
     async latestSeq(): Promise<number> {
         return this.seq
+    }
+
+    /** The records that match a query and facet selection. */
+    private matching(query: RecordsQuery): Message[] {
+        let candidates = this.messages
+
+        if (query.query && query.query.trim().length > 0) {
+            const error = BreserSetQuery(query.query)
+            if (error) {
+                throw new Error(error)
+            }
+
+            const outcome = interpretFilterResult(BreserFilterData(buildFilterPayload(candidates)), candidates.length)
+            if (outcome.error) {
+                throw new Error(outcome.error)
+            }
+
+            if (outcome.indices) {
+                const matches = new Set(outcome.indices)
+                candidates = candidates.filter((_, index) => matches.has(index))
+            }
+        }
+
+        if (query.facets && Object.keys(query.facets).length > 0) {
+            const columns = this.columns()
+            candidates = candidates.filter(message => {
+                const row = buildRowContent(columns, message, this.correlationField())
+
+                return Object.entries(query.facets!).every(([name, values]) =>
+                    row.facets.some(facet => facet.name === name && values.includes(facet.value)),
+                )
+            })
+        }
+
+        return candidates
+    }
+
+    async fetchHistogram(query: RecordsQuery): Promise<Histogram> {
+        if (!this.initialised) {
+            const { BreserInit } = await import("./breser")
+            await BreserInit()
+            this.initialised = true
+        }
+
+        const buckets = query.buckets && query.buckets > 0 ? query.buckets : 60
+        const all = this.messages
+        const counts = new Array(buckets).fill(0)
+
+        if (all.length === 0) {
+            return { firstTs: 0, lastTs: 0, bucketMs: 0, counts, matched: 0, scanned: 0, truncated: false }
+        }
+
+        const first = Math.min(...all.map(message => message.ts))
+        const last = Math.max(...all.map(message => message.ts))
+
+        const bucketMs = last > first ? Math.max(1, Math.floor((last - first) / buckets)) : 1
+
+        const matched = this.matching(query)
+        for (const message of matched) {
+            const index = last > first ? Math.min(buckets - 1, Math.max(0, Math.floor((message.ts - first) / bucketMs))) : 0
+            counts[index]++
+        }
+
+        return {
+            firstTs: first,
+            lastTs: last,
+            bucketMs,
+            counts,
+            matched: matched.length,
+            scanned: all.length,
+            truncated: false,
+        }
     }
 
     async fetchPage(query: RecordsQuery): Promise<RecordsPage> {
