@@ -651,3 +651,34 @@ describe("evicting rows", () => {
         expect(Math.min(...seqs)).toBeLessThan(4_000)
     })
 })
+
+describe("time-bounded reads", () => {
+    it("sends the window bounds with the page and the facets", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        store.applyTimeframe({ from: 1700000000, to: 1700003600 })
+
+        await store.loadPage()
+        await store.loadFacets(true)
+
+        const pageQuery = (source.fetchPage as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as RecordsQuery
+        const facetQuery = (source.fetchFacets as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as RecordsQuery
+
+        for (const query of [pageQuery, facetQuery]) {
+            expect(query.timeFrom).toBe(1700000000000)
+            expect(query.timeTo).toBe(1700003600000)
+        }
+    })
+
+    it("tightens the upper bound to the cursor when a bar was clicked", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        store.applyTimeframe({ from: 1700000000, to: 1700003600 })
+        await store.loadWindow(1700001800000)
+
+        const query = (source.fetchPage as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as RecordsQuery
+
+        expect(query.timeTo).toBe(1700001800000)
+        expect(query.timeFrom).toBe(1700000000000)
+    })
+})

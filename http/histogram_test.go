@@ -329,3 +329,47 @@ func TestHistogramRejectsBadWindowParameters(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, recorder.Code, query)
 	}
 }
+
+func TestHistogramFiltersAnUnsortedBufferByTime(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := int64(1700000000000)
+
+	// a buffer that bounces between two days: it cannot be scanned by time
+	for i := 0; i < 20; i++ {
+		ts := base + int64(i)*1000
+		if i%2 == 1 {
+			ts = base + 86_400_000
+		}
+
+		line := fmt.Sprintf(`{"n":%d}`, i)
+		f.ch <- Message{Id: fmt.Sprint(i), Content: line, JsonContent: []byte(line), IsJson: true, Mtype: MessageTypeStdout, Ts: ts}
+	}
+	waitForTotal(t, f.clients, 20)
+
+	// only the first day is in the window
+	_, body := f.histogram(t, fmt.Sprintf("buckets=4&from=%d&to=%d", base, base+9_000))
+
+	assert.Equal(t, 5, body.Matched, "the records of the other day are filtered out")
+}
+
+func TestHistogramKeepsAnAxisForAnOpenWindow(t *testing.T) {
+	f := histogramFixture(t, 10)
+
+	// a lower bound only, past every record: the axis collapses onto it
+	base := int64(1700000000000)
+	late := base + 86_400_000
+
+	_, body := f.histogram(t, fmt.Sprintf("buckets=4&from=%d", late))
+
+	assert.Equal(t, late, body.FirstTs)
+	assert.Equal(t, late, body.LastTs, "an open upper bound collapses onto the lower one")
+	assert.Equal(t, 0, body.Matched)
+
+	// an upper bound only, before every record, collapses the other way
+	_, body = f.histogram(t, "buckets=4&to=1000")
+
+	assert.Equal(t, int64(1000), body.FirstTs, "an open lower bound collapses onto the upper one")
+	assert.Equal(t, int64(1000), body.LastTs)
+	assert.Equal(t, 0, body.Matched)
+}

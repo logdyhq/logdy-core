@@ -35,6 +35,10 @@ func runCmd(cmds []string, t *testing.T) {
 	// Create a channel to collect output lines
 	outputChan := make(chan string)
 	done := make(chan bool)
+	// The reader goroutine outlives the test when the process is killed, so it
+	// must not call t.Errorf: that panics with "Fail in goroutine after test has
+	// completed". It hands the error back instead.
+	readErr := make(chan error, 1)
 
 	// Start goroutine to read stdout
 	go func() {
@@ -46,9 +50,13 @@ func runCmd(cmds []string, t *testing.T) {
 				return
 			}
 			if err != nil {
-				// Ignore pipe errors since we're killing the process
-				if !strings.Contains(err.Error(), "pipe") {
-					t.Errorf("Error reading stdout: %v", err)
+				// Ignore the errors a killed process produces
+				closing := strings.Contains(err.Error(), "pipe") || strings.Contains(err.Error(), "file already closed")
+				if !closing {
+					select {
+					case readErr <- err:
+					default:
+					}
 				}
 				close(outputChan)
 				return
@@ -122,6 +130,13 @@ func runCmd(cmds []string, t *testing.T) {
 		// Force kill if it didn't exit cleanly
 		cmd.Process.Kill()
 		cmd.Wait()
+	}
+
+	// The reader is done once the pipe closed; give it a moment to report
+	select {
+	case err := <-readErr:
+		assert.NoError(t, err, "reading stdout")
+	case <-time.After(250 * time.Millisecond):
 	}
 
 	// Verify output matches input

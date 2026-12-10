@@ -812,6 +812,8 @@ export const useMainStore = defineStore("main", () => {
             limit: pageSize.value,
             scan: DEFAULT_SCAN,
             descending: true,
+            timeFrom: datepicker.value.from > 0 ? datepicker.value.from * 1000 : undefined,
+            timeTo: readTimeTo(),
         }
 
         if (mode === "older") {
@@ -1037,6 +1039,21 @@ export const useMainStore = defineStore("main", () => {
         void loadPage("replace")
     }
 
+    /** The upper time bound of the current read: the cursor if it is tighter. */
+    const readTimeTo = (): number | undefined => {
+        const fromTimeframe = datepicker.value.to > 0 ? datepicker.value.to * 1000 : 0
+        const cursor = loadCursor.value ?? 0
+
+        if (fromTimeframe > 0 && cursor > 0) {
+            return Math.min(fromTimeframe, cursor)
+        }
+        if (fromTimeframe > 0) {
+            return fromTimeframe
+        }
+
+        return cursor > 0 ? cursor : undefined
+    }
+
     /**
      * Reads the facet counts for the current query.
      *
@@ -1066,6 +1083,8 @@ export const useMainStore = defineStore("main", () => {
                 query: effectiveQuery.value,
                 facets: selectedFacetValues(),
                 scan: DEFAULT_SCAN,
+                timeFrom: datepicker.value.from > 0 ? datepicker.value.from * 1000 : undefined,
+                timeTo: readTimeTo(),
             })
 
             rebuildFacets(result.facets)

@@ -708,3 +708,56 @@ func TestFacetCountsReportAFailingQuery(t *testing.T) {
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 }
+
+func TestRecordsEndpointNarrowsTheScanByTime(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	// facetFixture stamps records one millisecond apart
+	from := int64(1700000000000) + 100
+	to := from + 49
+
+	// a query (not just a limit) is what makes the read scan its candidates
+	recorder, body := f.records(t, fmt.Sprintf(`limit=10&scan=200000&from=%d&to=%d&q=level+%%3D%%3D+%%22error%%22`, from, to))
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, 50, body.Scanned, "only the records in the window are examined")
+	assert.Len(t, body.Items, 10)
+
+	for _, item := range body.Items {
+		assert.GreaterOrEqual(t, item.Ts, from)
+		assert.LessOrEqual(t, item.Ts, to)
+	}
+}
+
+func TestFacetCountsNarrowTheScanByTime(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	from := int64(1700000000000) + 100
+	to := from + 49
+
+	_, body := f.facetsOf(t, url.Values{
+		"from": {fmt.Sprint(from)},
+		"to":   {fmt.Sprint(to)},
+	})
+
+	assert.Equal(t, 50, body.Scanned)
+	assert.Equal(t, 50, body.FacetRecords)
+}
+
+func TestRecordsEndpointRejectsABrokenTimeBound(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	recorder, _ := f.records(t, "from=abc")
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestFacetCountsRejectBrokenTimeBounds(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	for _, params := range []url.Values{{"from": {"abc"}}, {"to": {"-5"}}} {
+		recorder, _ := f.facetsOf(t, params)
+
+		assert.Equal(t, http.StatusBadRequest, recorder.Code, "params %v", params)
+	}
+}

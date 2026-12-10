@@ -58,29 +58,43 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 	c.ringMu.RLock()
 	window := c.windowLocked()
-	size := window.Count
 
-	examined := size
+	// The charted window bounds the scan too: drawing one hour of a day of logs
+	// should not walk the day.
+	lo, hi := c.tsBoundsLocked(ReadWindowRequest{FromTs: req.FromTs, ToTs: req.ToTs})
+
+	examined := hi - lo
 	if req.Scan > 0 && examined > req.Scan {
 		examined = req.Scan
 	}
 
-	from := size - examined
-	if from < 0 {
-		from = 0
+	from := hi - examined
+	if from < lo {
+		from = lo
 	}
 
-	candidates := c.ring.Slice(from, size)
+	candidates := c.ring.Slice(from, hi)
 	c.ringMu.RUnlock()
 
 	result := HistogramResult{
 		Generation: window.Generation,
 		Counts:     make([]int, buckets),
 		Scanned:    len(candidates),
-		Truncated:  examined < size,
+		Truncated:  examined < hi-lo,
 	}
 
 	if len(candidates) == 0 {
+		// An empty window still has an axis: the one that was asked for.
+		if req.FromTs > 0 || req.ToTs > 0 {
+			result.FirstTs, result.LastTs = req.FromTs, req.ToTs
+			if result.FirstTs == 0 {
+				result.FirstTs = result.LastTs
+			}
+			if result.LastTs == 0 {
+				result.LastTs = result.FirstTs
+			}
+		}
+
 		return result, nil
 	}
 

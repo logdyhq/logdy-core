@@ -148,3 +148,95 @@ func TestReadWindowAroundSeqCentresTheWindow(t *testing.T) {
 	assert.Equal(t, uint64(8), result.Items[0].Seq)
 	assert.Equal(t, uint64(12), result.Items[4].Seq)
 }
+
+// sortedFixture builds a client whose records are a day apart, so a time window
+// maps to a contiguous slice.
+func sortedFixture(t *testing.T, count int) *ClientsStruct {
+	t.Helper()
+
+	ch := make(chan Message, count+1)
+	clients := NewClientsWithBuffer(ch, 10_000, 0)
+
+	for i := 0; i < count; i++ {
+		ch <- Message{
+			Id:          fmt.Sprint(i),
+			Content:     fmt.Sprintf(`{"n":%d}`, i),
+			JsonContent: []byte(fmt.Sprintf(`{"n":%d}`, i)),
+			IsJson:      true,
+			Ts:          1700000000000 + int64(i)*86_400_000,
+			Mtype:       MessageTypeStdout,
+		}
+	}
+
+	waitForTotal(t, clients, uint64(count))
+
+	return clients
+}
+
+func TestReadWindowScansOnlyTheTimeWindow(t *testing.T) {
+	clients := sortedFixture(t, 100)
+
+	// ten days in the middle: ten records out of a hundred
+	from := int64(1700000000000) + 40*86_400_000
+	to := from + 9*86_400_000
+
+	result, err := clients.ReadWindow(ReadWindowRequest{
+		Limit:  10,
+		Scan:   200_000,
+		FromTs: from,
+		ToTs:   to,
+		Filter: func(Message) (bool, error) { return true, nil },
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 10, result.Scanned, "only the records in the window are examined")
+	require.Len(t, result.Items, 10)
+	assert.Equal(t, from, result.Items[0].Ts)
+	assert.Equal(t, to, result.Items[len(result.Items)-1].Ts)
+}
+
+func TestReadWindowFallsBackWhenTimeIsNotSorted(t *testing.T) {
+	ch := make(chan Message, 51)
+	clients := NewClientsWithBuffer(ch, 10_000, 0)
+
+	// a backdated record at the end: the buffer is no longer sorted by time
+	for i := 0; i < 50; i++ {
+		ts := int64(1700000000000) + int64(i)*1000
+		if i == 49 {
+			ts = 1600000000000
+		}
+		ch <- Message{Id: fmt.Sprint(i), Content: `{}`, Ts: ts, Mtype: MessageTypeStdout}
+	}
+	waitForTotal(t, clients, 50)
+
+	from, to := int64(1700000000000), int64(1700000000000)+48_000
+
+	result, err := clients.ReadWindow(ReadWindowRequest{
+		Scan:   200_000,
+		FromTs: from,
+		ToTs:   to,
+		// the caller's filter is what actually keeps a record; the time bounds
+		// only decide what gets examined
+		Filter: func(msg Message) (bool, error) { return msg.Ts >= from && msg.Ts <= to, nil },
+	})
+	require.NoError(t, err)
+
+	// the scan covered the buffer; the filter still returned only the matches
+	assert.Equal(t, 50, result.Scanned)
+	assert.Len(t, result.Items, 49, "the backdated record is outside the window")
+}
+
+func TestFacetCountsScanOnlyTheTimeWindow(t *testing.T) {
+	clients := sortedFixture(t, 100)
+
+	from := int64(1700000000000) + 90*86_400_000
+
+	result, err := clients.FacetCounts(ReadWindowRequest{
+		Scan:   200_000,
+		FromTs: from,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 10, result.Scanned)
+	assert.Equal(t, 10, result.FacetRecords)
+}

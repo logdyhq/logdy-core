@@ -21,7 +21,7 @@ const makeSource = (responder: (url: string) => unknown) => {
 }
 
 describe("HttpDataSource", () => {
-    it("asks for a window with facets and the scan budget", async () => {
+    it("asks for a window with the scan budget, and no facets", async () => {
         const { source, calls } = makeSource(() => ({ items: [] }))
 
         await source.fetchPage({})
@@ -29,8 +29,20 @@ describe("HttpDataSource", () => {
         const url = calls[0]
         expect(url).toContain("limit=" + DEFAULT_LIMIT)
         expect(url).toContain("scan=" + DEFAULT_SCAN)
-        expect(url).toContain("facets=1")
+        // facets describe the buffer; a page that carried them used to drag the
+        // sidebar with it
+        expect(url).not.toContain("facets=")
         expect(url).toContain("order=desc")
+    })
+
+    it("sends the time window that bounds the scan", async () => {
+        const { source, calls } = makeSource(() => ({ items: [] }))
+
+        await source.fetchPage({ timeFrom: 1000, timeTo: 2000 })
+
+        const params = new URLSearchParams(calls[0].split("?")[1])
+        expect(params.get("from")).toBe("1000")
+        expect(params.get("to")).toBe("2000")
     })
 
     it("sends the query, the page anchor and the order", async () => {

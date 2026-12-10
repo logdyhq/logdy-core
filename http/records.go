@@ -207,6 +207,24 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			req.Scan = scan
 		}
 
+		if raw := query.Get("from"); raw != "" {
+			from, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || from < 0 {
+				httpError(fmt.Sprintf("invalid from %q", raw), w, http.StatusBadRequest)
+				return
+			}
+			req.FromTs = from
+		}
+
+		if raw := query.Get("to"); raw != "" {
+			to, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || to < 0 {
+				httpError(fmt.Sprintf("invalid to %q", raw), w, http.StatusBadRequest)
+				return
+			}
+			req.ToTs = to
+		}
+
 		filter, err := buildQueryFilter(query.Get("q"))
 		if err != nil {
 			httpError(err.Error(), w, http.StatusBadRequest)
@@ -514,6 +532,22 @@ func parseReadWindowRequest(query map[string][]string) (ReadWindowRequest, *uint
 			bytes = MAX_RECORDS_BYTES
 		}
 		req.Bytes = bytes
+	}
+
+	if raw := get("from"); raw != "" {
+		from, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || from < 0 {
+			return req, nil, fmt.Errorf("invalid from %q", raw)
+		}
+		req.FromTs = from
+	}
+
+	if raw := get("to"); raw != "" {
+		to, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || to < 0 {
+			return req, nil, fmt.Errorf("invalid to %q", raw)
+		}
+		req.ToTs = to
 	}
 
 	if raw := get("scan"); raw != "" {

@@ -187,7 +187,13 @@ type ClientsStruct struct {
 	clients    map[string]*Client
 	ring       *ring.Buffer[Message]
 	generation string
-	seq        atomic.Uint64
+	// tsSorted reports whether the buffered timestamps are non-decreasing, which
+	// lets a time-bounded read binary-search the window instead of walking it. A
+	// backdated or replayed feed clears it, and reads fall back to a full scan.
+	// Guarded by ringMu.
+	tsSorted     bool
+	lastBuffedTs int64
+	seq          atomic.Uint64
 	// clientsSnapshot is what the delivery loop reads: a published copy of the
 	// client list, replaced on join/leave. The ingest path must not take mu for
 	// every message.
@@ -218,6 +224,7 @@ func NewClientsWithBuffer(msgs <-chan Message, maxCount int64, maxBytes int64) *
 		mainChan:   msgs,
 		clients:    map[string]*Client{},
 		ring:       ring.NewBuffer[Message](int(maxCount), maxBytes, weighMessage),
+		tsSorted:   true,
 		generation: utils.RandStringRunes(12),
 		stats: Stats{
 			MaxCount: maxCount,
@@ -607,6 +614,10 @@ func (c *ClientsStruct) Start() {
 		}
 
 		c.ringMu.Lock()
+		if msg.Ts < c.lastBuffedTs {
+			c.tsSorted = false
+		}
+		c.lastBuffedTs = msg.Ts
 		c.ring.Push(msg)
 		buffered := c.ring.Len()
 		bufferedBytes := c.ring.Bytes()

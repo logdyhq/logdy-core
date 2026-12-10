@@ -496,3 +496,28 @@ test.describe("the window count and the facets", () => {
         expect(inView).toBeGreaterThan(inWindow)
     })
 })
+
+test.describe("scanning only the selected window", () => {
+    test("the reads carry the selected window", async ({ page }) => {
+        const reads: string[] = []
+        page.on("request", request => {
+            if (request.url().includes("/api/v1/records")) {
+                reads.push(request.url())
+            }
+        })
+
+        await page.goto("/")
+        await waitForRows(page, 100)
+
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.45
+
+        await page.mouse.move(chart.x + chart.width * 0.3, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * 0.6, y, { steps: 8 })
+        await page.mouse.up()
+
+        // a read that knows its window can scan the window instead of the buffer
+        await expect.poll(() => reads.some(url => url.includes("from=") && url.includes("to="))).toBe(true)
+    })
+})

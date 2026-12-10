@@ -67,6 +67,13 @@ export type RecordsQuery = {
     /** Zoom window for the chart, in milliseconds (0 = open). */
     fromTs?: number
     toTs?: number
+
+    /**
+     * Timestamps bounding the read itself (ms). On a buffer whose timestamps are
+     * sorted the server scans only this range instead of the whole window.
+     */
+    timeFrom?: number
+    timeTo?: number
 }
 
 /**
@@ -143,9 +150,18 @@ export class HttpDataSource implements DataSource {
     async fetchPage(query: RecordsQuery): Promise<RecordsPage> {
         const params = new URLSearchParams()
 
+        if (query.timeFrom) {
+            params.set("from", String(query.timeFrom))
+        }
+        if (query.timeTo) {
+            params.set("to", String(query.timeTo))
+        }
+
         params.set("limit", String(query.limit ?? DEFAULT_LIMIT))
         params.set("scan", String(query.scan ?? DEFAULT_SCAN))
-        params.set("facets", "1")
+        // The page never carries facets any more: they describe the buffer, and a
+        // read that counted them per page is what made the sidebar move while
+        // scrolling. They come from fetchFacets.
         params.set("order", query.descending === false ? "asc" : "desc")
         params.set("columns", "1")
 
@@ -185,6 +201,13 @@ export class HttpDataSource implements DataSource {
         const params = new URLSearchParams()
 
         params.set("scan", String(query.scan ?? DEFAULT_SCAN))
+
+        if (query.timeFrom) {
+            params.set("from", String(query.timeFrom))
+        }
+        if (query.timeTo) {
+            params.set("to", String(query.timeTo))
+        }
 
         if (query.query && query.query.trim().length > 0) {
             params.set("q", query.query)

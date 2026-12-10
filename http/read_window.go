@@ -1,6 +1,8 @@
 package http
 
 import (
+	"sort"
+
 	"github.com/logdyhq/logdy-core/models"
 )
 
@@ -34,6 +36,13 @@ type ReadWindowRequest struct {
 	// Filter decides whether a message is returned. It runs without the ring
 	// lock held, so evaluating a query cannot stall ingest.
 	Filter func(models.Message) (bool, error)
+	// FromTs and ToTs are the timestamps the caller wants (0: unbounded). They
+	// narrow the scan itself on a buffer whose timestamps are non-decreasing: the
+	// read then binary-searches the window instead of walking records it cannot
+	// match. The filter still runs, so a stale bound costs nothing but a re-check.
+	FromTs int64
+	ToTs   int64
+
 	// Facets, when set, is called for every record the filter matched so the read
 	// can count facets over the whole scanned window instead of only the page it
 	// returns. It is called whether or not the record fits in the page.
@@ -59,6 +68,43 @@ type ReadWindowResult struct {
 	FacetRecords int
 }
 
+// tsBoundsLocked returns the [lo, hi) slice of the ring whose timestamps fall in
+// the request's time window.
+//
+// Without a window, or on a buffer that is not sorted by time, it is the whole
+// ring: a backdated feed must behave exactly as it did before, only slower.
+func (c *ClientsStruct) tsBoundsLocked(req ReadWindowRequest) (int, int) {
+	size := c.ring.Len()
+
+	if (req.FromTs <= 0 && req.ToTs <= 0) || !c.tsSorted {
+		return 0, size
+	}
+
+	lo := 0
+	if req.FromTs > 0 {
+		lo = sort.Search(size, func(i int) bool {
+			msg, ok := c.ring.At(i)
+
+			return !ok || msg.Ts >= req.FromTs
+		})
+	}
+
+	hi := size
+	if req.ToTs > 0 {
+		hi = sort.Search(size, func(i int) bool {
+			msg, ok := c.ring.At(i)
+
+			return !ok || msg.Ts > req.ToTs
+		})
+	}
+
+	if hi < lo {
+		hi = lo
+	}
+
+	return lo, hi
+}
+
 // ReadWindow copies the records a request needs while holding the ring lock and
 // evaluates the filter afterwards. The copy is bounded by Scan (filtered reads)
 // or by the requested limit (plain reads), so a request costs what it returns
@@ -67,8 +113,11 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 	c.ringMu.RLock()
 
 	window := c.windowLocked()
-	size := window.Count
 	result := ReadWindowResult{Window: window}
+
+	// A time window narrows the scan itself when the buffer is time-sorted, so a
+	// five minute selection does not walk a day of records.
+	lo, hi := c.tsBoundsLocked(req)
 
 	bound := req.Limit
 	if req.Filter != nil || req.Facets != nil {
@@ -81,7 +130,13 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 	case req.After != nil:
 		result.Dropped = gapFor(*req.After, window)
 		from := c.indexOfFirstAfter(*req.After)
-		available := size - from
+		if from < lo {
+			from = lo
+		}
+		if from > hi {
+			from = hi
+		}
+		available := hi - from
 		take := available
 		if bound > 0 && take > bound {
 			take = bound
@@ -105,12 +160,12 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		}
 
 		from := idx - before
-		if from < 0 {
-			from = 0
+		if from < lo {
+			from = lo
 		}
 		to := idx + after + 1
-		if to > size {
-			to = size
+		if to > hi {
+			to = hi
 		}
 
 		items := c.ring.Slice(from, to)
@@ -127,13 +182,16 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 
 	case req.BeforeSeq != nil:
 		to := c.indexOfFirstAtOrAfter(*req.BeforeSeq)
-		examined := to
+		if to > hi {
+			to = hi
+		}
+		examined := to - lo
 		if req.Scan > 0 && examined > req.Scan {
 			examined = req.Scan
 		}
 		from := to - examined
-		if from < 0 {
-			from = 0
+		if from < lo {
+			from = lo
 		}
 		candidates := c.ring.Slice(from, to)
 		c.ringMu.RUnlock()
@@ -151,11 +209,11 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		}
 
 		if req.Filter == nil && req.Facets == nil {
-			from := size - tail
-			if from < 0 {
-				from = 0
+			from := hi - tail
+			if from < lo {
+				from = lo
 			}
-			items := c.ring.Slice(from, size)
+			items := c.ring.Slice(from, hi)
 			c.ringMu.RUnlock()
 
 			// The byte cap applies to tail reads as well: a page of very large
@@ -167,15 +225,15 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		// newest Scan records (not just the newest Limit ones, or a query for a
 		// rare line would come back empty while matches sit further back), then
 		// keep the newest matches and hand them back oldest first.
-		examined := size
+		examined := hi - lo
 		if req.Scan > 0 && examined > req.Scan {
 			examined = req.Scan
 		}
-		from := size - examined
-		if from < 0 {
-			from = 0
+		from := hi - examined
+		if from < lo {
+			from = lo
 		}
-		items := c.ring.Slice(from, size)
+		items := c.ring.Slice(from, hi)
 		c.ringMu.RUnlock()
 
 		return applyTailFilter(result, items, req)
@@ -191,19 +249,20 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, error) {
 	c.ringMu.RLock()
 	window := c.windowLocked()
-	size := window.Count
 	result := ReadWindowResult{Window: window}
 
-	examined := size
+	lo, hi := c.tsBoundsLocked(req)
+
+	examined := hi - lo
 	if req.Scan > 0 && examined > req.Scan {
 		examined = req.Scan
 	}
-	from := size - examined
-	if from < 0 {
-		from = 0
+	from := hi - examined
+	if from < lo {
+		from = lo
 	}
 
-	candidates := c.ring.Slice(from, size)
+	candidates := c.ring.Slice(from, hi)
 	c.ringMu.RUnlock()
 
 	items := make([]models.Message, 0, len(candidates))
