@@ -210,9 +210,12 @@ test.describe("the strip measures records, not time", () => {
         const stripBox = (await strip.boundingBox())!
         const bandBox = (await page.locator(".timeline-selection").boundingBox())!
 
-        // the thumb covers the same share of the window as the page does
-        const title = await strip.getAttribute("title")
-        const match = title!.match(/([\d,]+) of ~([\d,]+) records/)
+        // hover says exactly what is in the viewport
+        await page.mouse.move(stripBox.x + stripBox.width / 2, stripBox.y + stripBox.height / 2)
+        const label = await page.locator(".timeline-loaded-label").innerText()
+        expect(label).toContain("currently in viewport")
+
+        const match = label.match(/([\d,]+) of ~([\d,]+)/)
         expect(match).not.toBeNull()
 
         const pageShare = Number(match![1].replace(/,/g, "")) / Number(match![2].replace(/,/g, ""))

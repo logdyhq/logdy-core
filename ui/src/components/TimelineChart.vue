@@ -25,6 +25,8 @@ const props = defineProps<{
     loaded: { from: number, to: number } | null
     /** How many rows are on screen. */
     loadedCount: number
+    /** Where the page was placed in the window (ms); null means "at the newest". */
+    cursor: number | null
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
@@ -271,7 +273,11 @@ const loadedBand = computed(() => {
 
     const selectionWidth = current.to - current.from
     const share = Math.min(1, props.loadedCount / total)
-    const right = tsToFraction(Math.min(loaded.to, histogram.lastTs), histogram.firstTs, histogram.lastTs)
+
+    // The thumb marks where the user put the window, not where the rows happen to
+    // end: dragging it must leave it under the pointer while the table reloads.
+    const anchor = props.cursor !== null && props.cursor > 0 ? props.cursor : loaded.to
+    const right = tsToFraction(Math.min(anchor, histogram.lastTs), histogram.firstTs, histogram.lastTs)
 
     if (!Number.isFinite(right) || right <= current.from) {
         return null
@@ -280,6 +286,21 @@ const loadedBand = computed(() => {
     const left = Math.max(current.from, right - selectionWidth * share)
 
     return { left: left * 100, width: Math.max(0.4, (Math.min(right, current.to) - left) * 100) }
+})
+
+const stripHover = ref(false)
+const stripLabel = computed(() => {
+    if (!loadedBand.value || !props.histogram) {
+        return null
+    }
+
+    const total = selectionRecords.value
+    const share = total > 0 ? Math.round((props.loadedCount / total) * 100) : 0
+
+    return {
+        left: loadedBand.value.left + loadedBand.value.width / 2,
+        text: `currently in viewport · ${props.loadedCount.toLocaleString()} of ~${total.toLocaleString()} (${share}%)`,
+    }
 })
 
 // dragging the strip slides the page through the timeframe
@@ -448,8 +469,13 @@ const onBarLeave = () => {
 
         <div v-if="stripBand" class="timeline-loaded" :class="{ dragging: stripDrag !== null }"
             :style="{ left: stripBand.left + '%', width: stripBand.width + '%' }"
-            :title="`${loadedCount.toLocaleString()} of ~${selectionRecords.toLocaleString()} records in the window — drag to move through it`"
-            @pointerdown="startStripDrag"></div>
+            title="Drag to move the viewport through the window"
+            @pointerdown="startStripDrag" @pointerenter="stripHover = true" @pointerleave="stripHover = false"></div>
+
+        <div v-if="stripLabel && (stripHover || stripDrag !== null)" class="timeline-loaded-label"
+            :style="{ left: Math.min(92, Math.max(8, stripLabel.left)) + '%' }">
+            {{ stripLabel.text }}
+        </div>
 
         <template v-if="dragLabels">
             <div class="timeline-edge-label" :style="{ left: dragLabels.fromLeft + '%' }">{{ dragLabels.from }}</div>

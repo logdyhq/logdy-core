@@ -287,3 +287,21 @@ func TestRunReportsWriteErrors(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "cannot open output file")
 }
+
+func TestScheduleIsChronological(t *testing.T) {
+	g := newGenerator(11)
+	g.spread = 60 * 24 * time.Hour
+
+	schedule := g.schedule(500)
+
+	require.Len(t, schedule, 500)
+	for i := 1; i < len(schedule); i++ {
+		assert.False(t, schedule[i].Before(schedule[i-1]),
+			"line %d must not be older than line %d: a feed arrives in order", i, i-1)
+	}
+
+	// and the window is still populated: a quarter or so in the peaks, the rest spread
+	now := time.Now().UTC()
+	assert.True(t, schedule[0].After(now.Add(-61*24*time.Hour)))
+	assert.True(t, !schedule[len(schedule)-1].After(now))
+}

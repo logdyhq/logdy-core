@@ -16,6 +16,7 @@ import (
 	"math/rand"
 	"os"
 	"os/signal"
+	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -107,6 +108,25 @@ func (g *generator) timestampFor(index, total int) time.Time {
 	}
 
 	return start.Add(offset)
+}
+
+// schedule builds the timestamps of a backdated batch, in order.
+//
+// A generated feed has to look like a feed: line N must not be older than line
+// N-1, or the buffer's arrival order and the events' order disagree and every
+// view that assumes "newest rows are the newest events" shows a shuffled table.
+// The peaks are generated first, then sorted in with the baseline traffic, so the
+// incidents are contiguous busy stretches rather than scattered lines.
+func (g *generator) schedule(count int) []time.Time {
+	stamps := make([]time.Time, count)
+
+	for i := 0; i < count; i++ {
+		stamps[i] = g.timestampFor(i, count)
+	}
+
+	sort.Slice(stamps, func(a, b int) bool { return stamps[a].Before(stamps[b]) })
+
+	return stamps
 }
 
 func (g *generator) pick(values []string) string {
@@ -233,9 +253,10 @@ func parseSpread(raw string) (time.Duration, error) {
 }
 
 func writeLines(w io.Writer, g *generator, count int, format string, start int) (int, error) {
+	schedule := g.schedule(count)
+
 	for i := 0; i < count; i++ {
-		ts := g.timestampFor(start+i, start+count)
-		if _, err := fmt.Fprintln(w, g.lineAt(format, start+i, ts)); err != nil {
+		if _, err := fmt.Fprintln(w, g.lineAt(format, start+i, schedule[i])); err != nil {
 			return i, err
 		}
 	}
