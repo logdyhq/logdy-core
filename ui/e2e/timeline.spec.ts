@@ -16,8 +16,9 @@ test.describe("log timeline", () => {
         // the page holds 200 rows; the chart counts all 100 fixture records
         await expect(chart).toContainText(`${RECORDS} matching`)
 
+        // the bar count follows the chart width now; see the "bar count" block
         const bars = page.locator(".timeline-bar")
-        await expect(bars).toHaveCount(60)
+        expect(await bars.count()).toBeGreaterThan(60)
     })
 
     test("follows the query", async ({ page }) => {
@@ -74,5 +75,56 @@ test.describe("log timeline", () => {
 
         await expect(page.locator(".timeline-selection")).toHaveCount(0)
         await expect(page.locator(".timeframe-chip")).toContainText("All time")
+    })
+})
+
+test.describe("bar count", () => {
+    test("follows the width of the chart by default", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 0)
+
+        const width = (await page.locator(".timeline").boundingBox())!.width
+        const bars = await page.locator(".timeline-bar").count()
+
+        // ~8px per bar, so a wide window shows more detail than the old fixed 60
+        expect(bars).toBeGreaterThan(60)
+        expect(Math.abs(bars - Math.round(width / 8))).toBeLessThanOrEqual(2)
+        await expect(page.locator(".timeline-buckets")).toHaveValue("0")
+    })
+
+    test("can be pinned and the choice survives a reload", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 0)
+
+        const request = page.waitForRequest(url => {
+            if (!url.url().includes("/api/v1/histogram")) {
+                return false
+            }
+
+            return new URLSearchParams(url.url().split("?")[1]).get("buckets") === "120"
+        })
+
+        await page.locator(".timeline-buckets").selectOption("120")
+        await request
+        await expect(page.locator(".timeline-bar")).toHaveCount(120)
+
+        await page.reload()
+        await waitForRows(page, 0)
+
+        await expect(page.locator(".timeline-buckets")).toHaveValue("120")
+        await expect(page.locator(".timeline-bar")).toHaveCount(120)
+    })
+
+    test("auto restores the width driven count", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 0)
+
+        await page.locator(".timeline-buckets").selectOption("30")
+        await expect(page.locator(".timeline-bar")).toHaveCount(30)
+
+        await page.locator(".timeline-buckets").selectOption("0")
+
+        const auto = await page.locator(".timeline-bar").count()
+        expect(auto).toBeGreaterThan(30)
     })
 })

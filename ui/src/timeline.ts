@@ -59,3 +59,31 @@ export const bucketLabel = (index: number, firstTs: number, bucketMs: number): s
 
     return start.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit" })
 }
+
+/** How many bars a chart of this width can carry at a comfortable bar width. */
+export const BARS_PER_PIXEL = 1 / 8
+
+export const MIN_HISTOGRAM_BUCKETS = 16
+export const MAX_HISTOGRAM_BUCKETS = 300
+
+/**
+ * The number of bars to ask the backend for.
+ *
+ * By default it follows the width of the chart: a bar is ~8px wide, so a wide
+ * window shows the shape of the log and a narrow one does not turn into noise.
+ * An explicit choice (the control on the chart) wins, clamped to what is both
+ * readable and what the backend accepts.
+ */
+export const bucketsForWidth = (width: number, override = 0): number => {
+    if (override > 0) {
+        return Math.min(MAX_HISTOGRAM_BUCKETS, Math.max(MIN_HISTOGRAM_BUCKETS, Math.round(override)))
+    }
+
+    if (!Number.isFinite(width) || width <= 0) {
+        return MIN_HISTOGRAM_BUCKETS
+    }
+
+    const byWidth = Math.round(width * BARS_PER_PIXEL)
+
+    return Math.min(MAX_HISTOGRAM_BUCKETS, Math.max(MIN_HISTOGRAM_BUCKETS, byWidth))
+}
