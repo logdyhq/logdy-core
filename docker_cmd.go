@@ -18,6 +18,48 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// dockerDefaultLayout is the layout `logdy docker` brings: which container a line
+// came from, whether it is stdout or stderr, and the message itself, with both as
+// facets so two containers can be told apart in one click.
+var dockerDefaultLayout = []byte(`{
+  "name": "docker",
+  "settings": {
+    "maxMessages": 5000,
+    "leftColWidth": 280,
+    "drawerColWidth": 900,
+    "entriesOrder": "desc",
+    "middlewares": []
+  },
+  "columns": [
+    {
+      "id": "time",
+      "name": "Time",
+      "width": 110,
+      "handlerTsCode": "(line: Message): CellHandler => { const d = new Date(line.ts); return { text: d.toISOString().slice(11, 23) } }"
+    },
+    {
+      "id": "container",
+      "name": "Container",
+      "width": 170,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const origin = line.origin || {}; return { text: origin.container || origin.file || origin.port || '-' } }"
+    },
+    {
+      "id": "stream",
+      "name": "Stream",
+      "width": 80,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const stderr = line.log_type === 2; return { text: stderr ? 'stderr' : 'stdout', style: stderr ? { color: '#ff6b6b' } : {} } }"
+    },
+    {
+      "id": "message",
+      "name": "Message",
+      "width": 620,
+      "handlerTsCode": "(line: Message): CellHandler => { return { text: line.content || '-' } }"
+    }
+  ]
+}`)
+
 // dockerLister is the part of the docker source the terminal picker needs.
 type dockerLister interface {
 	List(ctx context.Context, all bool) ([]docker.Container, error)
@@ -70,6 +112,11 @@ func startDockerMode(cmd *cobra.Command, args []string, in io.Reader, out io.Wri
 	// The UI asks the server whether docker is available; the source is what
 	// makes it true, even before a single container is attached.
 	config.Docker = source
+
+	// Container logs arrive as raw JSON lines: without a layout the table would
+	// show one opaque column and the sidebar "No facets defined". This is only a
+	// default — a saved logdy.config.json replaces it.
+	config.DefaultLayout = dockerDefaultLayout
 
 	opts, err := dockerLogOptions(cmd)
 	if err != nil {

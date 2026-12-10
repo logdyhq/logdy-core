@@ -376,3 +376,36 @@ func TestPasswordProtectedEndpoints(t *testing.T) {
 	assert.True(t, init.AuthRequired)
 	assert.NotEmpty(t, client.id)
 }
+
+func TestHandleStatusSendsTheModesDefaultLayout(t *testing.T) {
+	dir := t.TempDir()
+	previous, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(previous) })
+
+	config := &Config{DefaultLayout: []byte(`{"name":"docker"}`)}
+
+	recorder := httptest.NewRecorder()
+	handleStatus(config, newHandlersFixture(t).clients)(recorder, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+
+	var init InitMessage
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &init))
+	assert.JSONEq(t, `{"name":"docker"}`, init.ConfigStr,
+		"a mode's layout is what the UI shows before the user saves one")
+}
+
+func TestHandleStatusPrefersTheUsersFileOverTheDefaultLayout(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "logdy.config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"name":"mine"}`), 0o644))
+
+	config := &Config{ConfigFilePath: path, DefaultLayout: []byte(`{"name":"docker"}`)}
+
+	recorder := httptest.NewRecorder()
+	handleStatus(config, newHandlersFixture(t).clients)(recorder, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+
+	var init InitMessage
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &init))
+	assert.JSONEq(t, `{"name":"mine"}`, init.ConfigStr)
+}

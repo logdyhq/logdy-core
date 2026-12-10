@@ -340,3 +340,18 @@ func TestMiddlewareThatThrowsLeavesTheMessageAlone(t *testing.T) {
 	assert.True(t, keep)
 	assert.Equal(t, msg.Content, out.Content)
 }
+
+func TestLineObjectExposesTheContainerOrigin(t *testing.T) {
+	code := `(line: Message): CellHandler => ({ text: [line.origin.container, line.origin.container_id].join("/") })`
+
+	set, err := Compile(layoutWith(column("from", "From", code, false)))
+	require.NoError(t, err)
+
+	msg := jsonMessage(`{"n":1}`)
+	msg.Origin = &models.MessageOrigin{Container: "api", ContainerId: "3f5c1a"}
+
+	cells, err := set.Evaluate(msg)
+	require.NoError(t, err)
+
+	assert.Equal(t, "api/3f5c1a", cells["from"].Text)
+}

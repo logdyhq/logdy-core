@@ -565,9 +565,11 @@ func lineObject(vm *goja.Runtime, msg models.Message) (*goja.Object, error) {
 
 	if msg.Origin != nil {
 		line["origin"] = map[string]any{
-			"file":       msg.Origin.File,
-			"port":       msg.Origin.Port,
-			"api_source": msg.Origin.ApiSource,
+			"file":         msg.Origin.File,
+			"port":         msg.Origin.Port,
+			"api_source":   msg.Origin.ApiSource,
+			"container":    msg.Origin.Container,
+			"container_id": msg.Origin.ContainerId,
 		}
 	}
 

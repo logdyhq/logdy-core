@@ -684,10 +684,14 @@ func queryObject(msg models.Message) (map[string]any, error) {
 	object["ts"] = msg.Ts
 
 	if msg.Origin != nil {
+		// The container fields are here so a query can tell two followed
+		// containers apart: `origin.container == "api"`.
 		object["origin"] = map[string]any{
-			"file":       msg.Origin.File,
-			"port":       msg.Origin.Port,
-			"api_source": msg.Origin.ApiSource,
+			"file":         msg.Origin.File,
+			"port":         msg.Origin.Port,
+			"api_source":   msg.Origin.ApiSource,
+			"container":    msg.Origin.Container,
+			"container_id": msg.Origin.ContainerId,
 		}
 	}
 

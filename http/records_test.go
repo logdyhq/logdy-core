@@ -761,3 +761,34 @@ func TestFacetCountsRejectBrokenTimeBounds(t *testing.T) {
 		assert.Equal(t, http.StatusBadRequest, recorder.Code, "params %v", params)
 	}
 }
+
+func TestQuerySeesWhichContainerALineCameFrom(t *testing.T) {
+	msg := Message{
+		Content:     `{"n":1}`,
+		JsonContent: []byte(`{"n":1}`),
+		IsJson:      true,
+		Ts:          1700000000000,
+		Origin: &MessageOrigin{
+			Container:   "api",
+			ContainerId: "3f5c1a",
+		},
+	}
+
+	matches := func(query string) bool {
+		t.Helper()
+
+		filter, err := buildQueryFilter(query)
+		require.NoError(t, err)
+		require.NotNil(t, filter)
+
+		ok, err := filter(msg)
+		require.NoError(t, err)
+
+		return ok
+	}
+
+	assert.True(t, matches(`origin.container == "api"`), "the container name is queryable")
+	assert.True(t, matches(`origin.container_id == "3f5c1a"`), "and so is its id")
+	assert.False(t, matches(`origin.container == "db"`))
+	assert.False(t, matches(`origin.container == ""`))
+}

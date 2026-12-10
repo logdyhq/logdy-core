@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -296,6 +297,30 @@ func TestStartDockerModeReadsPickedContainers(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NotNil(t, config.Docker)
+
+	// container logs arrive as raw JSON: the mode brings a layout so the table
+	// opens with columns and facets instead of one opaque column
+	require.NotEmpty(t, config.DefaultLayout)
+
+	var layout struct {
+		Columns []struct {
+			Name    string `json:"name"`
+			Faceted bool   `json:"faceted"`
+		} `json:"columns"`
+	}
+	require.NoError(t, json.Unmarshal(config.DefaultLayout, &layout))
+
+	names := make([]string, 0, len(layout.Columns))
+	faceted := 0
+	for _, column := range layout.Columns {
+		names = append(names, column.Name)
+		if column.Faceted {
+			faceted++
+		}
+	}
+	assert.Contains(t, names, "Container")
+	assert.Contains(t, names, "Message")
+	assert.GreaterOrEqual(t, faceted, 2, "the container and the stream are facets")
 
 	message := waitForDockerMessage(t)
 	assert.Equal(t, "hello from a container", message.Content)

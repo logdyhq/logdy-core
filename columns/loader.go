@@ -18,6 +18,13 @@ const DEFAULT_CONFIG_FILE = "logdy.config.json"
 // while Logdy is running.
 type Loader struct {
 	path string
+	// fallback is a layout used when no file is configured or the file is not
+	// there yet. `logdy docker` ships one so container logs arrive with columns
+	// and facets instead of a wall of raw JSON.
+	fallback     []byte
+	fallbackSet  *Set
+	fallbackErr  error
+	fallbackDone bool
 
 	mu       sync.Mutex
 	loaded   bool
@@ -41,6 +48,43 @@ func NewLoader(explicitPath string) *Loader {
 	return &Loader{path: path}
 }
 
+// SetFallback installs a layout for the case where no file is configured. A file
+// always wins: the fallback is what the process brings, not a replacement for the
+// user's own layout.
+func (l *Loader) SetFallback(body []byte) {
+	if l == nil || len(body) == 0 {
+		return
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	l.fallback = body
+	l.fallbackSet = nil
+	l.fallbackErr = nil
+	l.fallbackDone = false
+}
+
+// builtIn returns the fallback set, compiling it once.
+func (l *Loader) builtIn() *Set {
+	if l == nil || len(l.fallback) == 0 {
+		return nil
+	}
+
+	if l.fallbackDone {
+		return l.fallbackSet
+	}
+
+	l.fallbackDone = true
+	l.fallbackSet, l.fallbackErr = Compile(l.fallback)
+	if l.fallbackErr != nil {
+		utils.Logger.WithField("error", l.fallbackErr).Warn("Could not compile the built-in layout")
+		l.fallbackSet = nil
+	}
+
+	return l.fallbackSet
+}
+
 // Path is the layout file this loader reads, empty when there is none.
 func (l *Loader) Path() string {
 	if l == nil {
@@ -55,7 +99,7 @@ func (l *Loader) Path() string {
 // from request handlers only.
 func (l *Loader) Current() *Set {
 	if l == nil || l.path == "" {
-		return nil
+		return l.builtIn()
 	}
 
 	l.mu.Lock()
@@ -64,11 +108,11 @@ func (l *Loader) Current() *Set {
 	info, err := os.Stat(l.path)
 	if err != nil {
 		// The file disappeared: stop rendering columns rather than serving a
-		// stale definition.
+		// stale definition, and fall back to the built-in layout if there is one.
 		l.set = nil
 		l.loaded = false
 		l.lastErr = err
-		return nil
+		return l.builtIn()
 	}
 
 	if l.loaded && info.ModTime().Equal(l.modTime) && info.Size() == l.size {

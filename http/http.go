@@ -184,6 +184,10 @@ type Config struct {
 	// started with `logdy docker`. Nil means the docker API is disabled and the
 	// endpoints answer 503.
 	Docker DockerLogs
+	// DefaultLayout is the layout a mode brings with it, used when the user has
+	// no logdy.config.json. `logdy docker` ships one so container logs arrive with
+	// columns and facets instead of raw JSON.
+	DefaultLayout []byte
 
 	AppendToFile              string
 	AppendToFileRotateMaxSize string

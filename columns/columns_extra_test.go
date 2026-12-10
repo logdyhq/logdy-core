@@ -207,3 +207,55 @@ func TestNumberValue(t *testing.T) {
 	_, ok = numberValue("nope")
 	assert.False(t, ok)
 }
+
+func TestLoaderServesABuiltInLayoutWhenThereIsNoFile(t *testing.T) {
+	dir := t.TempDir()
+	previous, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(previous) })
+
+	loader := NewLoader("")
+	assert.Nil(t, loader.Current(), "without a fallback there is nothing to render")
+
+	loader.SetFallback(layoutWith(column("built-in", "Built in", `(line: Message): CellHandler => ({ text: "default" })`, true)))
+
+	set := loader.Current()
+	require.NotNil(t, set)
+
+	cells, err := set.Evaluate(jsonMessage(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "default", cells["built-in"].Text)
+	assert.True(t, set.HasFaceted(), "the built-in layout brings its facets with it")
+}
+
+func TestLoaderPrefersTheFileOverTheBuiltInLayout(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, DEFAULT_CONFIG_FILE)
+	require.NoError(t, os.WriteFile(path, layoutWith(
+		column("c", "C", `(line: Message): CellHandler => ({ text: "file" })`, false)), 0o644))
+
+	loader := NewLoader(path)
+	loader.SetFallback(layoutWith(column("c", "C", `(line: Message): CellHandler => ({ text: "built-in" })`, false)))
+
+	set := loader.Current()
+	require.NotNil(t, set)
+
+	cells, err := set.Evaluate(jsonMessage(`{}`))
+	require.NoError(t, err)
+	assert.Equal(t, "file", cells["c"].Text)
+}
+
+func TestLoaderIgnoresABrokenBuiltInLayout(t *testing.T) {
+	dir := t.TempDir()
+	previous, err := os.Getwd()
+	require.NoError(t, err)
+	require.NoError(t, os.Chdir(dir))
+	t.Cleanup(func() { _ = os.Chdir(previous) })
+
+	loader := NewLoader("")
+	// a handler that is not even valid TypeScript
+	loader.SetFallback([]byte(`{"columns":[{"name":"broken","handlerTsCode":"((("}]}`))
+
+	assert.Nil(t, loader.Current(), "a layout that does not compile must not take the UI down")
+}

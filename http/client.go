@@ -734,7 +734,10 @@ func InitializeClients(config Config) *ClientsStruct {
 	}
 
 	Clients = NewClientsWithBuffer(mainChan, config.MaxMessageCount, maxBytes)
-	Clients.SetColumnsLoader(columns.NewLoader(config.ConfigFilePath))
+
+	loader := columns.NewLoader(config.ConfigFilePath)
+	loader.SetFallback(config.DefaultLayout)
+	Clients.SetColumnsLoader(loader)
 
 	return Clients
 }

@@ -45,6 +45,12 @@ func handleStatus(config *Config, clients *ClientsStruct) func(w http.ResponseWr
 		utils.Logger.Debug("/api/status")
 
 		configStr := ""
+		// A mode can bring its own layout (docker does). The file always wins: this
+		// is what the UI shows when the user has not saved a layout yet.
+		if config.DefaultLayout != nil && (config.ConfigFilePath == "" || !utils.FileExists(config.ConfigFilePath)) {
+			configStr = string(config.DefaultLayout)
+		}
+
 		if config.ConfigFilePath != "" {
 			utils.Logger.WithFields(logrus.Fields{
 				"file": config.ConfigFilePath,
