@@ -207,7 +207,8 @@ const loadDemoMode = () => {
     () => store.layout.settings.correlationIdField,
     () => store.layout.settings.middlewares,
   )
-  demoSource.add(200, store.demoContent === 'json')
+  // two months of sample traffic, with a few incidents to look at
+  demoSource.seed(store.demoContent === 'json')
   store.setDataSource(demoSource)
 
   const numPerSec = 2

@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import type { Histogram } from "../data"
-import { barHeights, bucketLabel, dragToRange, tsToFraction } from "../timeline"
+import {
+    DragState,
+    TimelineSelection,
+    barHeights,
+    dragUpdate,
+    formatBucketRange,
+    hitTestSelection,
+    selectionToRange,
+    tsToFraction,
+} from "../timeline"
 
 const props = defineProps<{
     histogram: Histogram | null
@@ -21,7 +30,6 @@ const emit = defineEmits<{
 }>()
 
 const BUCKET_CHOICES = [0, 30, 60, 120, 250]
-
 const HEIGHT = 44
 
 const root = ref<HTMLElement>()
@@ -51,10 +59,6 @@ const onBucketChoice = (event: Event) => {
     emit("buckets", Number((event.target as HTMLSelectElement).value))
 }
 
-// a drag in progress, as fractions of the chart width
-const dragStart = ref<number | null>(null)
-const dragEnd = ref<number | null>(null)
-
 const scaled = computed(() => barHeights(props.histogram?.counts ?? [], HEIGHT))
 
 const hasData = computed(() => {
@@ -71,38 +75,38 @@ const barWidthPercent = computed(() => {
     return bars > 0 ? 100 / bars : 0
 })
 
-/** The committed timeframe drawn as a band, so the current selection is visible. */
-const selectionBand = computed(() => {
+/** The current timeframe as fractions of the chart, or null when unset. */
+const selection = computed<TimelineSelection | null>(() => {
     const histogram = props.histogram
 
-    // "no timeframe" is not a selection of the whole range: draw nothing
     if (!histogram || !hasData.value || (props.from <= 0 && props.to <= 0)) {
         return null
     }
 
-    const first = histogram.firstTs
-    const last = histogram.lastTs
+    const start = props.from > 0 ? props.from * 1000 : histogram.firstTs
+    const end = props.to > 0 ? props.to * 1000 : histogram.lastTs
 
-    const start = props.from > 0 ? props.from * 1000 : first
-    const end = props.to > 0 ? props.to * 1000 : last
+    const from = tsToFraction(start, histogram.firstTs, histogram.lastTs)
+    const to = tsToFraction(end, histogram.firstTs, histogram.lastTs)
 
-    const left = tsToFraction(start, first, last) * 100
-    const right = tsToFraction(end, first, last) * 100
-
-    return { left: Math.min(left, right), width: Math.max(0.5, Math.abs(right - left)) }
+    return { from: Math.min(from, to), to: Math.max(from, to) }
 })
 
-/** The band being dragged, before it is applied. */
-const dragBand = computed(() => {
-    if (dragStart.value === null || dragEnd.value === null) {
+const band = computed(() => {
+    const current = preview.value ?? selection.value
+    if (!current) {
         return null
     }
 
-    const left = Math.min(dragStart.value, dragEnd.value) * 100
-    const width = Math.abs(dragEnd.value - dragStart.value) * 100
-
-    return { left, width }
+    return {
+        left: Math.min(current.from, current.to) * 100,
+        width: Math.max(0.4, Math.abs(current.to - current.from) * 100),
+    }
 })
+
+// a drag in progress
+const drag = ref<DragState | null>(null)
+const preview = ref<TimelineSelection | null>(null)
 
 const fractionFor = (event: PointerEvent): number => {
     const box = root.value?.getBoundingClientRect()
@@ -118,66 +122,96 @@ const onPointerDown = (event: PointerEvent) => {
         return
     }
 
-    dragStart.value = fractionFor(event)
-    dragEnd.value = dragStart.value
+    const fraction = fractionFor(event)
+    const hit = hitTestSelection(fraction, selection.value, root.value?.getBoundingClientRect().width ?? 0)
+
+    // inside the band drags the whole window; the edges resize it
+    if (hit === "inside") {
+        drag.value = { mode: "move", anchor: fraction, initial: { ...selection.value! } }
+    } else if (hit === "resize-left" || hit === "resize-right") {
+        drag.value = { mode: hit, anchor: fraction, initial: { ...selection.value! } }
+    } else {
+        drag.value = { mode: "create", anchor: fraction, initial: { from: fraction, to: fraction } }
+    }
+
+    preview.value = drag.value.initial
     root.value?.setPointerCapture(event.pointerId)
 }
 
 const onPointerMove = (event: PointerEvent) => {
-    if (dragStart.value === null) {
+    if (!drag.value) {
         return
     }
 
-    dragEnd.value = fractionFor(event)
+    preview.value = dragUpdate(drag.value, fractionFor(event))
 }
 
 const onPointerUp = () => {
     const histogram = props.histogram
-    if (dragStart.value === null || dragEnd.value === null || !histogram) {
+    const state = drag.value
+    const result = preview.value
+
+    drag.value = null
+    preview.value = null
+
+    if (!histogram || !state || !result) {
         return
     }
-
-    const start = dragStart.value
-    const end = dragEnd.value
-
-    dragStart.value = null
-    dragEnd.value = null
 
     // a click is not a range: it would select a sliver nobody asked for
-    if (Math.abs(end - start) < 0.005) {
+    if (state.mode === "create" && Math.abs(result.to - result.from) < 0.005) {
         return
     }
 
-    emit("range", dragToRange(start, end, histogram.firstTs, histogram.lastTs))
+    emit("range", selectionToRange(result, histogram.firstTs, histogram.lastTs))
 }
 
-const titleFor = (index: number): string => {
+// Hovering a bar explains it: how many lines it holds and which time range it is.
+const hover = ref<{ index: number, count: number, range: string, left: number } | null>(null)
+
+const onBarEnter = (index: number) => {
     const histogram = props.histogram
     if (!histogram) {
-        return ""
+        return
     }
 
-    const count = histogram.counts[index] ?? 0
+    const center = ((index + 0.5) / histogram.counts.length) * 100
 
-    return `${bucketLabel(index, histogram.firstTs, histogram.bucketMs)} · ${count} ${count === 1 ? "line" : "lines"}`
+    hover.value = {
+        index,
+        count: histogram.counts[index] ?? 0,
+        range: formatBucketRange(index, histogram.firstTs, histogram.bucketMs),
+        // keep the tooltip inside the chart at both ends
+        left: Math.min(92, Math.max(8, center)),
+    }
+}
+
+const onBarLeave = () => {
+    hover.value = null
 }
 </script>
 
 <template>
-    <div class="timeline" ref="root" :class="{ dragging: dragStart !== null, empty: !hasData }" @pointerdown="onPointerDown"
-        @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp"
-        :title="hasData ? 'Drag across the chart to filter by time' : ''">
+    <div class="timeline" ref="root" :class="{ dragging: drag !== null, empty: !hasData }" @pointerdown="onPointerDown"
+        @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
         <div class="timeline-bars" v-if="hasData">
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
-                :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }" :title="titleFor(index)">
+                :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }"
+                @pointerenter="onBarEnter(index)" @pointerleave="onBarLeave">
             </div>
         </div>
 
-        <div v-if="selectionBand" class="timeline-selection"
-            :style="{ left: selectionBand.left + '%', width: selectionBand.width + '%' }"></div>
+        <div v-if="band" class="timeline-selection" :class="{ moving: drag?.mode === 'move' }"
+            :style="{ left: band.left + '%', width: band.width + '%' }">
+            <span class="timeline-handle left" :class="{ active: drag?.mode === 'resize-left' }"></span>
+            <span class="timeline-handle right" :class="{ active: drag?.mode === 'resize-right' }"></span>
+        </div>
 
-        <div v-if="dragBand" class="timeline-drag"
-            :style="{ left: dragBand.left + '%', width: dragBand.width + '%' }"></div>
+        <div class="timeline-hover" v-if="hover"
+            :style="{ left: hover.left + '%' }">
+            <strong>{{ hover.count.toLocaleString() }}</strong> {{ hover.count === 1 ? "line" : "lines" }}
+            <span class="timeline-hover-range">{{ hover.range }}</span>
+        </div>
 
         <div class="timeline-controls">
             <select class="timeline-buckets" :value="bucketOverride" @change="onBucketChoice"

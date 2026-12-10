@@ -23,41 +23,83 @@ export class DemoDataSource implements DataSource {
         private readonly middlewares: () => Middleware[],
     ) {}
 
-    /** Adds generated records, applying the layout middlewares like the process. */
+    /** Adds generated records at the current time, like a running process. */
     add(count: number, json: boolean) {
-        const middlewares = this.middlewares()
         const now = Date.now()
 
-        // A batch is backfilled over the recent past instead of all landing in the
-        // same millisecond: the timeline chart is about traffic over time, and a
-        // burst of 200 identical timestamps would make it a single spike.
-        const spacing = count > 1 ? 320 : 0
-
         for (let i = 0; i < count; i++) {
-            const data = generateData(json)
-            const ts = now - (count - 1 - i) * spacing
-
-            let message: Message = {
-                id: `demo-${this.seq}-${ts}`,
-                seq: this.seq++,
-                log_type: 1,
-                content: json ? JSON.stringify(data) : String(data),
-                json_content: json ? data : undefined,
-                is_json: json,
-                ts,
-            }
-
-            if (middlewares.length > 0) {
-                const applied = applyMiddlewares([message], middlewares, false)
-                if (applied.length === 0) {
-                    continue
-                }
-                message = applied[0]
-            }
-
-            this.messages.push(message)
+            this.push(generateData(json), json, now + i)
         }
 
+        this.trim()
+    }
+
+    /**
+     * Seeds the demo with two months of traffic and a few incidents.
+     *
+     * The timeline is the point of the demo: it needs a range wide enough to
+     * select from and shape enough to be worth looking at. Peaks are days or
+     * hours wide on purpose — a spike narrower than a bar is invisible.
+     */
+    seed(json: boolean) {
+        const now = Date.now()
+        const day = 24 * 60 * 60 * 1000
+        const records: { ts: number, data: unknown }[] = []
+
+        // baseline traffic: steady, a few lines an hour on average
+        for (let i = 0; i < 900; i++) {
+            records.push({ ts: now - day * 60 + Math.floor(Math.random() * day * 60), data: generateData(json) })
+        }
+
+        // incidents: a bad deploy, an outage, a retry storm, a busy morning
+        const peaks = [
+            { daysAgo: 53, hours: 6, count: 260 },
+            { daysAgo: 38, hours: 3, count: 180 },
+            { daysAgo: 22, hours: 10, count: 320 },
+            { daysAgo: 7, hours: 2, count: 150 },
+        ]
+
+        for (const peak of peaks) {
+            const start = now - day * peak.daysAgo
+
+            for (let i = 0; i < peak.count; i++) {
+                records.push({ ts: start + Math.floor(Math.random() * peak.hours * 3_600_000), data: generateData(json) })
+            }
+        }
+
+        records.sort((a, b) => a.ts - b.ts)
+        for (const record of records) {
+            this.push(record.data, json, record.ts)
+        }
+
+        this.trim()
+    }
+
+    /** Applies the layout middlewares and stores one record. */
+    private push(data: unknown, json: boolean, ts: number) {
+        let message: Message = {
+            id: `demo-${this.seq}-${ts}`,
+            seq: this.seq++,
+            log_type: 1,
+            content: json ? JSON.stringify(data) : String(data),
+            json_content: json ? data : undefined,
+            is_json: json,
+            ts,
+        }
+
+        const middlewares = this.middlewares()
+        if (middlewares.length > 0) {
+            const applied = applyMiddlewares([message], middlewares, false)
+            if (applied.length === 0) {
+                return
+            }
+            message = applied[0]
+        }
+
+        this.messages.push(message)
+    }
+
+    private trim() {
         if (this.messages.length > MAX_MESSAGES) {
             this.messages = this.messages.slice(this.messages.length - MAX_MESSAGES)
         }

@@ -90,3 +90,120 @@ export const bucketsForWidth = (width: number, override = 0): number => {
 
     return Math.min(MAX_HISTOGRAM_BUCKETS, Math.max(MIN_HISTOGRAM_BUCKETS, byWidth))
 }
+
+/** A selection on the chart, both ends as fractions of the chart width. */
+export type TimelineSelection = { from: number, to: number }
+
+export type DragMode = "create" | "move" | "resize-left" | "resize-right"
+
+export type DragState = {
+    mode: DragMode
+    /** Where the pointer went down, as a fraction. */
+    anchor: number
+    /** The selection when the drag started. */
+    initial: TimelineSelection
+}
+
+/**
+ * What a pointer down at `fraction` means for the current selection.
+ *
+ * The edges get a grab zone of `handleWidth` pixels, the rest of the band moves
+ * the whole window, and everywhere else starts a new selection.
+ */
+export const hitTestSelection = (
+    fraction: number,
+    selection: TimelineSelection | null,
+    chartWidth: number,
+    handleWidth = 10,
+): DragMode | "inside" | "outside" => {
+    if (!selection) {
+        return "outside"
+    }
+
+    const handle = chartWidth > 0 ? Math.max(0.004, handleWidth / chartWidth) : 0.01
+
+    if (Math.abs(fraction - selection.from) <= handle) {
+        return "resize-left"
+    }
+    if (Math.abs(fraction - selection.to) <= handle) {
+        return "resize-right"
+    }
+    if (fraction > selection.from && fraction < selection.to) {
+        return "inside"
+    }
+
+    return "outside"
+}
+
+/** Applies a pointer position to the drag in progress. */
+export const dragUpdate = (state: DragState, fraction: number): TimelineSelection => {
+    const x = Math.min(1, Math.max(0, fraction))
+
+    switch (state.mode) {
+        case "move": {
+            const width = state.initial.to - state.initial.from
+            const delta = x - state.anchor
+
+            // the window keeps its width and stops at the edges
+            let from = state.initial.from + delta
+            from = Math.min(1 - width, Math.max(0, from))
+
+            return { from, to: from + width }
+        }
+        case "resize-left": {
+            const to = state.initial.to
+            const from = Math.min(x, to - 0.005)
+
+            return { from: Math.max(0, from), to }
+        }
+        case "resize-right": {
+            const from = state.initial.from
+            const to = Math.max(x, from + 0.005)
+
+            return { from, to: Math.min(1, to) }
+        }
+        default: {
+            return { from: Math.min(state.anchor, x), to: Math.max(state.anchor, x) }
+        }
+    }
+}
+
+/** The drag started from `dragState`, as a timeframe in whole seconds. */
+export const selectionToRange = (
+    selection: TimelineSelection,
+    firstTs: number,
+    lastTs: number,
+): { from: number, to: number } => dragToRange(selection.from, selection.to, firstTs, lastTs)
+
+const two = (value: number): string => String(value).padStart(2, "0")
+
+/**
+ * The time range a bucket covers, formatted for the tooltip.
+ *
+ * The precision follows the bucket width: two months of data has day-wide
+ * buckets, a busy minute has second-wide ones, and the label should not pretend
+ * otherwise.
+ */
+export const formatBucketRange = (index: number, firstTs: number, bucketMs: number): string => {
+    const start = new Date(firstTs + index * bucketMs)
+    const end = new Date(firstTs + (index + 1) * bucketMs)
+
+    const day = (date: Date) => date.toLocaleDateString(undefined, { month: "short", day: "2-digit" })
+    const clock = (date: Date) => `${two(date.getHours())}:${two(date.getMinutes())}`
+    const clockWithSeconds = (date: Date) => `${clock(date)}:${two(date.getSeconds())}`
+
+    if (bucketMs >= 24 * 3600 * 1000) {
+        return `${day(start)} – ${day(end)}`
+    }
+
+    if (bucketMs >= 3600 * 1000) {
+        // hour-wide buckets: the day of the start is enough
+        return `${day(start)} ${clock(start)} – ${clock(end)}`
+    }
+
+    if (bucketMs >= 60 * 1000) {
+        return `${day(start)} ${clock(start)} – ${clock(end)}`
+    }
+
+    return `${day(start)} ${clockWithSeconds(start)} – ${clockWithSeconds(end)}`
+}

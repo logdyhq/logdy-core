@@ -468,13 +468,70 @@
     pointer-events: none;
   }
 
-  .timeline-drag {
+  .timeline-selection {
+    cursor: grab;
+
+    &.moving {
+      cursor: grabbing;
+    }
+  }
+
+  // the edges resize the window, the middle moves it
+  .timeline-handle {
     position: absolute;
-    top: 4px;
-    bottom: 4px;
-    background: color-mix(in srgb, #fff 16%, transparent);
-    border: 1px dashed #fff;
+    top: 0;
+    bottom: 0;
+    width: 9px;
+    cursor: ew-resize;
+
+    &.left {
+      left: -5px;
+    }
+
+    &.right {
+      right: -5px;
+    }
+
+    &::after {
+      content: "";
+      position: absolute;
+      top: 25%;
+      bottom: 25%;
+      left: 3px;
+      width: 3px;
+      border-radius: 2px;
+      background: #fff;
+      opacity: .5;
+    }
+
+    &.active::after,
+    &:hover::after {
+      opacity: 1;
+    }
+  }
+
+  .timeline-hover {
+    position: absolute;
+    top: 2px;
+    transform: translateX(-50%);
+    padding: 3px 7px;
+    border-radius: 5px;
+    background: rgba(12, 14, 18, .92);
+    border: 1px solid rgba(255, 255, 255, .16);
+    color: #e8eaed;
+    font-size: 10px;
+    white-space: nowrap;
     pointer-events: none;
+    z-index: 2;
+
+    strong {
+      color: #fff;
+    }
+
+    .timeline-hover-range {
+      margin-left: 6px;
+      color: #9aa0a6;
+    }
   }
 
   .timeline-controls {
