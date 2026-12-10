@@ -153,23 +153,31 @@ test.describe("window manipulation", () => {
         await page.mouse.up()
     }
 
-    test("dragging inside the band moves the window and keeps its width", async ({ page }) => {
+    test("dragging inside the band pans the window and keeps its width", async ({ page }) => {
         await page.goto("/?demo")
         await waitForRows(page, 0)
 
         await dragOn(page, 0.2, 0.4)
-        // a fresh selection zooms in; zoom back out to see the band as a window
-        await page.locator(".timeline-zoom-out").click()
-        await expect.poll(async () => (await band(page)).width).toBeLessThan(0.9)
 
         const created = await band(page)
+        const rangeBefore = await chartRange(page)
 
-        // grab the middle of the band and pull it right
-        await dragOn(page, 0.3, 0.5)
+        // grab the middle of the band and pull it right: the chart follows, so the
+        // window is loaded around the new position and lands back in the middle
+        await dragOn(page, 0.45, 0.65)
         const moved = await band(page)
+        const rangeAfter = await chartRange(page)
 
-        expect(moved.left).toBeGreaterThan(created.left + 0.1)
         expect(Math.abs(moved.width - created.width)).toBeLessThan(0.03)
+        expect(Math.abs(moved.left - created.left)).toBeLessThan(0.05)
+        expect(rangeAfter.from).toBeGreaterThan(rangeBefore.from)
+        expect(rangeAfter.to).toBeGreaterThan(rangeBefore.to)
+
+        // the span is preserved, up to the buffer's edge where the padding clamps
+        const before = rangeBefore.to - rangeBefore.from
+        const after = rangeAfter.to - rangeAfter.from
+        expect(after).toBeGreaterThan(before * 0.8)
+        expect(after).toBeLessThan(before * 1.2)
     })
 
     test("dragging an edge resizes the window and keeps the other edge", async ({ page }) => {
@@ -309,6 +317,15 @@ test.describe("drag affordances", () => {
     })
 })
 
+const chartRange = async (page: import("@playwright/test").Page) => {
+    const chart = page.locator(".timeline")
+
+    return {
+        from: Number(await chart.getAttribute("data-from-ts")),
+        to: Number(await chart.getAttribute("data-to-ts")),
+    }
+}
+
 test.describe("zoom to selection", () => {
     const dragOn = async (page: import("@playwright/test").Page, from: number, to: number) => {
         const chart = (await page.locator(".timeline").boundingBox())!
@@ -318,15 +335,6 @@ test.describe("zoom to selection", () => {
         await page.mouse.down()
         await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
         await page.mouse.up()
-    }
-
-    const chartRange = async (page: import("@playwright/test").Page) => {
-        const chart = page.locator(".timeline")
-
-        return {
-            from: Number(await chart.getAttribute("data-from-ts")),
-            to: Number(await chart.getAttribute("data-to-ts")),
-        }
     }
 
     const bandWidth = async (page: import("@playwright/test").Page) => {
@@ -344,10 +352,14 @@ test.describe("zoom to selection", () => {
 
         await dragOn(page, 0.2, 0.45)
 
-        // the chart now draws the selection: the band fills it and says "zoomed"
+        // the chart zooms adaptively: the selection keeps half the width so there
+        // is context to move it in, and it stays centred
         await expect(page.locator(".timeline-label")).toContainText("zoomed")
         await expect(page.locator(".timeline-zoom-out")).toBeVisible()
-        expect(await bandWidth(page)).toBeGreaterThan(0.95)
+
+        const width = await bandWidth(page)
+        expect(width).toBeGreaterThan(0.45)
+        expect(width).toBeLessThan(0.6)
 
         const after = await chartRange(page)
         expect(after.from).toBeGreaterThan(before.from)
@@ -361,12 +373,13 @@ test.describe("zoom to selection", () => {
         await dragOn(page, 0.2, 0.45)
         const first = await chartRange(page)
 
-        await dragOn(page, 0.3, 0.6)
+        // a new selection starts in the context area, not on the band (that would
+        // move it)
+        await dragOn(page, 0.05, 0.3)
         const second = await chartRange(page)
 
-        // the second selection is a slice of the first, not a move of it
-        expect(second.from).toBeGreaterThanOrEqual(first.from)
-        expect(second.to).toBeLessThanOrEqual(first.to)
+        // the second selection is a slice of the first, so the view is narrower.
+        // Near an edge it may reach past the previous frame: that data exists.
         expect(second.to - second.from).toBeLessThan(first.to - first.from)
     })
 
@@ -375,12 +388,21 @@ test.describe("zoom to selection", () => {
         await waitForRows(page, 0)
 
         await dragOn(page, 0.2, 0.45)
-        await dragOn(page, 0.3, 0.6)
+        const zoomed = await chartRange(page)
+
+        await dragOn(page, 0.05, 0.3)
+        const deeper = await chartRange(page)
+        expect(deeper.to - deeper.from).toBeLessThan(zoomed.to - zoomed.from)
 
         await page.locator(".timeline-zoom-out").click()
 
-        // one level back: the band is narrower than the view again
-        await expect.poll(() => bandWidth(page)).toBeLessThan(0.95)
+        // one level back: the charted range widens again
+        await expect.poll(async () => {
+            const range = await chartRange(page)
+
+            return range.to - range.from
+        }).toBeGreaterThan(deeper.to - deeper.from)
+
         await expect(page.locator(".timeline-label")).toContainText("zoomed")
     })
 

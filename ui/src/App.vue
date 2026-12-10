@@ -257,7 +257,7 @@ const clearSearchbar = () => {
  * A drag across the timeline selects a timeframe; the store also zooms the chart
  * into it, so the next drag drills deeper instead of drawing over two months.
  */
-const applyTimelineRange = (range: { from: number, to: number, zoom?: boolean }) => {
+const applyTimelineRange = (range: { from: number, to: number }) => {
   store.applyTimeframe(range)
 }
 

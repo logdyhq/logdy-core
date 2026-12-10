@@ -26,10 +26,10 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    // `zoom` is true for a new selection: the chart should follow it. Moving or
-    // resizing an existing window must not re-zoom, or the context it was drawn
-    // in disappears.
-    (e: "range", range: { from: number, to: number, zoom: boolean }): void
+    // Every change of the window is also a zoom decision: the chart re-centres
+    // around it, so panning loads the neighbouring time and dragging an edge
+    // outward zooms out.
+    (e: "range", range: { from: number, to: number }): void
     (e: "zoomout"): void
     /** The chart width, so the parent can ask for as many bars as fit. */
     (e: "width", width: number): void
@@ -181,10 +181,7 @@ const onPointerUp = () => {
         return
     }
 
-    emit("range", {
-        ...selectionToRange(result, histogram.firstTs, histogram.lastTs),
-        zoom: state.mode === "create",
-    })
+    emit("range", selectionToRange(result, histogram.firstTs, histogram.lastTs))
 }
 
 // While dragging, the two edges say which times they are on: the chart is a time
