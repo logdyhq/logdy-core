@@ -463,12 +463,46 @@
     top: 4px;
     // stop above the axis so the checkpoints stay readable
     bottom: 18px;
-    background: color-mix(in srgb, var(--info, #4c9aff) 32%, transparent);
+    background: color-mix(in srgb, var(--info, #4c9aff) 26%, transparent);
     border-left: 2px solid var(--info, #4c9aff);
     border-right: 2px solid var(--info, #4c9aff);
-    // the band is draggable: it has to receive hover for the cursor to show
-    pointer-events: auto;
+    // The band itself is transparent to the pointer: bars inside it keep their
+    // tooltips and a drag inside it draws a new selection. Only the handles and
+    // the grip are interactive.
+    pointer-events: none;
+  }
+
+  // the horizontal handle: grab it to slide the window
+  .timeline-grip {
+    position: absolute;
+    top: 3px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 34px;
+    height: 7px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, .55);
+    border: 1px solid rgba(0, 0, 0, .35);
     cursor: grab;
+    pointer-events: auto;
+
+    &::after {
+      content: "";
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 14px;
+      height: 1px;
+      transform: translate(-50%, -50%);
+      background: rgba(0, 0, 0, .45);
+      box-shadow: 0 -2px 0 rgba(0, 0, 0, .45), 0 2px 0 rgba(0, 0, 0, .45);
+    }
+  }
+
+  &.dragging .timeline-grip,
+  .timeline-selection.moving .timeline-grip {
+    cursor: grabbing;
+    background: #fff;
   }
 
   .timeline-selection.moving {

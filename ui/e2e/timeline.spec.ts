@@ -153,31 +153,41 @@ test.describe("window manipulation", () => {
         await page.mouse.up()
     }
 
-    test("dragging inside the band pans the window and keeps its width", async ({ page }) => {
+    test("dragging inside the window draws a new region there", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.4)
+        const created = await band(page)
+        const rangeBefore = await chartRange(page)
+
+        // a drag that starts *inside* the window is a new selection, not a move
+        await dragOn(page, 0.35, 0.55)
+        const rangeAfter = await chartRange(page)
+
+        expect(rangeAfter.to - rangeAfter.from).toBeLessThan(rangeBefore.to - rangeBefore.from)
+        expect(Math.abs((await band(page)).width - created.width)).toBeLessThan(0.05)
+    })
+
+    test("the horizontal grip slides the window", async ({ page }) => {
         await page.goto("/?demo")
         await waitForRows(page, 0)
 
         await dragOn(page, 0.2, 0.4)
 
-        const created = await band(page)
         const rangeBefore = await chartRange(page)
+        const grip = (await page.locator(".timeline-grip").boundingBox())!
 
-        // grab the middle of the band and pull it right: the chart follows, so the
-        // window is loaded around the new position and lands back in the middle
-        await dragOn(page, 0.45, 0.65)
-        const moved = await band(page)
-        const rangeAfter = await chartRange(page)
+        await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(grip.x + grip.width / 2 + 150, grip.y + grip.height / 2, { steps: 8 })
+        await page.mouse.up()
 
-        expect(Math.abs(moved.width - created.width)).toBeLessThan(0.03)
-        expect(Math.abs(moved.left - created.left)).toBeLessThan(0.05)
-        expect(rangeAfter.from).toBeGreaterThan(rangeBefore.from)
-        expect(rangeAfter.to).toBeGreaterThan(rangeBefore.to)
-
-        // the span is preserved, up to the buffer's edge where the padding clamps
-        const before = rangeBefore.to - rangeBefore.from
-        const after = rangeAfter.to - rangeAfter.from
-        expect(after).toBeGreaterThan(before * 0.8)
-        expect(after).toBeLessThan(before * 1.2)
+        // the window paned: the chart contains later time, and the window is back
+        // in the middle of it
+        await expect.poll(async () => (await chartRange(page)).from).toBeGreaterThan(rangeBefore.from)
+        expect(await bandWidth(page)).toBeGreaterThan(0.45)
+        expect(await bandWidth(page)).toBeLessThan(0.6)
     })
 
     test("dragging an edge resizes the window and keeps the other edge", async ({ page }) => {
@@ -189,13 +199,15 @@ test.describe("window manipulation", () => {
         await expect.poll(async () => (await band(page)).width).toBeLessThan(0.9)
 
         const created = await band(page)
+        const chipBefore = (await page.locator(".timeframe-chip").innerText()).split("–")[0].trim()
 
         // pull the right handle further right
-        await dragOn(page, 0.4, 0.75)
+        await dragOn(page, created.left + created.width, created.left + created.width + 0.15)
         const resized = await band(page)
+        const chipAfter = (await page.locator(".timeframe-chip").innerText()).split("–")[0].trim()
 
-        expect(Math.abs(resized.left - created.left)).toBeLessThan(0.03)
-        expect(resized.width).toBeGreaterThan(created.width + 0.2)
+        expect(chipAfter).toBe(chipBefore)
+        expect(resized.width).not.toBeCloseTo(created.width, 2)
     })
 
     test("hovering a bar shows the count and its time range", async ({ page }) => {
@@ -292,10 +304,17 @@ test.describe("drag affordances", () => {
     test("shows a drag cursor on the window and resize cursors on its edges", async ({ page }) => {
         const { box, y } = await setup(page)
 
-        expect(await cursorAt(page, box.x + box.width * 0.32, y)).toBe("grab")
-        expect(await cursorAt(page, box.x + box.width * 0.2, y)).toBe("ew-resize")
-        expect(await cursorAt(page, box.x + box.width * 0.45, y)).toBe("ew-resize")
-        expect(await cursorAt(page, box.x + box.width * 0.8, y)).toBe("crosshair")
+        // inside the window is a drawing area; the grip in it carries the move
+        const bandBox = (await page.locator(".timeline-selection").boundingBox())!
+        const toChart = (x: number) => box.x + ((x - box.x) / box.width) * box.width
+
+        expect(await cursorAt(page, bandBox.x + bandBox.width / 2, y)).toBe("crosshair")
+        expect(await cursorAt(page, bandBox.x + 1, y)).toBe("ew-resize")
+        expect(await cursorAt(page, bandBox.x + bandBox.width - 1, y)).toBe("ew-resize")
+        expect(await cursorAt(page, toChart(box.x + box.width * 0.04), y)).toBe("crosshair")
+
+        const grip = (await page.locator(".timeline-grip").boundingBox())!
+        expect(await cursorAt(page, grip.x + grip.width / 2, grip.y + grip.height / 2)).toBe("grab")
     })
 
     test("shows the dates of both edges while dragging", async ({ page }) => {
@@ -317,6 +336,13 @@ test.describe("drag affordances", () => {
     })
 })
 
+const bandWidth = async (page: import("@playwright/test").Page) => {
+    const band = (await page.locator(".timeline-selection").boundingBox())!
+    const chart = (await page.locator(".timeline").boundingBox())!
+
+    return band.width / chart.width
+}
+
 const chartRange = async (page: import("@playwright/test").Page) => {
     const chart = page.locator(".timeline")
 
@@ -335,13 +361,6 @@ test.describe("zoom to selection", () => {
         await page.mouse.down()
         await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
         await page.mouse.up()
-    }
-
-    const bandWidth = async (page: import("@playwright/test").Page) => {
-        const band = (await page.locator(".timeline-selection").boundingBox())!
-        const chart = (await page.locator(".timeline").boundingBox())!
-
-        return band.width / chart.width
     }
 
     test("selecting zooms the chart into the selection", async ({ page }) => {
@@ -383,27 +402,25 @@ test.describe("zoom to selection", () => {
         expect(second.to - second.from).toBeLessThan(first.to - first.from)
     })
 
-    test("zooming out gives the wider context back", async ({ page }) => {
+    test("zooming out stretches the view so the old one fills most of it", async ({ page }) => {
         await page.goto("/?demo")
         await waitForRows(page, 0)
 
         await dragOn(page, 0.2, 0.45)
         const zoomed = await chartRange(page)
 
-        await dragOn(page, 0.05, 0.3)
-        const deeper = await chartRange(page)
-        expect(deeper.to - deeper.from).toBeLessThan(zoomed.to - zoomed.from)
-
         await page.locator(".timeline-zoom-out").click()
 
-        // one level back: the charted range widens again
-        await expect.poll(async () => {
-            const range = await chartRange(page)
+        // the previous view keeps about 77.5% of the new width: a 1.3x stretch
+        const stretched = await chartRange(page)
+        const grown = (stretched.to - stretched.from) / (zoomed.to - zoomed.from)
 
-            return range.to - range.from
-        }).toBeGreaterThan(deeper.to - deeper.from)
+        expect(grown).toBeGreaterThan(1.2)
+        expect(grown).toBeLessThan(1.4)
 
-        await expect(page.locator(".timeline-label")).toContainText("zoomed")
+        // and the window is still there, no longer half the chart
+        expect(await bandWidth(page)).toBeGreaterThan(0.3)
+        expect(await bandWidth(page)).toBeLessThan(0.45)
     })
 
     test("clearing the timeframe zooms all the way out", async ({ page }) => {

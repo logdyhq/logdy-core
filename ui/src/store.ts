@@ -122,6 +122,9 @@ export const useMainStore = defineStore("main", () => {
     // padded zoom window is clamped to it, so zooming out stops at the data.
     const bufferRange = ref<{ from: number, to: number } | null>(null)
     // How many bars the chart asks for: 0 means "as many as fit the width".
+    /** On zoom out the previous view keeps this share of the new width. */
+    const ZOOM_OUT_RETAINED = 0.775
+
     const histogramBucketOverride = ref<number>(readBucketOverride())
     const histogramWidth = ref<number>(0)
     const loading = ref<boolean>(false)
@@ -297,9 +300,48 @@ export const useMainStore = defineStore("main", () => {
     }
 
     /** Steps the chart back out one zoom level, keeping the timeframe. */
+    /**
+     * Widens the view one step, like stretching the window with both edges out.
+     *
+     * The stretch goes to the point where the previous view would fill 77.5% of
+     * the chart: a gentle, repeatable step out, rather than a jump back to
+     * whatever the history happens to hold.
+     */
     const zoomOut = () => {
-        const previous = viewHistory.value.pop()
-        viewRange.value = previous ?? null
+        const view = viewRange.value
+        if (!view) {
+            return
+        }
+
+        const span = view.to - view.from
+        const centre = (view.from + view.to) / 2
+        const stretched = span / ZOOM_OUT_RETAINED
+
+        const bounds = bufferRange.value
+        if (bounds && (bounds.to - bounds.from) <= stretched) {
+            // the buffer is smaller than the stretched view: that is unzoomed
+            viewRange.value = null
+            void loadPage()
+            return
+        }
+
+        let from = centre - stretched / 2
+        let to = centre + stretched / 2
+
+        if (bounds) {
+            if (from < bounds.from) {
+                to += bounds.from - from
+                from = bounds.from
+            }
+            if (to > bounds.to) {
+                from -= to - bounds.to
+                to = bounds.to
+            }
+            from = Math.max(from, bounds.from)
+            to = Math.min(to, bounds.to)
+        }
+
+        viewRange.value = { from: Math.round(from), to: Math.round(to) }
 
         void loadPage()
     }
