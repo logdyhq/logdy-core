@@ -2,6 +2,7 @@ package modes
 
 import (
 	"testing"
+	"time"
 
 	"github.com/logdyhq/logdy-core/models"
 
@@ -60,4 +61,47 @@ func TestProduceMessageDetectsJsonAndOrigin(t *testing.T) {
 	assert.JSONEq(t, `{"level":"info"}`, string(msg.JsonContent))
 	require.NotNil(t, msg.Origin)
 	assert.Equal(t, "/var/log/app.log", msg.Origin.File)
+}
+
+func TestProduceMessageUsesTheTimestampFromTheLine(t *testing.T) {
+	ch := make(chan models.Message, 1)
+
+	// 2026-10-01T12:00:00Z
+	line := `{"level":"info","_logdy_ts":1790769600000}`
+	ProduceMessageStringTimestamped(ch, line, models.MessageTypeStdout, &models.MessageOrigin{}, time.Now())
+
+	msg := <-ch
+
+	assert.Equal(t, int64(1790769600000), msg.Ts)
+	assert.True(t, msg.IsJson)
+}
+
+func TestProduceMessageKeepsArrivalTimeForOtherLines(t *testing.T) {
+	for _, line := range []string{
+		`{"level":"info","ts":1790769600000}`,
+		`{"level":"info","_logdy_ts":"yesterday"}`,
+		`{"level":"info","_logdy_ts":0}`,
+		`{"level":"info","_logdy_ts":-5}`,
+		`plain text line`,
+	} {
+		ch := make(chan models.Message, 1)
+		arrival := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+
+		ProduceMessageStringTimestamped(ch, line, models.MessageTypeStdout, &models.MessageOrigin{}, arrival)
+
+		msg := <-ch
+		assert.Equal(t, arrival.UnixMilli(), msg.Ts, line)
+	}
+}
+
+func TestTimestampFieldIsExplicit(t *testing.T) {
+	// a normal log field named ts must not change the arrival time
+	line := `{"ts":123,"msg":"hello"}`
+	ch := make(chan models.Message, 1)
+	arrival := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+
+	ProduceMessageStringTimestamped(ch, line, models.MessageTypeStdout, &models.MessageOrigin{}, arrival)
+
+	msg := <-ch
+	assert.Equal(t, arrival.UnixMilli(), msg.Ts)
 }

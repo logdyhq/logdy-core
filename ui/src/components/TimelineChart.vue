@@ -7,6 +7,8 @@ import {
     barHeights,
     dragUpdate,
     formatBucketRange,
+    formatTimelineEdge,
+    fractionToTs,
     hitTestSelection,
     selectionToRange,
     tsToFraction,
@@ -166,6 +168,28 @@ const onPointerUp = () => {
     emit("range", selectionToRange(result, histogram.firstTs, histogram.lastTs))
 }
 
+// While dragging, the two edges say which times they are on: the chart is a time
+// picker, and a selection without dates is guesswork.
+const dragLabels = computed(() => {
+    const histogram = props.histogram
+    const current = preview.value
+
+    if (!histogram || !drag.value || !current) {
+        return null
+    }
+
+    const fromTs = fractionToTs(current.from, histogram.firstTs, histogram.lastTs)
+    const toTs = fractionToTs(current.to, histogram.firstTs, histogram.lastTs)
+    const span = Math.abs(toTs - fromTs)
+
+    return {
+        from: formatTimelineEdge(fromTs, span),
+        to: formatTimelineEdge(toTs, span),
+        fromLeft: Math.min(94, Math.max(6, current.from * 100)),
+        toLeft: Math.min(94, Math.max(6, current.to * 100)),
+    }
+})
+
 // Hovering a bar explains it: how many lines it holds and which time range it is.
 const hover = ref<{ index: number, count: number, range: string, left: number } | null>(null)
 
@@ -206,6 +230,11 @@ const onBarLeave = () => {
             <span class="timeline-handle left" :class="{ active: drag?.mode === 'resize-left' }"></span>
             <span class="timeline-handle right" :class="{ active: drag?.mode === 'resize-right' }"></span>
         </div>
+
+        <template v-if="dragLabels">
+            <div class="timeline-edge-label" :style="{ left: dragLabels.fromLeft + '%' }">{{ dragLabels.from }}</div>
+            <div class="timeline-edge-label" :style="{ left: dragLabels.toLeft + '%' }">{{ dragLabels.to }}</div>
+        </template>
 
         <div class="timeline-hover" v-if="hover"
             :style="{ left: hover.left + '%' }">

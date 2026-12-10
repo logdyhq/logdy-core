@@ -2,6 +2,8 @@ SHELL := /bin/bash
 BIN := bin/logdy
 PORT ?= 8123
 LINES ?= 100000
+# spread the generated lines over the past two months, with incidents
+SPREAD ?= 60d
 BUFFER_SIZE ?= 256M
 MAX_MESSAGES ?= 200000
 RATE ?= 3
@@ -14,7 +16,7 @@ help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 	@echo
-	@echo "  make dev PORT=9000 LINES=50000 RATE=10 BUFFER_SIZE=128M"
+	@echo "  make dev PORT=9000 LINES=50000 RATE=10 SPREAD=7d"
 
 setup: ## install Go modules and UI dependencies
 	go mod download
@@ -27,11 +29,11 @@ build: ## build the logdy binary into bin/logdy
 	go build -o $(BIN) .
 
 dev: ## build everything, generate logs and serve the UI locally
-	@PORT=$(PORT) LINES=$(LINES) RATE=$(RATE) BUFFER_SIZE=$(BUFFER_SIZE) MAX_MESSAGES=$(MAX_MESSAGES) ./scripts/dev.sh
+	@PORT=$(PORT) LINES=$(LINES) RATE=$(RATE) SPREAD=$(SPREAD) BUFFER_SIZE=$(BUFFER_SIZE) MAX_MESSAGES=$(MAX_MESSAGES) ./scripts/dev.sh
 
 logs: ## write a random log file to .dev/app.log
 	@mkdir -p .dev
-	go run ./tools/genlogs -out .dev/app.log -lines $(LINES)
+	go run ./tools/genlogs -out .dev/app.log -lines $(LINES) -spread $(SPREAD)
 
 demo: build ## run the built-in demo mode (random data, no file needed)
 	@$(BIN) demo

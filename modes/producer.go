@@ -16,10 +16,43 @@ import (
 var FallthroughGlobal = false
 var DisableANSICodeStripping = false
 
+// TimestampField is the optional JSON field a line can carry to say when the
+// event happened, in milliseconds since the epoch.
+//
+// The process stamps every record with its arrival time, which is right for live
+// logs and wrong for generated or replayed ones: a seeded dev dataset has to look
+// like the past two months, not like the moment it was read. The name is explicit
+// so an ordinary log field called "ts" is never mistaken for it.
+const TimestampField = "_logdy_ts"
+
+// tsFromLine returns the timestamp a line asks for, if it carries one.
+func tsFromLine(line string) (time.Time, bool) {
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(line), &payload); err != nil {
+		return time.Time{}, false
+	}
+
+	raw, ok := payload[TimestampField]
+	if !ok {
+		return time.Time{}, false
+	}
+
+	var millis int64
+	if err := json.Unmarshal(raw, &millis); err != nil || millis <= 0 {
+		return time.Time{}, false
+	}
+
+	return time.UnixMilli(millis), true
+}
+
 func ProduceMessageStringTimestamped(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time) {
 
 	if !DisableANSICodeStripping {
 		line = utils.StripAnsi(line)
+	}
+
+	if fromLine, ok := tsFromLine(line); ok {
+		ts = fromLine
 	}
 
 	validJson := fastjson.Validate(line)
