@@ -5,7 +5,7 @@ import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
-import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_LIMIT, DEFAULT_SCAN } from "./data";
+import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN } from "./data";
 import { bucketsForWidth } from "./timeline";
 import { buildRowContent } from "./rows";
 import moment from "moment";
@@ -72,6 +72,25 @@ export const useMainStore = defineStore("main", () => {
     const breserQueryError = ref<string>("")
     const breserEvalError = ref<string>("")
     const datepicker = ref<{ from: number, to: number }>({ from: 0, to: 0 })
+
+    // How many records a page holds, and how far into the timeframe it sits. The
+    // table is a window over the buffer, so both are part of the question it asks.
+    const PAGE_SIZE_KEY = "logdy.pageSize"
+    const PAGE_SIZES = [200, 500, 1000, 2000, 5000] as const
+
+    const readPageSize = (): number => {
+        try {
+            const raw = window.localStorage.getItem(PAGE_SIZE_KEY)
+            const parsed = raw ? Number(raw) : 0
+
+            return PAGE_SIZES.includes(parsed as (typeof PAGE_SIZES)[number]) ? parsed : 500
+        } catch {
+            return 500
+        }
+    }
+
+    const pageSize = ref<number>(readPageSize())
+    const loadCursor = ref<number | null>(null)
 
     const confirmMsg = ref<string>("");
     const confirmShow = ref<boolean>(false);
@@ -213,6 +232,12 @@ export const useMainStore = defineStore("main", () => {
             terms.push(`ts <= ${datepicker.value.to * 1000}`)
         }
 
+        // The loaded window is a slice of the timeframe: a cursor says how far into
+        // it the page has been moved. Without it the page is the newest records.
+        if (loadCursor.value !== null && loadCursor.value > 0) {
+            terms.push(`ts <= ${Math.round(loadCursor.value)}`)
+        }
+
         return terms
     })
 
@@ -253,6 +278,8 @@ export const useMainStore = defineStore("main", () => {
      * dragging an edge outward zooms out, picking a smaller slice zooms in.
      */
     const applyTimeframe = (range: { from: number, to: number }) => {
+        loadCursor.value = null
+
         if (range.from <= 0 && range.to <= 0) {
             viewHistory.value = []
             viewRange.value = null
@@ -350,6 +377,7 @@ export const useMainStore = defineStore("main", () => {
         viewHistory.value = []
         viewRange.value = null
         datepicker.value = { from: 0, to: 0 }
+        loadCursor.value = null
     }
 
     const zoomedIn = computed(() => {
@@ -698,6 +726,27 @@ export const useMainStore = defineStore("main", () => {
         return Math.max(...items.map(item => item.seq ?? 0))
     })
 
+    /** The time span the rows on screen actually cover, in milliseconds. */
+    const loadedWindow = computed<{ from: number, to: number } | null>(() => {
+        const items = page.value?.items ?? []
+        if (items.length === 0) {
+            return null
+        }
+
+        let from = Number.POSITIVE_INFINITY
+        let to = Number.NEGATIVE_INFINITY
+
+        for (const item of items) {
+            if (!item.ts) {
+                continue
+            }
+            from = Math.min(from, item.ts)
+            to = Math.max(to, item.ts)
+        }
+
+        return Number.isFinite(from) ? { from, to } : null
+    })
+
     const oldestSeq = computed(() => {
         const items = page.value?.items ?? []
         if (items.length === 0) {
@@ -725,7 +774,7 @@ export const useMainStore = defineStore("main", () => {
         const query: RecordsQuery = {
             query: effectiveQuery.value,
             facets: selectedFacetValues(),
-            limit: DEFAULT_LIMIT,
+            limit: pageSize.value,
             scan: DEFAULT_SCAN,
             descending: true,
         }
@@ -874,6 +923,55 @@ export const useMainStore = defineStore("main", () => {
         }
     }
 
+    /** Moves the page to the newest `pageSize` records below `cursorMs`. */
+    const loadWindow = async (cursorMs: number | null) => {
+        const end = datepicker.value.to > 0 ? datepicker.value.to * 1000 : null
+        const start = datepicker.value.from > 0 ? datepicker.value.from * 1000 : null
+
+        let next = cursorMs
+        if (next !== null && end !== null) {
+            next = Math.min(next, end)
+        }
+        if (next !== null && start !== null) {
+            next = Math.max(next, start + 1)
+        }
+
+        // past the end of the timeframe means "nothing to slide: show the newest"
+        if (next !== null && end !== null && next >= end - 1) {
+            next = null
+        }
+
+        loadCursor.value = next
+
+        if (next !== null) {
+            // a window inside the timeframe is not following the process
+            following.value = false
+        }
+
+        await loadPage("replace")
+    }
+
+    /** Forgets the window position: the next read starts at the newest records. */
+    const resetWindow = () => {
+        loadCursor.value = null
+    }
+
+    const setPageSize = (size: number) => {
+        if (!PAGE_SIZES.includes(size as (typeof PAGE_SIZES)[number])) {
+            return
+        }
+
+        pageSize.value = size
+
+        try {
+            window.localStorage.setItem(PAGE_SIZE_KEY, String(size))
+        } catch {
+            // a private window without storage still works, it just forgets
+        }
+
+        void loadPage("replace")
+    }
+
     const loadOlder = async () => {
         await loadPage("older")
     }
@@ -999,6 +1097,13 @@ export const useMainStore = defineStore("main", () => {
         setDataSource,
         loadPage,
         loadOlder,
+        loadWindow,
+        resetWindow,
+        setPageSize,
+        pageSize,
+        PAGE_SIZES,
+        loadedWindow,
+        loadCursor,
         loadNewer,
         hasNewer,
         newerAvailable,

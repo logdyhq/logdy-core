@@ -302,8 +302,8 @@ onMounted(async () => {
   })
 
   // a new query or a facet selection is a new window, not a local filter
-  watch(() => store.searchbar, () => { void store.loadPage() })
-  watch(() => store.facetSelectionSignature, () => { void store.loadPage() })
+  watch(() => store.searchbar, () => { store.resetWindow(); void store.loadPage() })
+  watch(() => store.facetSelectionSignature, () => { store.resetWindow(); void store.loadPage() })
 })
 
 const postAuth = () => {
@@ -338,6 +338,10 @@ const initWs = async (): Promise<boolean> => {
 const reorderColumns = (colId: string, diff: number) => {
   store.layout.move(colId, diff)
   void render()
+}
+
+const changePageSize = (event: Event) => {
+  store.setPageSize(Number((event.target as HTMLSelectElement).value))
 }
 
 const stickToBottom = () => {
@@ -419,8 +423,9 @@ const updateSampleLine = () => {
       </div>
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
-      :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" @range="applyTimelineRange"
-      @zoomout="store.zoomOut" @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
+      :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :loaded="store.loadedWindow"
+      @range="applyTimelineRange" @zoomout="store.zoomOut" @window="store.loadWindow"
+      @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">
         <div class="left-col" :style="{ width: store.layout.settings.leftColWidth + 'px' }"
@@ -432,6 +437,14 @@ const updateSampleLine = () => {
           <template v-if="!leftColHidden">
             <div class="counter">
               <span class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
+              <br />
+              <label class="page-size" title="How many records a page holds">
+                loaded
+                <select :value="store.pageSize" @change="changePageSize">
+                  <option v-for="size in store.PAGE_SIZES" :key="size" :value="size">{{ size.toLocaleString() }}</option>
+                </select>
+                records
+              </label>
               <br />
               <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
                 messages</button>

@@ -75,13 +75,13 @@ test.describe("paging the window", () => {
     /** Opens the demo with the stream stopped, so the dataset holds still. */
     const openDemo = async (page: import("@playwright/test").Page) => {
         await page.goto("/?demo")
-        await waitForRows(page, 200)
+        await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
     }
 
     test("says what the read cost instead of how much was kept", async ({ page }) => {
         await page.goto("/?demo")
-        await waitForRows(page, 200)
+        await waitForRows(page, 500)
 
         const label = await page.innerText(".scan-status")
 
@@ -96,14 +96,14 @@ test.describe("paging the window", () => {
 
         await page.locator(".load-more.bottom").click()
 
-        await expect.poll(() => rowCount(page)).toBe(400)
+        await expect.poll(() => rowCount(page)).toBe(1000)
     })
 
     test("load newer brings the window back towards now", async ({ page }) => {
         await openDemo(page)
 
         await page.locator(".load-more.bottom").click()
-        await expect.poll(() => rowCount(page)).toBe(400)
+        await expect.poll(() => rowCount(page)).toBe(1000)
 
         // new records arrive while the user is looking at older ones
         await page.getByRole("button", { name: "Add 100 messages" }).click()
@@ -114,5 +114,77 @@ test.describe("paging the window", () => {
 
         // the rows only ever grow: newer ones are added, none are dropped
         await expect.poll(() => rowCount(page)).toBeGreaterThan(before)
+    })
+})
+
+test.describe("the visible window", () => {
+    /** Opens the demo with the stream stopped, so the dataset holds still. */
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    const selectWide = async (page: import("@playwright/test").Page) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.42
+
+        await page.mouse.move(chart.x + chart.width * 0.1, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * 0.7, y, { steps: 8 })
+        await page.mouse.up()
+    }
+
+    test("marks the part of the window the table is showing", async ({ page }) => {
+        await openDemo(page)
+
+        // nothing selected: the whole chart is the window, nothing to mark
+        await expect(page.locator(".timeline-loaded")).toHaveCount(0)
+
+        await selectWide(page)
+
+        const strip = page.locator(".timeline-loaded")
+        await expect(strip).toHaveCount(1)
+
+        // it sits inside the selection, and it is narrower than it
+        const stripBox = (await strip.boundingBox())!
+        const bandBox = (await page.locator(".timeline-selection").boundingBox())!
+
+        expect(stripBox.width).toBeLessThan(bandBox.width)
+        expect(stripBox.x).toBeGreaterThanOrEqual(bandBox.x - 1)
+        expect(stripBox.x + stripBox.width).toBeLessThanOrEqual(bandBox.x + bandBox.width + 1)
+    })
+
+    test("dragging the strip walks the page back through the window", async ({ page }) => {
+        await openDemo(page)
+        await selectWide(page)
+
+        const strip = (await page.locator(".timeline-loaded").boundingBox())!
+        const firstRow = await page.locator("tr.row").first().innerText()
+
+        await page.mouse.move(strip.x + strip.width / 2, strip.y + strip.height / 2)
+        await page.mouse.down()
+        await page.mouse.move(strip.x + strip.width / 2 - 180, strip.y + strip.height / 2, { steps: 8 })
+        await page.mouse.up()
+
+        // a different page of records, from earlier in the window
+        await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
+
+        const moved = (await page.locator(".timeline-loaded").boundingBox())!
+        expect(moved.x).toBeLessThan(strip.x)
+    })
+
+    test("the page size is a setting", async ({ page }) => {
+        await openDemo(page)
+
+        await expect(page.locator("tr.row")).toHaveCount(500)
+
+        await page.locator(".page-size select").selectOption("1000")
+        await expect.poll(() => rowCount(page)).toBe(1000)
+
+        // and it survives a reload
+        await page.reload()
+        await expect(page.locator(".page-size select")).toHaveValue("1000")
+        await expect.poll(() => rowCount(page)).toBe(1000)
     })
 })
