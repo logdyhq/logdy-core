@@ -295,10 +295,8 @@ onMounted(async () => {
       store.stickedToBottom = true
     }
 
-    // reaching the top asks the process for the window before this one
-    if (table.value && table.value.scrollTop <= 8 && !store.loading) {
-      void store.loadOlder()
-    }
+    // Paging is explicit: the load heads at both ends of the window ask for the
+    // records beyond it, so a scroll never silently replaces what is on screen.
   })
 
   // a new query or a facet selection is a new window, not a local filter
@@ -431,7 +429,7 @@ const updateSampleLine = () => {
           </div>
           <template v-if="!leftColHidden">
             <div class="counter">
-              <span>{{ store.displayRows.length }} shown · {{ store.page?.scanned ?? 0 }} scanned</span>
+              <span class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
               <br />
               <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
                 messages</button>
@@ -478,6 +476,9 @@ const updateSampleLine = () => {
           </template>
         </div>
         <template v-else>
+          <div class="load-more top" v-if="store.hasNewer" @click="store.loadNewer()">
+            ▲ load newer
+          </div>
           <div class="btn stick" @click="stickToBottom" :class="{ sticked: store.stickedToBottom }">
             <template v-if="!store.stickedToBottom">Stick to bottom</template>
             <template v-else>Sticked</template>
@@ -534,6 +535,9 @@ const updateSampleLine = () => {
               </td>
             </tr>
           </table>
+          <div class="load-more bottom" v-if="store.hasOlder" @click="store.loadOlder()">
+            ▼ load older
+          </div>
         </template>
       </div>
       <div class="drawer-col">

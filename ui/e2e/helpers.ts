@@ -8,20 +8,22 @@ export const waitForRows = async (page: Page, expected: number) => {
     }
 }
 
-/** The number of rows the UI is currently showing. */
+/** The number of rows the UI is currently showing (as rendered). */
 export const rowCount = async (page: Page): Promise<number> => {
-    const text = await page.innerText("body")
-    const match = text.match(/([\d,]+) shown/)
-
-    return match ? Number(match[1].replace(/,/g, "")) : -1
+    return page.locator(".table tr.row").count()
 }
 
 /** How many records the backend examined for the current window. */
 export const scannedCount = async (page: Page): Promise<number> => {
-    const text = await page.innerText("body")
-    const match = text.match(/([\d,]+) scanned/)
+    const text = await page.innerText(".scan-status")
+    const match = text.match(/scanned ([\d,]+)/)
 
     return match ? Number(match[1].replace(/,/g, "")) : -1
+}
+
+/** The scan summary line: "scanned N in X s". */
+export const scanLabel = async (page: Page): Promise<string> => {
+    return page.innerText(".scan-status")
 }
 
 /** Types a query into the search bar and presses Enter, like a user would. */

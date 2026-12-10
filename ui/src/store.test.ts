@@ -369,3 +369,51 @@ describe("zooming the timeline", () => {
         expect(store.viewRange).toBeNull()
     })
 })
+
+describe("paging the window", () => {
+    it("loads newer records and puts them on top", async () => {
+        const older = { ...page(), items: [message(2), message(1)], hasMoreAfter: true }
+        const newerPage = { ...page(), items: [message(5), message(4)], hasMoreBefore: true, hasMoreAfter: false }
+
+        const { source } = fakeSource(async query => (query.afterSeq ? newerPage : older))
+        store.setDataSource(source)
+        await store.loadPage()
+
+        expect(store.hasNewer).toBe(true)
+        expect(store.hasOlder).toBe(true)
+
+        await store.loadNewer()
+
+        expect(store.displayRows.map(row => row.msg.seq)).toEqual([5, 4, 2, 1])
+        expect(store.hasNewer).toBe(false)
+    })
+
+    it("does not load newer when the window already reaches the newest records", async () => {
+        const { source, calls } = fakeSource(async () => page({ hasMoreAfter: false }))
+        store.setDataSource(source)
+        await store.loadPage()
+
+        await store.loadNewer()
+
+        // no request: there is nothing after the newest record on screen
+        expect(calls.length).toBe(1)
+    })
+
+    it("reports what the read cost", async () => {
+        const { source } = fakeSource(async () => page({ scanned: 103344, elapsedMs: 120 }))
+        store.setDataSource(source)
+
+        await store.loadPage()
+
+        expect(store.scanLabel).toBe("scanned 103,344 in 0.12 s")
+    })
+
+    it("reports a read too fast to time", async () => {
+        const { source } = fakeSource(async () => page({ scanned: 34, elapsedMs: 0 }))
+        store.setDataSource(source)
+
+        await store.loadPage()
+
+        expect(store.scanLabel).toBe("scanned 34 in <0.01 s")
+    })
+})

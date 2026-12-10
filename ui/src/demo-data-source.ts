@@ -187,6 +187,8 @@ export class DemoDataSource implements DataSource {
     }
 
     async fetchPage(query: RecordsQuery): Promise<RecordsPage> {
+        const startedAt = performance.now()
+
         if (!this.initialised) {
             const { BreserInit } = await import("./breser")
             await BreserInit()
@@ -249,6 +251,12 @@ export class DemoDataSource implements DataSource {
             items = items.filter(message => (message.seq ?? 0) < query.beforeSeq!)
         }
 
+        if (query.afterSeq !== undefined && query.afterSeq > 0) {
+            // forward paging keeps the oldest records after the cursor
+            items = items.filter(message => (message.seq ?? 0) > query.afterSeq!)
+            items = items.reverse()
+        }
+
         const scan = query.scan && query.scan > 0 ? query.scan : items.length
         items = items.slice(0, scan)
 
@@ -272,8 +280,9 @@ export class DemoDataSource implements DataSource {
             firstSeq,
             lastSeq,
             hasMoreBefore: page.length > 0 && (page[page.length - 1].seq ?? 0) > firstSeq,
-            hasMoreAfter: false,
+            hasMoreAfter: page.length > 0 && (page[0].seq ?? 0) < lastSeq,
             scanned: candidates.length,
+            elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
             truncated: page.length < items.length,
         }
     }

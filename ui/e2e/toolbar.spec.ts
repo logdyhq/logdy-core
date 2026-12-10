@@ -70,3 +70,44 @@ test.describe("toolbar", () => {
         await expect(page.locator(".facet-item", { hasText: "Marked" })).toHaveCount(0)
     })
 })
+
+test.describe("paging the window", () => {
+    test("says what the read cost instead of how much was kept", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 200)
+
+        const label = await page.innerText(".scan-status")
+
+        expect(label).toMatch(/^scanned [\d,]+ in (<0\.01 s|\d+\.\d{2} s)$/)
+        expect(label).not.toContain("shown")
+    })
+
+    test("load older appends the window before this one", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 200)
+
+        await expect(page.locator(".load-more.bottom")).toBeVisible()
+        await expect(page.locator(".load-more.top")).toHaveCount(0)
+
+        await page.locator(".load-more.bottom").click()
+
+        await expect.poll(() => rowCount(page)).toBe(400)
+        // and now there is something newer than what is on screen
+        await expect(page.locator(".load-more.top")).toBeVisible()
+    })
+
+    test("load newer brings the window back towards now", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 200)
+
+        await page.locator(".load-more.bottom").click()
+        await expect.poll(() => rowCount(page)).toBe(400)
+
+        await page.locator(".load-more.top").click()
+
+        // the head disappears once the window reaches the newest records, and the
+        // rows only ever grow: newer ones are added, none are dropped
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(400)
+        await expect(page.locator(".load-more.top")).toHaveCount(0)
+    })
+})

@@ -664,3 +664,38 @@
     pointer-events: none;
   }
 }
+
+.scan-status {
+  font-variant-numeric: tabular-nums;
+  opacity: .75;
+}
+
+// the paging affordance at both ends of the window
+.load-more {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  width: 100%;
+  padding: 3px 0;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: .02em;
+  color: var(--info, #4c9aff);
+  background: color-mix(in srgb, var(--hl-bg) 88%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--info, #4c9aff) 30%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--info, #4c9aff) 30%, transparent);
+  cursor: pointer;
+  user-select: none;
+
+  &:hover {
+    background: color-mix(in srgb, var(--info, #4c9aff) 18%, var(--hl-bg));
+  }
+
+  &.top {
+    top: 0;
+  }
+
+  &.bottom {
+    bottom: 0;
+  }
+}
