@@ -85,7 +85,8 @@ test.describe("paging the window", () => {
 
         const label = await page.innerText(".scan-status")
 
-        expect(label).toMatch(/^scanned [\d,]+ in (<0\.01 s|\d+\.\d{2} s)$/)
+        // milliseconds below a second, seconds above it
+        expect(label).toMatch(/^scanned [\d,]+ in (\d+ ms|\d+\.\d{2} s)$/)
         expect(label).not.toContain("shown")
     })
 
