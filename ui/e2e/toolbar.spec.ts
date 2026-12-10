@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-import { rowCount, waitForRows } from "./helpers"
+import { rowCount, search, waitForRows } from "./helpers"
 
 test.describe("toolbar", () => {
     test("offers the timeframe as a labelled, visible control", async ({ page }) => {
@@ -186,5 +186,40 @@ test.describe("the visible window", () => {
         await page.reload()
         await expect(page.locator(".page-size select")).toHaveValue("1000")
         await expect.poll(() => rowCount(page)).toBe(1000)
+    })
+})
+
+test.describe("the strip measures records, not time", () => {
+    test("its width follows the share of the window the page holds", async ({ page }) => {
+        // the demo holds more records than a page, and its timestamps are theirs
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.45
+
+        await page.mouse.move(chart.x + chart.width * 0.1, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * 0.7, y, { steps: 8 })
+        await page.mouse.up()
+
+        const strip = page.locator(".timeline-loaded")
+        await expect(strip).toHaveCount(1)
+
+        const stripBox = (await strip.boundingBox())!
+        const bandBox = (await page.locator(".timeline-selection").boundingBox())!
+
+        // the thumb covers the same share of the window as the page does
+        const title = await strip.getAttribute("title")
+        const match = title!.match(/([\d,]+) of ~([\d,]+) records/)
+        expect(match).not.toBeNull()
+
+        const pageShare = Number(match![1].replace(/,/g, "")) / Number(match![2].replace(/,/g, ""))
+        const stripShare = stripBox.width / bandBox.width
+
+        expect(pageShare).toBeGreaterThan(0.02)
+        expect(Math.abs(stripShare - pageShare)).toBeLessThan(0.08)
+        expect(stripShare).toBeLessThan(0.95)
     })
 })

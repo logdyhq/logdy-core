@@ -747,6 +747,9 @@ export const useMainStore = defineStore("main", () => {
         return Number.isFinite(from) ? { from, to } : null
     })
 
+    /** How many records the window is holding on screen. */
+    const loadedCount = computed(() => page.value?.items.length ?? 0)
+
     const oldestSeq = computed(() => {
         const items = page.value?.items ?? []
         if (items.length === 0) {
@@ -1103,6 +1106,7 @@ export const useMainStore = defineStore("main", () => {
         pageSize,
         PAGE_SIZES,
         loadedWindow,
+        loadedCount,
         loadCursor,
         loadNewer,
         hasNewer,

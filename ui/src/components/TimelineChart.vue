@@ -23,6 +23,8 @@ const props = defineProps<{
     zoomed: boolean
     /** The time span the rows on screen cover, in milliseconds. */
     loaded: { from: number, to: number } | null
+    /** How many rows are on screen. */
+    loadedCount: number
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
@@ -215,34 +217,69 @@ const onPointerUp = () => {
 }
 
 /**
+ * How many records the selection holds, from the chart's own buckets.
+ *
+ * The strip is a scrollbar thumb: its width is the share of the window the page
+ * holds, not the span of time its rows happen to carry. Row timestamps do not have
+ * to follow the order the rows were read in (a replayed feed is backdated), so a
+ * time span would sometimes cover the whole window while only 200 of 2,000 rows
+ * are on screen.
+ */
+const selectionRecords = computed(() => {
+    const histogram = props.histogram
+    const current = selection.value
+
+    if (!histogram || !current) {
+        return 0
+    }
+
+    const span = histogram.lastTs - histogram.firstTs
+    const from = histogram.firstTs + current.from * span
+    const to = histogram.firstTs + current.to * span
+
+    let total = 0
+    histogram.counts.forEach((count, index) => {
+        const centre = histogram.firstTs + (index + 0.5) * histogram.bucketMs
+        if (centre >= from && centre <= to) {
+            total += count
+        }
+    })
+
+    return total
+})
+
+/**
  * Where the loaded page sits inside the selected timeframe.
  *
  * The selection is the question ("these 18 days"), the strip is the answer the
- * table is showing right now ("these 500 records, here"). When it covers the whole
- * selection there is nothing to show.
+ * table is showing right now ("200 of 2,000 records, here"). When the page holds
+ * the whole window there is nothing to slide and the strip is hidden.
  */
 const loadedBand = computed(() => {
     const histogram = props.histogram
     const current = selection.value
     const loaded = props.loaded
 
-    if (!histogram || !current || !loaded || loaded.to <= loaded.from) {
+    if (!histogram || !current || !loaded || props.loadedCount <= 0) {
         return null
     }
 
-    const from = tsToFraction(Math.max(loaded.from, histogram.firstTs), histogram.firstTs, histogram.lastTs)
-    const to = tsToFraction(Math.min(loaded.to, histogram.lastTs), histogram.firstTs, histogram.lastTs)
-
-    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) {
+    const total = selectionRecords.value
+    if (total <= props.loadedCount) {
         return null
     }
 
-    // a strip that covers the window tells nothing
-    if (to - from >= (current.to - current.from) - 0.005) {
+    const selectionWidth = current.to - current.from
+    const share = Math.min(1, props.loadedCount / total)
+    const right = tsToFraction(Math.min(loaded.to, histogram.lastTs), histogram.firstTs, histogram.lastTs)
+
+    if (!Number.isFinite(right) || right <= current.from) {
         return null
     }
 
-    return { left: from * 100, width: (to - from) * 100 }
+    const left = Math.max(current.from, right - selectionWidth * share)
+
+    return { left: left * 100, width: Math.max(0.4, (Math.min(right, current.to) - left) * 100) }
 })
 
 // dragging the strip slides the page through the timeframe
@@ -411,7 +448,7 @@ const onBarLeave = () => {
 
         <div v-if="stripBand" class="timeline-loaded" :class="{ dragging: stripDrag !== null }"
             :style="{ left: stripBand.left + '%', width: stripBand.width + '%' }"
-            title="The records the table is showing — drag to move through the window"
+            :title="`${loadedCount.toLocaleString()} of ~${selectionRecords.toLocaleString()} records in the window — drag to move through it`"
             @pointerdown="startStripDrag"></div>
 
         <template v-if="dragLabels">
