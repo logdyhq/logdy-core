@@ -118,6 +118,9 @@ export const useMainStore = defineStore("main", () => {
     // the view, so the window can be moved again instead of filling the chart.
     const viewRange = ref<{ from: number, to: number } | null>(null)
     const viewHistory = ref<({ from: number, to: number } | null)[]>([])
+    // The whole buffer's time range, learned from an unzoomed histogram. The
+    // padded zoom window is clamped to it, so zooming out stops at the data.
+    const bufferRange = ref<{ from: number, to: number } | null>(null)
     // How many bars the chart asks for: 0 means "as many as fit the width".
     const histogramBucketOverride = ref<number>(readBucketOverride())
     const histogramWidth = ref<number>(0)
@@ -238,14 +241,54 @@ export const useMainStore = defineStore("main", () => {
      * The chart has to follow the selection, otherwise a one hour window is drawn
      * as a sliver of two months and there is nothing to read in it.
      */
-    const applyTimeframe = (range: { from: number, to: number, zoom?: boolean }) => {
-        // A move or an edge drag adjusts the window inside the current view: only a
-        // fresh selection zooms, otherwise the context it was drawn in vanishes.
-        if (range.zoom !== false) {
+    /**
+     * Applies a range and zooms the chart adaptively around it.
+     *
+     * The chart does not stretch the selection over its whole width: the selection
+     * keeps about half of it, with the neighbouring time on either side. That
+     * context is what makes a selection movable — slide it and the window follows,
+     * dragging an edge outward zooms out, picking a smaller slice zooms in.
+     */
+    const applyTimeframe = (range: { from: number, to: number }) => {
+        if (range.from <= 0 && range.to <= 0) {
+            viewHistory.value = []
+            viewRange.value = null
+            datepicker.value = { from: 0, to: 0 }
+            void loadPage()
+            return
+        }
+
+        {
+            const fromMs = range.from * 1000
+            const toMs = range.to > 0 ? range.to * 1000 : fromMs + 1000
+            const span = Math.max(1000, toMs - fromMs)
+            // half a span of context on each side puts the selection at 50%
+            const padding = span / 2
+
+            let viewFrom = fromMs - padding
+            let viewTo = toMs + padding
+
+            const bounds = bufferRange.value
+            if (bounds) {
+                // keep the same span, just slide it inside the data
+                if (viewFrom < bounds.from) {
+                    viewTo += bounds.from - viewFrom
+                    viewFrom = bounds.from
+                }
+                if (viewTo > bounds.to) {
+                    viewFrom -= viewTo - bounds.to
+                    viewTo = bounds.to
+                }
+                viewFrom = Math.max(viewFrom, bounds.from)
+                viewTo = Math.min(viewTo, bounds.to)
+            }
+
             viewHistory.value.push(viewRange.value)
-            viewRange.value = range.from > 0 || range.to > 0
-                ? { from: range.from * 1000, to: range.to * 1000 || 0 }
-                : null
+            if (viewHistory.value.length > 50) {
+                viewHistory.value.shift()
+            }
+
+            viewRange.value = { from: Math.round(viewFrom), to: Math.round(viewTo) }
         }
 
         datepicker.value = { from: range.from, to: range.to }
@@ -267,7 +310,20 @@ export const useMainStore = defineStore("main", () => {
         datepicker.value = { from: 0, to: 0 }
     }
 
-    const zoomedIn = computed(() => viewRange.value !== null)
+    const zoomedIn = computed(() => {
+        const view = viewRange.value
+        const bounds = bufferRange.value
+
+        if (!view) {
+            return false
+        }
+        if (!bounds) {
+            return true
+        }
+
+        // a view that happens to be the whole buffer is not a zoom
+        return view.from > bounds.from + 1000 || view.to < bounds.to - 1000
+    })
 
     const openLogDrawer = (row: Row, delta: number = 0) => {
         closeLogDrawer()
@@ -711,6 +767,8 @@ export const useMainStore = defineStore("main", () => {
         }
 
         try {
+            const wholeBuffer = viewRange.value === null
+
             histogram.value = await dataSource.value.fetchHistogram({
                 query: breserQuery.value,
                 facets: selectedFacetValues(),
@@ -719,6 +777,10 @@ export const useMainStore = defineStore("main", () => {
                 fromTs: viewRange.value?.from,
                 toTs: viewRange.value?.to,
             })
+
+            if (wholeBuffer && histogram.value.lastTs > histogram.value.firstTs) {
+                bufferRange.value = { from: histogram.value.firstTs, to: histogram.value.lastTs }
+            }
         } catch {
             // A bad query already shows its error in the search bar; the chart is
             // not the place to report it twice.
@@ -830,6 +892,7 @@ export const useMainStore = defineStore("main", () => {
         zoomOut,
         zoomedIn,
         viewRange,
+        bufferRange,
         effectiveQuery
     };
 });

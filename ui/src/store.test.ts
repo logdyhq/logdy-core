@@ -36,7 +36,10 @@ const page = (overrides: Partial<RecordsPage> = {}): RecordsPage => ({
     ...overrides,
 })
 
-const fakeSource = (fetcher: (query: RecordsQuery) => Promise<RecordsPage>) => {
+const fakeSource = (
+    fetcher: (query: RecordsQuery) => Promise<RecordsPage>,
+    histogramRange: { firstTs: number, lastTs: number } = { firstTs: 1600000000000, lastTs: 1900000000000 },
+) => {
     const calls: RecordsQuery[] = []
     const source: DataSource = {
         fetchPage: vi.fn(async (query: RecordsQuery) => {
@@ -44,8 +47,7 @@ const fakeSource = (fetcher: (query: RecordsQuery) => Promise<RecordsPage>) => {
             return fetcher(query)
         }),
         fetchHistogram: vi.fn(async () => ({
-            firstTs: 1700000000000,
-            lastTs: 1700000003000,
+            ...histogramRange,
             bucketMs: 1000,
             counts: [1, 1, 1],
             matched: 3,
@@ -254,28 +256,60 @@ describe("zooming the timeline", () => {
         store.applyTimeframe({ from: 1700000000, to: 1700001000 })
 
         expect(store.zoomedIn).toBe(true)
-        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700001000000 })
+        // the view is the selection plus half a span of context on each side
+        expect(store.viewRange).toEqual({ from: 1699999500000, to: 1700001500000 })
 
-        // the read is asynchronous: the histogram follows it
+        // the read is asynchronous: the histogram follows it, padded by half a span
+        // on each side so the selection sits at 50% of the chart
         await vi.waitFor(() => {
             const queries = histogramQueries(source)
             const last = queries[queries.length - 1]
 
-            expect(last.fromTs).toBe(1700000000000)
-            expect(last.toTs).toBe(1700001000000)
+            expect(last.fromTs).toBe(1699999500000)
+            expect(last.toTs).toBe(1700001500000)
         })
     })
 
-    it("does not zoom when the window is only moved", async () => {
+    it("re-centres the view when the window is moved", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
 
         store.applyTimeframe({ from: 1700000000, to: 1700001000 })
-        store.applyTimeframe({ from: 1700002000, to: 1700003000, zoom: false })
+        store.applyTimeframe({ from: 1700002000, to: 1700003000 })
 
-        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700001000000 })
+        // the window is 1000s wide, so the view is 2000s: 500s of context on each
+        // side of the new window
+        expect(store.viewRange).toEqual({ from: 1700001500000, to: 1700003500000 })
         expect(store.datepicker).toEqual({ from: 1700002000, to: 1700003000 })
+    })
+
+    it("keeps the selection at about half the view", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+
+        const view = store.viewRange!
+        const selection = (1700001000 - 1700000000) * 1000
+        const viewSpan = view.to - view.from
+
+        expect(selection / viewSpan).toBeCloseTo(0.5, 2)
+    })
+
+    it("clamps the padded view to the buffer", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700000900000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // select the very start: there is no context before the first record
+        store.applyTimeframe({ from: 1700000000, to: 1700000100 })
+
+        expect(store.viewRange!.from).toBe(1700000000000)
     })
 
     it("steps back one zoom level at a time", async () => {
@@ -284,12 +318,14 @@ describe("zooming the timeline", () => {
         await store.loadPage()
 
         store.applyTimeframe({ from: 1700000000, to: 1700005000 })
+        const firstView = { ...store.viewRange! }
         store.applyTimeframe({ from: 1700001000, to: 1700004000 })
+        const secondView = { ...store.viewRange! }
 
-        expect(store.viewRange).toEqual({ from: 1700001000000, to: 1700004000000 })
+        expect(secondView.to - secondView.from).toBeLessThan(firstView.to - firstView.from)
 
         store.zoomOut()
-        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700005000000 })
+        expect(store.viewRange).toEqual(firstView)
 
         store.zoomOut()
         expect(store.viewRange).toBeNull()
