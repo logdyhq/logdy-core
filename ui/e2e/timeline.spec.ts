@@ -238,3 +238,58 @@ test.describe("sample dataset", () => {
         await expect(page.locator(".timeline-hover")).toContainText(/\d{1,2}:\d{2}/)
     })
 })
+
+test.describe("drag affordances", () => {
+    const setup = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        const box = (await page.locator(".timeline").boundingBox())!
+        const y = box.y + box.height * 0.7
+
+        // create a window so there is something to grab
+        await page.mouse.move(box.x + box.width * 0.2, y)
+        await page.mouse.down()
+        await page.mouse.move(box.x + box.width * 0.45, y, { steps: 6 })
+        await page.mouse.up()
+
+        return { box, y }
+    }
+
+    const cursorAt = async (page: import("@playwright/test").Page, x: number, y: number) => {
+        await page.mouse.move(x, y)
+
+        return page.evaluate(([px, py]) => {
+            const element = document.elementFromPoint(px, py)
+
+            return element ? getComputedStyle(element).cursor : ""
+        }, [x, y])
+    }
+
+    test("shows a drag cursor on the window and resize cursors on its edges", async ({ page }) => {
+        const { box, y } = await setup(page)
+
+        expect(await cursorAt(page, box.x + box.width * 0.32, y)).toBe("grab")
+        expect(await cursorAt(page, box.x + box.width * 0.2, y)).toBe("ew-resize")
+        expect(await cursorAt(page, box.x + box.width * 0.45, y)).toBe("ew-resize")
+        expect(await cursorAt(page, box.x + box.width * 0.8, y)).toBe("crosshair")
+    })
+
+    test("shows the dates of both edges while dragging", async ({ page }) => {
+        const { box, y } = await setup(page)
+
+        await page.mouse.move(box.x + box.width * 0.32, y)
+        await page.mouse.down()
+        await page.mouse.move(box.x + box.width * 0.5, y, { steps: 6 })
+
+        const labels = page.locator(".timeline-edge-label")
+        await expect(labels).toHaveCount(2)
+        await expect(labels.first()).toHaveText(/\d{1,2}:\d{2}/)
+        await expect(labels.last()).toHaveText(/\d{1,2}:\d{2}/)
+
+        await page.mouse.up()
+
+        // and they go away once the drag ends
+        await expect(page.locator(".timeline-edge-label")).toHaveCount(0)
+    })
+})

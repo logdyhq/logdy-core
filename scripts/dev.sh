@@ -6,7 +6,7 @@
 # .dev/, keeps appending to it so the UI streams, and serves it with the layout
 # from dev/logdy.config.json.
 #
-#   PORT=9000 LINES=50000 RATE=10 make dev
+#   PORT=9000 LINES=50000 RATE=10 SPREAD=7d make dev
 #
 set -euo pipefail
 
@@ -14,6 +14,8 @@ cd "$(dirname "$0")/.."
 
 PORT="${PORT:-8123}"
 LINES="${LINES:-100000}"
+# spread the generated lines over the past <SPREAD> so the timeline has history
+SPREAD="${SPREAD:-60d}"
 RATE="${RATE:-3}"
 # 100k records are ~50 MB once buffered, more than the 32 MB default
 BUFFER_SIZE="${BUFFER_SIZE:-256M}"
@@ -63,8 +65,8 @@ go build -o bin/genlogs ./tools/genlogs
 mkdir -p "${DEV_DIR}"
 rm -f "${DEV_DIR}/app.log"
 
-say "Writing ${LINES} lines to ${DEV_DIR}/app.log"
-./bin/genlogs -out "${DEV_DIR}/app.log" -lines "${LINES}" -format "${FORMAT}"
+say "Writing ${LINES} lines spread over the past ${SPREAD} to ${DEV_DIR}/app.log"
+./bin/genlogs -out "${DEV_DIR}/app.log" -lines "${LINES}" -format "${FORMAT}" -spread "${SPREAD}"
 
 ./bin/genlogs -out "${DEV_DIR}/app.log" -lines 0 -per-second "${RATE}" -format "${FORMAT}" &
 GENERATOR_PID=$!
@@ -83,7 +85,7 @@ cat <<BANNER
   Logdy development server
 
     UI      http://127.0.0.1:${PORT}
-    Logs    ${DEV_DIR}/app.log  (+${RATE} lines/sec, buffer ${BUFFER_SIZE})
+    Logs    ${DEV_DIR}/app.log  (last ${SPREAD} + ${RATE} lines/sec, buffer ${BUFFER_SIZE})
     Config  ${CONFIG}   (edit the column handlers and reload the page)
     Queries level == "error"  ·  status >= 500  ·  duration_ms > 400
     API     curl 'http://127.0.0.1:${PORT}/api/v1/records?after_seq=50000&limit=2'

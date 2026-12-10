@@ -207,3 +207,26 @@ export const formatBucketRange = (index: number, firstTs: number, bucketMs: numb
 
     return `${day(start)} ${clockWithSeconds(start)} – ${clockWithSeconds(end)}`
 }
+
+/**
+ * One edge of a selection, formatted for the drag labels.
+ *
+ * When the selection spans more than a day the date matters; inside a day the
+ * clock is what you are aiming at, with seconds because the drag is precise.
+ */
+export const formatTimelineEdge = (ts: number, selectionSpanMs: number): string => {
+    const date = new Date(ts)
+    const day = date.toLocaleDateString(undefined, { month: "short", day: "2-digit" })
+    const clock = `${two(date.getHours())}:${two(date.getMinutes())}`
+
+    if (selectionSpanMs >= 24 * 3600 * 1000) {
+        return `${day} ${clock}`
+    }
+
+    // inside half an hour, seconds are what you are aiming at
+    if (selectionSpanMs >= 30 * 60 * 1000) {
+        return clock
+    }
+
+    return `${clock}:${two(date.getSeconds())}`
+}

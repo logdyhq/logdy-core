@@ -4,6 +4,7 @@ import {
     MAX_HISTOGRAM_BUCKETS,
     dragUpdate,
     formatBucketRange,
+    formatTimelineEdge,
     hitTestSelection,
     selectionToRange,
     MIN_HISTOGRAM_BUCKETS,
@@ -196,5 +197,25 @@ describe("bucket tooltips", () => {
 
         expect(label).toMatch(/ – /)
         expect(label).not.toMatch(/\d{1,2}:\d{2}:\d{2}/)
+    })
+})
+
+describe("drag edge labels", () => {
+    const ts = Date.UTC(2026, 9, 18, 12, 30, 45)
+
+    it("names the day when the selection spans days", () => {
+        expect(formatTimelineEdge(ts, 3 * 24 * 3600 * 1000)).toMatch(/\d{1,2}:\d{2}/)
+        expect(formatTimelineEdge(ts, 3 * 24 * 3600 * 1000).split(" ").length).toBeGreaterThan(1)
+    })
+
+    it("shows the clock for selections over half an hour", () => {
+        const label = formatTimelineEdge(ts, 45 * 60 * 1000)
+
+        expect(label).toMatch(/^\d{1,2}:\d{2}$/)
+    })
+
+    it("shows seconds for short selections", () => {
+        expect(formatTimelineEdge(ts, 30 * 1000)).toMatch(/^\d{1,2}:\d{2}:\d{2}$/)
+        expect(formatTimelineEdge(ts, 5 * 60 * 1000)).toMatch(/^\d{1,2}:\d{2}:\d{2}$/)
     })
 })

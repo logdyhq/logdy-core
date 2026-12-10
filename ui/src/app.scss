@@ -465,15 +465,13 @@
     background: color-mix(in srgb, var(--info, #4c9aff) 32%, transparent);
     border-left: 2px solid var(--info, #4c9aff);
     border-right: 2px solid var(--info, #4c9aff);
-    pointer-events: none;
+    // the band is draggable: it has to receive hover for the cursor to show
+    pointer-events: auto;
+    cursor: grab;
   }
 
-  .timeline-selection {
-    cursor: grab;
-
-    &.moving {
-      cursor: grabbing;
-    }
+  .timeline-selection.moving {
+    cursor: grabbing;
   }
 
   // the edges resize the window, the middle moves it
@@ -482,6 +480,7 @@
     top: 0;
     bottom: 0;
     width: 9px;
+    pointer-events: auto;
     cursor: ew-resize;
 
     &.left {
@@ -508,6 +507,21 @@
     &:hover::after {
       opacity: 1;
     }
+  }
+
+  .timeline-edge-label {
+    position: absolute;
+    bottom: 3px;
+    transform: translateX(-50%);
+    padding: 1px 5px;
+    border-radius: 3px;
+    background: rgba(12, 14, 18, .92);
+    border: 1px solid rgba(255, 255, 255, .16);
+    color: #e8eaed;
+    font-size: 10px;
+    white-space: nowrap;
+    pointer-events: none;
+    z-index: 2;
   }
 
   .timeline-hover {
