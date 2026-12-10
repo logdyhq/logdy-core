@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest"
 
 import {
     MAX_HISTOGRAM_BUCKETS,
+    dragUpdate,
+    formatBucketRange,
+    hitTestSelection,
+    selectionToRange,
     MIN_HISTOGRAM_BUCKETS,
     barHeights,
     bucketLabel,
@@ -104,5 +108,93 @@ describe("bucket count", () => {
     it("clamps an explicit choice to what is drawable", () => {
         expect(bucketsForWidth(1440, 5)).toBe(MIN_HISTOGRAM_BUCKETS)
         expect(bucketsForWidth(1440, 10_000)).toBe(MAX_HISTOGRAM_BUCKETS)
+    })
+})
+
+describe("selection drag", () => {
+    const chartWidth = 1000
+
+    it("tells edges, the middle and the outside apart", () => {
+        const selection = { from: 0.3, to: 0.6 }
+
+        expect(hitTestSelection(0.301, selection, chartWidth)).toBe("resize-left")
+        expect(hitTestSelection(0.599, selection, chartWidth)).toBe("resize-right")
+        expect(hitTestSelection(0.45, selection, chartWidth)).toBe("inside")
+        expect(hitTestSelection(0.1, selection, chartWidth)).toBe("outside")
+        expect(hitTestSelection(0.5, null, chartWidth)).toBe("outside")
+    })
+
+    it("moves the window without changing its width", () => {
+        const state = { mode: "move" as const, anchor: 0.45, initial: { from: 0.3, to: 0.6 } }
+
+        const moved = dragUpdate(state, 0.55)
+
+        expect(moved.from).toBeCloseTo(0.4)
+        expect(moved.to).toBeCloseTo(0.7)
+    })
+
+    it("stops the window at the edges", () => {
+        const left = dragUpdate({ mode: "move", anchor: 0.45, initial: { from: 0.1, to: 0.3 } }, 0)
+        const right = dragUpdate({ mode: "move", anchor: 0.45, initial: { from: 0.7, to: 0.9 } }, 1)
+
+        expect(left.from).toBe(0)
+        expect(right.to).toBe(1)
+        expect(right.from).toBeCloseTo(0.8)
+    })
+
+    it("resizes one edge and leaves the other alone", () => {
+        const left = dragUpdate({ mode: "resize-left", anchor: 0.3, initial: { from: 0.3, to: 0.6 } }, 0.2)
+        expect(left.from).toBeCloseTo(0.2)
+        expect(left.to).toBeCloseTo(0.6)
+
+        const right = dragUpdate({ mode: "resize-right", anchor: 0.6, initial: { from: 0.3, to: 0.6 } }, 0.8)
+        expect(right.from).toBeCloseTo(0.3)
+        expect(right.to).toBeCloseTo(0.8)
+    })
+
+    it("does not let an edge cross the other one", () => {
+        const crossed = dragUpdate({ mode: "resize-left", anchor: 0.3, initial: { from: 0.3, to: 0.4 } }, 0.9)
+
+        expect(crossed.from).toBeLessThan(crossed.to)
+        expect(crossed.to).toBeCloseTo(0.4)
+    })
+
+    it("creates a selection from both drag directions", () => {
+        const forward = dragUpdate({ mode: "create", anchor: 0.2, initial: { from: 0, to: 0 } }, 0.7)
+        const backward = dragUpdate({ mode: "create", anchor: 0.7, initial: { from: 0, to: 0 } }, 0.2)
+
+        expect(forward).toEqual(backward)
+    })
+
+    it("turns the selection into a timeframe", () => {
+        const first = 1700000000000
+        const last = first + 100_000
+
+        const range = selectionToRange({ from: 0.25, to: 0.75 }, first, last)
+
+        expect(range.from).toBe(Math.floor((first + 25_000) / 1000))
+        expect(range.to).toBe(Math.ceil((first + 75_000) / 1000))
+    })
+})
+
+describe("bucket tooltips", () => {
+    const first = Date.UTC(2026, 9, 1, 12, 0, 0)
+
+    it("shows a time of day for second wide buckets", () => {
+        expect(formatBucketRange(1, first, 1000)).toMatch(/\d{1,2}:\d{2}:\d{2} – \d{1,2}:\d{2}:\d{2}/)
+    })
+
+    it("shows a day and a clock for hour wide buckets", () => {
+        const label = formatBucketRange(0, first, 3600 * 1000)
+
+        expect(label).toMatch(/ – /)
+        expect(label.split(" – ")[0]).toMatch(/\d{1,2}:\d{2}/)
+    })
+
+    it("shows dates for day wide buckets", () => {
+        const label = formatBucketRange(0, first, 24 * 3600 * 1000)
+
+        expect(label).toMatch(/ – /)
+        expect(label).not.toMatch(/\d{1,2}:\d{2}:\d{2}/)
     })
 })

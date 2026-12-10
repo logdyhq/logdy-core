@@ -128,3 +128,113 @@ test.describe("bar count", () => {
         expect(auto).toBeGreaterThan(30)
     })
 })
+
+test.describe("window manipulation", () => {
+    const band = async (page: import("@playwright/test").Page) => {
+        const element = page.locator(".timeline-selection")
+        await expect(element).toHaveCount(1)
+
+        const box = (await element.boundingBox())!
+        const chart = (await page.locator(".timeline").boundingBox())!
+
+        return {
+            left: (box.x - chart.x) / chart.width,
+            width: box.width / chart.width,
+        }
+    }
+
+    const dragOn = async (page: import("@playwright/test").Page, from: number, to: number) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height / 2
+
+        await page.mouse.move(chart.x + chart.width * from, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
+        await page.mouse.up()
+    }
+
+    test("dragging inside the band moves the window and keeps its width", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.4)
+        const created = await band(page)
+
+        // grab the middle of the band and pull it right
+        await dragOn(page, 0.3, 0.5)
+        const moved = await band(page)
+
+        expect(moved.left).toBeGreaterThan(created.left + 0.1)
+        expect(Math.abs(moved.width - created.width)).toBeLessThan(0.03)
+    })
+
+    test("dragging an edge resizes the window and keeps the other edge", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.4)
+        const created = await band(page)
+
+        // pull the right handle further right
+        await dragOn(page, 0.4, 0.75)
+        const resized = await band(page)
+
+        expect(Math.abs(resized.left - created.left)).toBeLessThan(0.03)
+        expect(resized.width).toBeGreaterThan(created.width + 0.2)
+    })
+
+    test("hovering a bar shows the count and its time range", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        const bar = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            const target = bars.reduce((tallest, bar) => {
+                const box = bar.getBoundingClientRect()
+                return box.height > tallest.height ? { box, height: box.height } : tallest
+            }, { box: null as DOMRect | null, height: 0 })
+
+            if (!target.box) {
+                return null
+            }
+
+            return { x: target.box.x + target.box.width / 2, y: target.box.y + target.box.height / 2 }
+        })
+
+        expect(bar).not.toBeNull()
+        await page.mouse.move(bar!.x, bar!.y)
+
+        const tooltip = page.locator(".timeline-hover")
+        await expect(tooltip).toBeVisible()
+        await expect(tooltip).toContainText(/line/)
+        await expect(tooltip).toContainText(/–/)
+    })
+})
+
+test.describe("sample dataset", () => {
+    test("the demo spans two months with peaks", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        // two months of seeded traffic: about 1,800 records, not a handful
+        const label = await page.locator(".timeline-label").innerText()
+        const matched = Number(label.replace(/[^0-9]/g, "").slice(0, 5))
+
+        expect(matched).toBeGreaterThan(1000)
+        expect(await page.locator(".timeline-bar").count()).toBeGreaterThan(60)
+
+        // and the buckets are hours wide, so a tooltip names a day
+        const bar = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            const target = bars.reduce((tallest, bar) => {
+                const box = bar.getBoundingClientRect()
+                return box.height > tallest.height ? { box, height: box.height } : tallest
+            }, { box: null as DOMRect | null, height: 0 })
+
+            return target.box ? { x: target.box.x + target.box.width / 2, y: target.box.y + target.box.height / 2 } : null
+        })
+
+        await page.mouse.move(bar!.x, bar!.y)
+        await expect(page.locator(".timeline-hover")).toContainText(/\d{1,2}:\d{2}/)
+    })
+})
