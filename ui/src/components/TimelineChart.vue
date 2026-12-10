@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, ref } from "vue"
+import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import type { Histogram } from "../data"
 import { barHeights, bucketLabel, dragToRange, tsToFraction } from "../timeline"
 
 const props = defineProps<{
     histogram: Histogram | null
+    /** The pinned bar count, 0 for automatic. */
+    bucketOverride: number
     /** Current timeframe, in seconds (0 = open ended). */
     from: number
     to: number
@@ -12,11 +14,42 @@ const props = defineProps<{
 
 const emit = defineEmits<{
     (e: "range", range: { from: number, to: number }): void
+    /** The chart width, so the parent can ask for as many bars as fit. */
+    (e: "width", width: number): void
+    /** An explicit bar count; 0 means "as many as fit". */
+    (e: "buckets", buckets: number): void
 }>()
+
+const BUCKET_CHOICES = [0, 30, 60, 120, 250]
 
 const HEIGHT = 44
 
 const root = ref<HTMLElement>()
+const width = ref<number>(0)
+
+// The chart is as wide as its container; how many bars it shows is a function of
+// that width unless the user pinned a count.
+const observer = new ResizeObserver(entries => {
+    for (const entry of entries) {
+        const next = entry.contentRect.width
+        if (Math.abs(next - width.value) >= 4) {
+            width.value = next
+            emit("width", next)
+        }
+    }
+})
+
+onMounted(() => {
+    if (root.value) {
+        observer.observe(root.value)
+    }
+})
+
+onBeforeUnmount(() => observer.disconnect())
+
+const onBucketChoice = (event: Event) => {
+    emit("buckets", Number((event.target as HTMLSelectElement).value))
+}
 
 // a drag in progress, as fractions of the chart width
 const dragStart = ref<number | null>(null)
@@ -145,6 +178,15 @@ const titleFor = (index: number): string => {
 
         <div v-if="dragBand" class="timeline-drag"
             :style="{ left: dragBand.left + '%', width: dragBand.width + '%' }"></div>
+
+        <div class="timeline-controls">
+            <select class="timeline-buckets" :value="bucketOverride" @change="onBucketChoice"
+                title="How many bars the chart is divided into">
+                <option v-for="choice in BUCKET_CHOICES" :key="choice" :value="choice">
+                    {{ choice === 0 ? "auto bars" : choice + " bars" }}
+                </option>
+            </select>
+        </div>
 
         <div class="timeline-label" v-if="hasData && histogram">
             {{ histogram.matched.toLocaleString() }} matching

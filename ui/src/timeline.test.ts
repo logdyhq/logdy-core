@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest"
 
-import { barHeights, bucketLabel, dragToRange, fractionToTs, tsToFraction } from "./timeline"
+import {
+    MAX_HISTOGRAM_BUCKETS,
+    MIN_HISTOGRAM_BUCKETS,
+    barHeights,
+    bucketLabel,
+    bucketsForWidth,
+    dragToRange,
+    fractionToTs,
+    tsToFraction,
+} from "./timeline"
 
 describe("timeline maths", () => {
     it("maps timestamps onto the chart and back", () => {
@@ -58,5 +67,31 @@ describe("timeline maths", () => {
         const label = bucketLabel(0, 1700000000000, 1000)
 
         expect(label).toMatch(/\d{1,2}:\d{2}:\d{2}/)
+    })
+})
+
+describe("bucket count", () => {
+    it("follows the width of the chart", () => {
+        expect(bucketsForWidth(1440)).toBe(180)
+        expect(bucketsForWidth(800)).toBe(100)
+    })
+
+    it("stays readable on a narrow chart", () => {
+        expect(bucketsForWidth(80)).toBe(MIN_HISTOGRAM_BUCKETS)
+        expect(bucketsForWidth(0)).toBe(MIN_HISTOGRAM_BUCKETS)
+    })
+
+    it("caps very wide charts", () => {
+        expect(bucketsForWidth(5000)).toBe(MAX_HISTOGRAM_BUCKETS)
+    })
+
+    it("honours an explicit choice", () => {
+        expect(bucketsForWidth(1440, 30)).toBe(30)
+        expect(bucketsForWidth(200, 250)).toBe(250)
+    })
+
+    it("clamps an explicit choice to what is drawable", () => {
+        expect(bucketsForWidth(1440, 5)).toBe(MIN_HISTOGRAM_BUCKETS)
+        expect(bucketsForWidth(1440, 10_000)).toBe(MAX_HISTOGRAM_BUCKETS)
     })
 })

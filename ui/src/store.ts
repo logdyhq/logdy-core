@@ -5,7 +5,8 @@ import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
-import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_LIMIT, DEFAULT_SCAN, DEFAULT_HISTOGRAM_BUCKETS } from "./data";
+import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_LIMIT, DEFAULT_SCAN } from "./data";
+import { bucketsForWidth } from "./timeline";
 import { buildRowContent } from "./rows";
 import moment from "moment";
 
@@ -86,9 +87,35 @@ export const useMainStore = defineStore("main", () => {
     const facets = ref<FacetValues>({})
     // The table is a window the backend produced, not a buffer: rows only ever
     // hold the records of the current page.
+    const BUCKET_OVERRIDE_KEY = "logdy.histogram.buckets"
+
+    const readBucketOverride = (): number => {
+        try {
+            const raw = window.localStorage.getItem(BUCKET_OVERRIDE_KEY)
+            return raw ? Math.max(0, Number(raw) || 0) : 0
+        } catch {
+            return 0
+        }
+    }
+
+    const persistBucketOverride = (buckets: number) => {
+        try {
+            if (buckets > 0) {
+                window.localStorage.setItem(BUCKET_OVERRIDE_KEY, String(buckets))
+            } else {
+                window.localStorage.removeItem(BUCKET_OVERRIDE_KEY)
+            }
+        } catch {
+            // a browser that refuses storage just forgets the preference
+        }
+    }
+
     const page = ref<RecordsPage | null>(null)
     // Distribution of matching records over the whole buffer, drawn by the chart.
     const histogram = ref<Histogram | null>(null)
+    // How many bars the chart asks for: 0 means "as many as fit the width".
+    const histogramBucketOverride = ref<number>(readBucketOverride())
+    const histogramWidth = ref<number>(0)
     const loading = ref<boolean>(false)
     // Message from the backend (a bad query, a failed read), shown instead of the
     // rows so a broken query never looks like an empty buffer.
@@ -615,6 +642,31 @@ export const useMainStore = defineStore("main", () => {
      * table, but always over the whole buffer, so the chart describes the log and
      * not the page.
      */
+    /** The bucket count the next histogram read asks for. */
+    const histogramBuckets = computed(() => bucketsForWidth(histogramWidth.value, histogramBucketOverride.value))
+
+    /**
+     * The chart reports its width. A width change that moves the bucket count
+     * re-reads the histogram, so a wide window shows more detail instead of the
+     * same sixty bars stretched.
+     */
+    const setHistogramWidth = (width: number) => {
+        const previous = histogramBuckets.value
+
+        histogramWidth.value = width
+
+        if (histogramBuckets.value !== previous) {
+            void loadHistogram()
+        }
+    }
+
+    /** An explicit bar count; 0 restores the width driven default. */
+    const setHistogramBucketOverride = (buckets: number) => {
+        histogramBucketOverride.value = Math.max(0, Math.round(buckets || 0))
+        persistBucketOverride(histogramBucketOverride.value)
+        void loadHistogram()
+    }
+
     const loadHistogram = async () => {
         if (!dataSource.value) {
             return
@@ -625,7 +677,7 @@ export const useMainStore = defineStore("main", () => {
                 query: breserQuery.value,
                 facets: selectedFacetValues(),
                 scan: DEFAULT_SCAN,
-                buckets: DEFAULT_HISTOGRAM_BUCKETS,
+                buckets: histogramBuckets.value,
             })
         } catch {
             // A bad query already shows its error in the search bar; the chart is
@@ -705,6 +757,10 @@ export const useMainStore = defineStore("main", () => {
         displayRows,
         page,
         histogram,
+        histogramBuckets,
+        histogramBucketOverride,
+        setHistogramWidth,
+        setHistogramBucketOverride,
         loadHistogram,
         loading,
         viewError,

@@ -477,6 +477,29 @@
     pointer-events: none;
   }
 
+  .timeline-controls {
+    position: absolute;
+    left: 8px;
+    top: 3px;
+    z-index: 1;
+
+    .timeline-buckets {
+      appearance: none;
+      padding: 1px 6px;
+      font-size: 10px;
+      border-radius: 4px;
+      border: 1px solid var(--hl-bg);
+      background: rgba(0, 0, 0, .55);
+      color: #cdd1d6;
+      cursor: pointer;
+
+      &:hover {
+        border-color: var(--text-muted, #9aa0a6);
+        color: #fff;
+      }
+    }
+  }
+
   .timeline-label {
     position: absolute;
     right: 8px;

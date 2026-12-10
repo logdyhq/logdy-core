@@ -416,7 +416,8 @@ const updateSampleLine = () => {
       </div>
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
-      @range="applyTimelineRange" />
+      :bucket-override="store.histogramBucketOverride" @range="applyTimelineRange"
+      @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">
         <div class="left-col" :style="{ width: store.layout.settings.leftColWidth + 'px' }"
