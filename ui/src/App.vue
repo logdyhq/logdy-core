@@ -253,10 +253,12 @@ const clearSearchbar = () => {
   searchbar.value = ""
 }
 
-/** A drag across the timeline selects a timeframe and re-reads the buffer. */
-const applyTimelineRange = (range: { from: number, to: number }) => {
-  store.datepicker = { ...range }
-  void store.loadPage()
+/**
+ * A drag across the timeline selects a timeframe; the store also zooms the chart
+ * into it, so the next drag drills deeper instead of drawing over two months.
+ */
+const applyTimelineRange = (range: { from: number, to: number, zoom?: boolean }) => {
+  store.applyTimeframe(range)
 }
 
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
@@ -417,8 +419,8 @@ const updateSampleLine = () => {
       </div>
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
-      :bucket-override="store.histogramBucketOverride" @range="applyTimelineRange"
-      @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
+      :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" @range="applyTimelineRange"
+      @zoomout="store.zoomOut" @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">
         <div class="left-col" :style="{ width: store.layout.settings.leftColWidth + 'px' }"

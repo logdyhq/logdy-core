@@ -553,6 +553,23 @@
     left: 8px;
     top: 3px;
     z-index: 1;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+
+    .timeline-zoom-out {
+      padding: 1px 6px;
+      font-size: 10px;
+      border-radius: 4px;
+      border: 1px solid var(--info, #4c9aff);
+      background: color-mix(in srgb, var(--info, #4c9aff) 18%, transparent);
+      color: #e8eaed;
+      cursor: pointer;
+
+      &:hover {
+        background: color-mix(in srgb, var(--info, #4c9aff) 32%, transparent);
+      }
+    }
 
     .timeline-buckets {
       appearance: none;
@@ -569,6 +586,11 @@
         color: #fff;
       }
     }
+  }
+
+  .timeline-label .timeline-zoomed {
+    color: var(--info, #4c9aff);
+    font-weight: 600;
   }
 
   .timeline-label {

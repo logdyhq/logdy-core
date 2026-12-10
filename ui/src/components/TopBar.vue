@@ -13,8 +13,7 @@ const store = useMainStore()
 const datepickerVisible = ref<boolean>()
 
 const updateDates = (range: { from: number, to: number }) => {
-    store.datepicker = { ...range }
-    void store.loadPage()
+    store.applyTimeframe(range)
 }
 
 const clearTimeframe = () => {

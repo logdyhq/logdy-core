@@ -62,6 +62,9 @@ export type RecordsQuery = {
     descending?: boolean
     /** How many bars the histogram is divided into. */
     buckets?: number
+    /** Zoom window for the chart, in milliseconds (0 = open). */
+    fromTs?: number
+    toTs?: number
 }
 
 /**
@@ -166,6 +169,13 @@ export class HttpDataSource implements DataSource {
 
         params.set("buckets", String(query.buckets ?? DEFAULT_HISTOGRAM_BUCKETS))
         params.set("scan", String(query.scan ?? DEFAULT_SCAN))
+
+        if (query.fromTs && query.fromTs > 0) {
+            params.set("from", String(query.fromTs))
+        }
+        if (query.toTs && query.toTs > 0) {
+            params.set("to", String(query.toTs))
+        }
 
         if (query.query && query.query.trim().length > 0) {
             params.set("q", query.query)
