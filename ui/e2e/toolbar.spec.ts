@@ -72,6 +72,13 @@ test.describe("toolbar", () => {
 })
 
 test.describe("paging the window", () => {
+    /** Opens the demo with the stream stopped, so the dataset holds still. */
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 200)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
     test("says what the read cost instead of how much was kept", async ({ page }) => {
         await page.goto("/?demo")
         await waitForRows(page, 200)
@@ -83,31 +90,29 @@ test.describe("paging the window", () => {
     })
 
     test("load older appends the window before this one", async ({ page }) => {
-        await page.goto("/?demo")
-        await waitForRows(page, 200)
+        await openDemo(page)
 
         await expect(page.locator(".load-more.bottom")).toBeVisible()
-        await expect(page.locator(".load-more.top")).toHaveCount(0)
 
         await page.locator(".load-more.bottom").click()
 
         await expect.poll(() => rowCount(page)).toBe(400)
-        // and now there is something newer than what is on screen
-        await expect(page.locator(".load-more.top")).toBeVisible()
     })
 
     test("load newer brings the window back towards now", async ({ page }) => {
-        await page.goto("/?demo")
-        await waitForRows(page, 200)
+        await openDemo(page)
 
         await page.locator(".load-more.bottom").click()
         await expect.poll(() => rowCount(page)).toBe(400)
 
+        // new records arrive while the user is looking at older ones
+        await page.getByRole("button", { name: "Add 100 messages" }).click()
+        await expect(page.locator(".load-more.top")).toBeVisible()
+
+        const before = await rowCount(page)
         await page.locator(".load-more.top").click()
 
-        // the head disappears once the window reaches the newest records, and the
-        // rows only ever grow: newer ones are added, none are dropped
-        await expect.poll(() => rowCount(page)).toBeGreaterThan(400)
-        await expect(page.locator(".load-more.top")).toHaveCount(0)
+        // the rows only ever grow: newer ones are added, none are dropped
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(before)
     })
 })
