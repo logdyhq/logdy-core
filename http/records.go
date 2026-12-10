@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"runtime/debug"
@@ -66,13 +67,17 @@ type recordsResponse struct {
 	// read reached the end of the buffer.
 	NextAfterSeq uint64 `json:"next_after_seq,omitempty"`
 	// NextCursor is the same continuation, bound to this process generation.
-	NextCursor string       `json:"next_cursor,omitempty"`
-	StartAfter *uint64      `json:"start_after_seq,omitempty"`
-	Dropped    uint64       `json:"dropped"`
-	Scanned    int          `json:"scanned"`
-	Returned   int          `json:"returned"`
-	Truncated  bool         `json:"truncated"`
-	Items      []recordItem `json:"items"`
+	NextCursor string  `json:"next_cursor,omitempty"`
+	StartAfter *uint64 `json:"start_after_seq,omitempty"`
+	Dropped    uint64  `json:"dropped"`
+	Scanned    int     `json:"scanned"`
+	// ElapsedMs is how long the read took: the scan and the query on it. The UI
+	// shows it next to the scanned count, so a slow query is visible as a slow
+	// query rather than as a vague sluggishness.
+	ElapsedMs float64      `json:"elapsed_ms"`
+	Returned  int          `json:"returned"`
+	Truncated bool         `json:"truncated"`
+	Items     []recordItem `json:"items"`
 	// Facets are counted over every record the filter matched in the scanned
 	// window, not over the returned page, so they describe the whole buffer.
 	Facets map[string][]facetValue `json:"facets,omitempty"`
@@ -237,7 +242,9 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			}
 		}
 
+		started := time.Now()
 		result, err := clients.ReadWindow(req)
+		elapsedMs := float64(time.Since(started).Microseconds()) / 1000
 		if err != nil {
 			// The only error source inside a read window is the query itself.
 			httpError(err.Error(), w, http.StatusBadRequest)
@@ -257,6 +264,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			StartAfter:   startAfter,
 			Dropped:      result.Dropped,
 			Scanned:      result.Scanned,
+			ElapsedMs:    math.Round(elapsedMs*100) / 100,
 			Returned:     len(result.Items),
 			Truncated:    result.Truncated,
 			Items:        make([]recordItem, 0, len(result.Items)),

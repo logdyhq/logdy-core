@@ -689,6 +689,15 @@ export const useMainStore = defineStore("main", () => {
         facets.value = next
     }
 
+    const newestSeq = computed(() => {
+        const items = page.value?.items ?? []
+        if (items.length === 0) {
+            return 0
+        }
+
+        return Math.max(...items.map(item => item.seq ?? 0))
+    })
+
     const oldestSeq = computed(() => {
         const items = page.value?.items ?? []
         if (items.length === 0) {
@@ -704,7 +713,7 @@ export const useMainStore = defineStore("main", () => {
      * "replace" shows the newest matching records; "older" appends the page
      * before the oldest one already on screen, which is what scrolling up does.
      */
-    const loadPage = async (mode: "replace" | "older" = "replace") => {
+    const loadPage = async (mode: "replace" | "older" | "newer" = "replace") => {
         if (!dataSource.value) {
             return
         }
@@ -729,14 +738,32 @@ export const useMainStore = defineStore("main", () => {
             query.beforeSeq = oldestSeq.value
         }
 
+        if (mode === "newer") {
+            if (!page.value?.hasMoreAfter || newestSeq.value <= 0) {
+                loading.value = false
+                return
+            }
+            query.afterSeq = newestSeq.value
+        }
+
         try {
             const result = await dataSource.value.fetchPage(query)
 
-            if (mode === "older") {
+            if (mode === "newer") {
+                // the pages are newest first, so the newer one goes on top
+                const seen = new Set((page.value?.items ?? []).map(item => item.seq ?? item.id))
+                const newer = result.items.filter(item => !seen.has(item.seq ?? item.id))
+
+                page.value = {
+                    ...result,
+                    items: [...newer, ...(page.value?.items ?? [])],
+                    hasMoreBefore: page.value?.hasMoreBefore ?? result.hasMoreBefore,
+                }
+            } else if (mode === "older") {
                 // de-duplicate by id: a page fetched while records were being
                 // evicted can overlap with what is already on screen
-                const seen = new Set((page.value?.items ?? []).map(item => item.id))
-                const older = result.items.filter(item => !seen.has(item.id))
+                const seen = new Set((page.value?.items ?? []).map(item => item.seq ?? item.id))
+                const older = result.items.filter(item => !seen.has(item.seq ?? item.id))
 
                 // the pages are newest first, so the older one goes last
                 const merged: RecordsPage = {
@@ -834,6 +861,33 @@ export const useMainStore = defineStore("main", () => {
         await loadPage("older")
     }
 
+    /** Loads the records that arrived after the ones on screen (walking forward). */
+    const loadNewer = async () => {
+        await loadPage("newer")
+    }
+
+    /** True when the window is not at the newest records. */
+    const hasNewer = computed(() => Boolean(page.value?.hasMoreAfter))
+    const hasOlder = computed(() => Boolean(page.value?.hasMoreBefore))
+
+    /**
+     * What the read cost, in the terms the user cares about: how much was
+     * examined and how long it took.
+     */
+    const scanLabel = computed(() => {
+        const scanned = page.value?.scanned ?? 0
+        const elapsed = page.value?.elapsedMs ?? 0
+
+        if (scanned <= 0) {
+            return "scanned nothing"
+        }
+
+        const seconds = elapsed / 1000
+        const time = seconds >= 0.01 ? `${seconds.toFixed(2)} s` : "<0.01 s"
+
+        return `scanned ${scanned.toLocaleString()} in ${time}`
+    })
+
     /** True while the window shows the newest records and follows new ones. */
     const following = ref<boolean>(true)
     let refreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -850,6 +904,13 @@ export const useMainStore = defineStore("main", () => {
 
         refreshTimer = setTimeout(() => {
             refreshTimer = null
+
+            // Paging away from the newest records stops the follow. A refresh that
+            // was already scheduled must not push the user back to the head.
+            if (!following.value) {
+                return
+            }
+
             void loadPage("replace")
         }, 500)
     }
@@ -911,6 +972,10 @@ export const useMainStore = defineStore("main", () => {
         setDataSource,
         loadPage,
         loadOlder,
+        loadNewer,
+        hasNewer,
+        hasOlder,
+        scanLabel,
         markNewData,
         following,
         facetSelectionSignature,

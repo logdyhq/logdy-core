@@ -549,3 +549,33 @@ func TestQueryObjectWithANonObjectDocument(t *testing.T) {
 	assert.NotContains(t, object, "0", "array elements are not spread onto the object")
 	assert.Equal(t, []any{float64(1), float64(2)}, object["data"])
 }
+
+func TestRecordsReportScanTime(t *testing.T) {
+	f := newReadApiFixture(t, 0, 0)
+	f.ingestJSON(t, 50)
+
+	_, body := f.records(t, "")
+
+	assert.Equal(t, 50, body.Scanned)
+	assert.GreaterOrEqual(t, body.ElapsedMs, 0.0)
+	// a 50 record read is not going to take a second
+	assert.Less(t, body.ElapsedMs, 1000.0)
+}
+
+func TestRecordsPageForwardWithAfterSeq(t *testing.T) {
+	f := newReadApiFixture(t, 0, 0)
+	f.ingestJSON(t, 20)
+
+	// the first page is the newest ten; the next ten are "newer" than seq 0
+	_, first := f.records(t, "limit=10&after_seq=0")
+
+	require.Len(t, first.Items, 10)
+	assert.Equal(t, uint64(1), first.Items[0].Seq, "forward pages start right after the cursor")
+	assert.True(t, first.HasMoreAfter, "there are more records towards now")
+
+	_, rest := f.records(t, "limit=10&after_seq=10")
+
+	require.Len(t, rest.Items, 10)
+	assert.Equal(t, uint64(11), rest.Items[0].Seq)
+	assert.False(t, rest.HasMoreAfter)
+}

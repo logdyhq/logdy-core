@@ -20,6 +20,8 @@ export type RecordsPage = {
     hasMoreBefore: boolean
     hasMoreAfter: boolean
     scanned: number
+    /** How long the read took, in milliseconds (the scan plus the query on it). */
+    elapsedMs?: number
     truncated: boolean
 }
 
@@ -252,7 +254,12 @@ export const errorMessage = (body: string, status: number): string => {
 
 /** Turns the API response into a page, tolerating an older backend's shape. */
 export const toPage = (body: any): RecordsPage => {
-    const items: Message[] = Array.isArray(body?.items) ? body.items : []
+    // Records come back without an id: the sequence number is their identity, and
+    // the table and the paging de-duplication both key on it.
+    const items: Message[] = (Array.isArray(body?.items) ? body.items : []).map((item: any) => ({
+        ...item,
+        id: item.id ?? String(item.seq ?? `${item.ts}-${item.mtype}`),
+    }))
 
     const facets: Record<string, FacetCount[]> = {}
     for (const name of Object.keys(body?.facets ?? {})) {
@@ -272,6 +279,7 @@ export const toPage = (body: any): RecordsPage => {
         hasMoreBefore: Boolean(body?.has_more_before),
         hasMoreAfter: Boolean(body?.has_more_after),
         scanned: Number(body?.scanned ?? 0),
+        elapsedMs: Number(body?.elapsed_ms ?? 0),
         truncated: Boolean(body?.truncated),
     }
 }
