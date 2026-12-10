@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest"
+
+import { barHeights, bucketLabel, dragToRange, fractionToTs, tsToFraction } from "./timeline"
+
+describe("timeline maths", () => {
+    it("maps timestamps onto the chart and back", () => {
+        const first = 1700000000000
+        const last = first + 100_000
+
+        expect(tsToFraction(first, first, last)).toBe(0)
+        expect(tsToFraction(last, first, last)).toBe(1)
+        expect(tsToFraction(first + 50_000, first, last)).toBeCloseTo(0.5)
+
+        expect(fractionToTs(0, first, last)).toBe(first)
+        expect(fractionToTs(1, first, last)).toBe(last)
+        expect(fractionToTs(0.25, first, last)).toBe(first + 25_000)
+    })
+
+    it("clamps a position outside the chart", () => {
+        const first = 1700000000000
+        const last = first + 1000
+
+        expect(tsToFraction(first - 5000, first, last)).toBe(0)
+        expect(tsToFraction(last + 5000, first, last)).toBe(1)
+        expect(fractionToTs(-1, first, last)).toBe(first)
+        expect(fractionToTs(2, first, last)).toBe(last)
+    })
+
+    it("turns a drag into a whole-second range in order", () => {
+        const first = 1700000000000
+        const last = first + 100_000
+
+        const forward = dragToRange(0.2, 0.6, first, last)
+        const backward = dragToRange(0.6, 0.2, first, last)
+
+        expect(forward).toEqual(backward)
+        expect(forward.from).toBe(Math.floor((first + 20_000) / 1000))
+        expect(forward.to).toBe(Math.ceil((first + 60_000) / 1000))
+    })
+
+    it("never produces an empty range from a sloppy click", () => {
+        const first = 1700000000000
+        const last = first + 100_000
+
+        const range = dragToRange(0.5, 0.5, first, last)
+
+        expect(range.to).toBeGreaterThan(range.from)
+    })
+
+    it("scales bars to the tallest bucket with a one pixel floor", () => {
+        expect(barHeights([0, 1, 10, 5], 40)).toEqual([0, 4, 40, 20])
+        expect(barHeights([0, 0], 40)).toEqual([0, 0])
+        expect(barHeights([], 40)).toEqual([])
+        expect(barHeights([1], 40)).toEqual([40])
+    })
+
+    it("labels a bucket with its start time", () => {
+        const label = bucketLabel(0, 1700000000000, 1000)
+
+        expect(label).toMatch(/\d{1,2}:\d{2}:\d{2}/)
+    })
+})
