@@ -579,3 +579,132 @@ func TestRecordsPageForwardWithAfterSeq(t *testing.T) {
 	assert.Equal(t, uint64(11), rest.Items[0].Seq)
 	assert.False(t, rest.HasMoreAfter)
 }
+
+// facetsOf reads the dedicated endpoint, which describes the buffer rather than
+// the page a client happens to be paging through.
+func (f *readApiFixture) facetsOf(t *testing.T, params url.Values) (*httptest.ResponseRecorder, facetsResponse) {
+	t.Helper()
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/facets?"+params.Encode(), nil)
+
+	handleV1Facets(f.config, f.clients).ServeHTTP(recorder, request)
+
+	var body facetsResponse
+	if recorder.Code == http.StatusOK {
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &body))
+	}
+
+	return recorder, body
+}
+
+// countsOf flattens one facet into value -> count.
+func countsOf(body facetsResponse, name string) map[string]int {
+	counts := map[string]int{}
+	for _, value := range body.Facets[name] {
+		counts[value.Value] = value.Count
+	}
+
+	return counts
+}
+
+func TestFacetCountsCoverTheWholeBuffer(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	recorder, body := f.facetsOf(t, url.Values{})
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, 300, body.FacetRecords, "every record in the buffer is counted")
+	assert.Equal(t, map[string]int{"error": 150, "info": 150}, countsOf(body, "Level"))
+}
+
+func TestFacetCountsDoNotDependOnWhichPageWasRead(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	_, whole := f.facetsOf(t, url.Values{})
+
+	// read two pages, one after the other, the way scrolling does
+	f.records(t, "limit=50")
+	f.records(t, "limit=50&before_seq=251")
+
+	_, again := f.facetsOf(t, url.Values{})
+
+	assert.Equal(t, countsOf(whole, "Level"), countsOf(again, "Level"),
+		"paging through the buffer must not change the counts")
+	assert.Equal(t, whole.FacetRecords, again.FacetRecords)
+}
+
+func TestFacetCountsRespectTheQuery(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	_, body := f.facetsOf(t, url.Values{"q": {`level == "error"`}})
+
+	assert.Equal(t, 150, body.FacetRecords)
+	assert.Equal(t, map[string]int{"error": 150}, countsOf(body, "Level"))
+	// an unfiltered facet still describes the same matching records
+	assert.Equal(t, map[string]int{"api": 75, "web": 75}, countsOf(body, "Service"))
+}
+
+func TestFacetCountsRespectFacetSelections(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	_, body := f.facetsOf(t, url.Values{"facet": {"Level:error"}})
+
+	assert.Equal(t, 150, body.FacetRecords)
+	assert.Equal(t, map[string]int{"error": 150}, countsOf(body, "Level"))
+}
+
+func TestFacetCountsRejectABrokenQuery(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	recorder, _ := f.facetsOf(t, url.Values{"q": {"level =="}})
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestFacetCountsRejectNonGet(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v1/facets", nil)
+
+	handleV1Facets(f.config, f.clients).ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+}
+
+func TestFacetCountsRespectTheScanCap(t *testing.T) {
+	f := facetFixture(t, 300)
+
+	_, body := f.facetsOf(t, url.Values{"scan": {"50"}})
+
+	assert.Equal(t, 50, body.Scanned)
+	assert.LessOrEqual(t, body.FacetRecords, 50)
+}
+
+func TestFacetCountsRejectAnInvalidScan(t *testing.T) {
+	f := facetFixture(t, 10)
+
+	recorder, _ := f.facetsOf(t, url.Values{"scan": {"abc"}})
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+}
+
+func TestFacetCountsReportAFailingQuery(t *testing.T) {
+	f := facetFixture(t, 3)
+
+	// a record whose JSON cannot be parsed fails the query while it evaluates
+	f.ch <- Message{
+		Id:          "broken",
+		Content:     `{broken`,
+		JsonContent: []byte(`{broken`),
+		IsJson:      true,
+		Mtype:       MessageTypeStdout,
+		Ts:          1700000001000,
+	}
+	waitForTotal(t, f.clients, 4)
+
+	recorder, _ := f.facetsOf(t, url.Values{"q": {"n == 1"}})
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+}

@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia"
 import { nextTick } from "vue"
 
 import { useMainStore } from "./store"
-import { QueryError, type DataSource, type RecordsPage, type RecordsQuery } from "./data"
+import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage } from "./data"
 import type { Message } from "./types"
 
 const message = (seq: number, overrides: Partial<Message> = {}): Message => ({
@@ -53,6 +53,17 @@ const fakeSource = (
             matched: 3,
             scanned: 3,
             truncated: false,
+        })),
+        fetchFacets: vi.fn(async () => ({
+            facets: {
+                Level: [
+                    { value: "error", count: 2 },
+                    { value: "info", count: 1 },
+                ],
+            },
+            facetRecords: 3,
+            scanned: 3,
+            elapsedMs: 1,
         })),
         latestSeq: vi.fn(async () => 3),
     }
@@ -480,5 +491,52 @@ describe("the visible window", () => {
 
         store.setPageSize(2000)
         await vi.waitFor(() => expect(queries(source).at(-1)!.limit).toBe(2000))
+    })
+})
+
+describe("facet counts", () => {
+    const facetPage = (error: number, info: number): FacetsPage => ({
+        facets: { Level: [{ value: "error", count: error }, { value: "info", count: info }] },
+        facetRecords: error + info,
+        scanned: error + info,
+        elapsedMs: 1,
+    })
+
+    const countOf = (name: string, value: string) =>
+        store.facets[name]?.items.find(item => item.label === value)?.count
+
+    it("does not change when another page of records is loaded", async () => {
+        const { source } = fakeSource(async () => page())
+        source.fetchFacets = vi.fn(async () => facetPage(2, 1))
+
+        store.setDataSource(source)
+        await store.loadPage()
+        await vi.waitFor(() => expect(countOf("Level", "error")).toBe(2))
+
+        // the next page carries different counts of its own: the sidebar must not
+        // take them
+        ;(source.fetchPage as ReturnType<typeof vi.fn>).mockImplementation(async () =>
+            page({
+                facets: { Level: [{ value: "error", count: 99 }, { value: "info", count: 1 }] },
+                hasMoreBefore: true,
+            }),
+        )
+
+        await store.loadOlder()
+
+        expect(countOf("Level", "error")).toBe(2)
+        expect(store.facetRecords).toBe(3)
+    })
+
+    it("is read from the facet source, over the whole buffer", async () => {
+        const { source } = fakeSource(async () => page())
+        source.fetchFacets = vi.fn(async () => facetPage(10, 40))
+
+        store.setDataSource(source)
+        await store.loadPage()
+        await vi.waitFor(() => expect(countOf("Level", "error")).toBe(10))
+
+        expect(source.fetchFacets).toHaveBeenCalled()
+        expect(store.facetRecords).toBe(50)
     })
 })

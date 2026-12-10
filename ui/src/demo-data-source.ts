@@ -1,7 +1,7 @@
 import { BreserFilterData, BreserSetQuery, buildFilterPayload, interpretFilterResult } from "./breser"
 import { applyMiddlewares, buildRowContent } from "./rows"
 import { generateData } from "./demo"
-import type { DataSource, FacetCount, Histogram, RecordsPage, RecordsQuery } from "./data"
+import type { DataSource, FacetCount, FacetsPage, Histogram, RecordsPage, RecordsQuery } from "./data"
 import type { Column, Middleware, Message } from "./types"
 
 /** The demo keeps an array, like a tiny process buffer, so paging works. */
@@ -75,6 +75,24 @@ export class DemoDataSource implements DataSource {
         this.trim()
     }
 
+    /** Facet value counts for a set of messages. */
+    private facetCounts(messages: Message[]): Map<string, Map<string, number>> {
+        const rows = messages.map(message => buildRowContent(this.columns(), message, this.correlationField()))
+        const counts = new Map<string, Map<string, number>>()
+
+        rows.forEach(row => {
+            for (const facet of row.facets) {
+                if (!counts.has(facet.name)) {
+                    counts.set(facet.name, new Map())
+                }
+                const values = counts.get(facet.name)!
+                values.set(facet.value, (values.get(facet.value) ?? 0) + 1)
+            }
+        })
+
+        return counts
+    }
+
     /** Applies the layout middlewares and stores one record. */
     private push(data: unknown, json: boolean, ts: number) {
         let message: Message = {
@@ -142,6 +160,34 @@ export class DemoDataSource implements DataSource {
         }
 
         return candidates
+    }
+
+    /** Facet counts over every message matching the query, independent of paging. */
+    async fetchFacets(query: RecordsQuery): Promise<FacetsPage> {
+        const startedAt = performance.now()
+
+        if (!this.initialised) {
+            const { BreserInit } = await import("./breser")
+            await BreserInit()
+            this.initialised = true
+        }
+
+        const candidates = this.matching(query)
+        const counts = this.facetCounts(candidates)
+
+        const facets: Record<string, FacetCount[]> = {}
+        for (const [name, values] of counts) {
+            facets[name] = [...values.entries()]
+                .map(([value, count]) => ({ value, count }))
+                .sort((a, b) => (b.count - a.count) || a.value.localeCompare(b.value))
+        }
+
+        return {
+            facets,
+            facetRecords: candidates.length,
+            scanned: this.messages.length,
+            elapsedMs: Math.round((performance.now() - startedAt) * 100) / 100,
+        }
     }
 
     async fetchHistogram(query: RecordsQuery): Promise<Histogram> {
@@ -219,16 +265,7 @@ export class DemoDataSource implements DataSource {
         )
 
         // faceted rows are what the sidebar counts
-        const counts = new Map<string, Map<string, number>>()
-        candidates.forEach((_, index) => {
-            for (const facet of rows[index].facets) {
-                if (!counts.has(facet.name)) {
-                    counts.set(facet.name, new Map())
-                }
-                const values = counts.get(facet.name)!
-                values.set(facet.value, (values.get(facet.value) ?? 0) + 1)
-            }
-        })
+        const counts = this.facetCounts(candidates)
 
         if (query.facets && Object.keys(query.facets).length > 0) {
             const kept: number[] = []

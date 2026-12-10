@@ -78,8 +78,23 @@ export interface DataSource {
     fetchPage(query: RecordsQuery): Promise<RecordsPage>
     /** Counts per time bucket over the whole buffer, for the chart. */
     fetchHistogram(query: RecordsQuery): Promise<Histogram>
+    /**
+     * Facet counts over the whole buffer for a query.
+     *
+     * They belong to the question, not to the page: reading them from a page left
+     * the sidebar numbers moving as the user scrolled.
+     */
+    fetchFacets(query: RecordsQuery): Promise<FacetsPage>
     /** Sequence number to start following from. */
     latestSeq(): Promise<number>
+}
+
+export type FacetsPage = {
+    facets: Record<string, FacetCount[]>
+    /** How many matching records the counts cover. */
+    facetRecords: number
+    scanned: number
+    elapsedMs: number
 }
 
 export const DEFAULT_LIMIT = 200
@@ -164,6 +179,27 @@ export class HttpDataSource implements DataSource {
         const body = await response.json()
 
         return toPage(body)
+    }
+
+    async fetchFacets(query: RecordsQuery): Promise<FacetsPage> {
+        const params = new URLSearchParams()
+
+        params.set("scan", String(query.scan ?? DEFAULT_SCAN))
+
+        if (query.query && query.query.trim().length > 0) {
+            params.set("q", query.query)
+        }
+
+        for (const [name, value] of toSelection(query.facets)) {
+            params.append("facet", `${name}:${value}`)
+        }
+
+        const response = await this.clientFetch(`api/v1/facets?${params.toString()}`)
+        if (!response.ok) {
+            throw new Error(errorMessage(await response.text(), response.status))
+        }
+
+        return toFacets(await response.json())
     }
 
     async fetchHistogram(query: RecordsQuery): Promise<Histogram> {
@@ -253,6 +289,23 @@ export const errorMessage = (body: string, status: number): string => {
 }
 
 /** Turns the API response into a page, tolerating an older backend's shape. */
+export const toFacets = (body: any): FacetsPage => {
+    const facets: Record<string, FacetCount[]> = {}
+    for (const name of Object.keys(body?.facets ?? {})) {
+        facets[name] = (body.facets[name] ?? []).map((entry: any) => ({
+            value: String(entry.value),
+            count: Number(entry.count ?? 0),
+        }))
+    }
+
+    return {
+        facets,
+        facetRecords: Number(body?.facet_records ?? 0),
+        scanned: Number(body?.scanned ?? 0),
+        elapsedMs: Number(body?.elapsed_ms ?? 0),
+    }
+}
+
 export const toPage = (body: any): RecordsPage => {
     // Records come back without an id: the sequence number is their identity, and
     // the table and the paging de-duplication both key on it.

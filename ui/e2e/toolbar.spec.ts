@@ -283,3 +283,44 @@ test.describe("wheel scrolling", () => {
         await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
     })
 })
+
+test.describe("facet counts while scrolling", () => {
+    /** Opens the demo with the stream stopped, so the dataset holds still. */
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    const facetItems = async (page: import("@playwright/test").Page) =>
+        page.evaluate(() => [...document.querySelectorAll(".facet-item")].map(item => item.innerText.trim()))
+
+    test("do not change when scrolling loads more records", async ({ page }) => {
+        await openDemo(page)
+
+        await expect.poll(async () => (await facetItems(page)).length).toBeGreaterThan(0)
+        const before = await facetItems(page)
+
+        // load the window before this one, then the one before that
+        const scroll = page.locator(".right-col")
+        for (let i = 0; i < 2; i++) {
+            await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+            await page.waitForTimeout(1200)
+        }
+
+        expect(await rowCount(page)).toBeGreaterThan(500)
+        expect(await facetItems(page)).toEqual(before)
+    })
+
+    test("do change when the query changes", async ({ page }) => {
+        await openDemo(page)
+
+        await expect.poll(async () => (await facetItems(page)).length).toBeGreaterThan(0)
+        const before = await facetItems(page)
+
+        await search(page, 'level == "error"')
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(0)
+
+        await expect.poll(async () => facetItems(page)).not.toEqual(before)
+    })
+})

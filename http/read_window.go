@@ -55,6 +55,8 @@ type ReadWindowResult struct {
 	// Facets are the facet counts over the scanned window: name -> value ->
 	// count. Nil unless the request asked for them.
 	Facets map[string]map[string]int
+	// FacetRecords is how many matching records those counts cover.
+	FacetRecords int
 }
 
 // ReadWindow copies the records a request needs while holding the ring lock and
@@ -178,6 +180,56 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 
 		return applyTailFilter(result, items, req)
 	}
+}
+
+// FacetCounts counts facet values over the whole scanned window, without
+// returning records.
+//
+// Facets belong to the question ("what is in the buffer for this query"), not to
+// the page: a client that scrolled to older records must not see the counts
+// change under it.
+func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, error) {
+	c.ringMu.RLock()
+	window := c.windowLocked()
+	size := window.Count
+	result := ReadWindowResult{Window: window}
+
+	examined := size
+	if req.Scan > 0 && examined > req.Scan {
+		examined = req.Scan
+	}
+	from := size - examined
+	if from < 0 {
+		from = 0
+	}
+
+	candidates := c.ring.Slice(from, size)
+	c.ringMu.RUnlock()
+
+	items := make([]models.Message, 0, len(candidates))
+	for _, msg := range candidates {
+		matched := true
+		if req.Filter != nil {
+			ok, err := req.Filter(msg)
+			if err != nil {
+				return result, err
+			}
+			matched = ok
+		}
+		if !matched {
+			continue
+		}
+
+		items = append(items, msg)
+		if req.Facets != nil {
+			result.Facets = addFacetCounts(result.Facets, req.Facets(msg))
+		}
+	}
+
+	result.Scanned = len(candidates)
+	result.FacetRecords = len(items)
+
+	return result, nil
 }
 
 // applyReadFilter walks candidates oldest-first, keeping matching records until

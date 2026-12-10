@@ -34,6 +34,7 @@ const (
 const (
 	READ_API_META    = "api/v1/meta"
 	READ_API_RECORDS = "api/v1/records"
+	READ_API_FACETS  = "api/v1/facets"
 )
 
 // recordItem is one record as the API hands it out. Fields are never omitted to
@@ -169,6 +170,83 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 		}
 
 		writeJSON(w, http.StatusOK, body)
+	}
+}
+
+// facetsResponse is the facet counts for a query, independent of any page.
+type facetsResponse struct {
+	Generation   string                  `json:"generation"`
+	Facets       map[string][]facetValue `json:"facets"`
+	FacetRecords int                     `json:"facet_records"`
+	Scanned      int                     `json:"scanned"`
+	ElapsedMs    float64                 `json:"elapsed_ms"`
+	Truncated    bool                    `json:"truncated"`
+}
+
+// handleV1Facets counts facet values over the whole scanned buffer.
+//
+// The counts answer "what is in the buffer for this query", so they must not
+// depend on which page a client happens to be reading: scrolling through the
+// window left the sidebar numbers moving before this existed.
+func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
+			return
+		}
+
+		query := r.URL.Query()
+
+		req := ReadWindowRequest{}
+		if raw := query.Get("scan"); raw != "" {
+			scan, err := strconv.Atoi(raw)
+			if err != nil || scan < 0 {
+				httpError(fmt.Sprintf("invalid scan %q", raw), w, http.StatusBadRequest)
+				return
+			}
+			req.Scan = scan
+		}
+
+		filter, err := buildQueryFilter(query.Get("q"))
+		if err != nil {
+			httpError(err.Error(), w, http.StatusBadRequest)
+			return
+		}
+
+		// Facet selections narrow the counts exactly as they narrow the records.
+		if selection := parseFacetSelection(query["facet"]); len(selection) > 0 {
+			base := filter
+			filter = func(msg models.Message) (bool, error) {
+				if base != nil {
+					ok, err := base(msg)
+					if err != nil || !ok {
+						return ok, err
+					}
+				}
+
+				return messageMatchesFacets(clients.FacetsFor(msg), selection), nil
+			}
+		}
+
+		req.Filter = filter
+		req.Facets = clients.FacetsFor
+
+		started := time.Now()
+		result, err := clients.FacetCounts(req)
+		elapsedMs := float64(time.Since(started).Microseconds()) / 1000
+		if err != nil {
+			httpError(err.Error(), w, http.StatusBadRequest)
+			return
+		}
+
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(facetsResponse{
+			Generation:   result.Window.Generation,
+			Facets:       sortFacetCounts(result.Facets),
+			FacetRecords: result.FacetRecords,
+			Scanned:      result.Scanned,
+			ElapsedMs:    math.Round(elapsedMs*100) / 100,
+		})
 	}
 }
 

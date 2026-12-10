@@ -261,6 +261,7 @@ const clearSearchbar = () => {
  */
 const applyTimelineRange = (range: { from: number, to: number }) => {
   store.applyTimeframe(range)
+  void store.loadFacets(true)
 }
 
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
@@ -323,8 +324,16 @@ onMounted(async () => {
   watch(() => store.displayRows.length, () => nextTick(recalcWindow), { immediate: true })
 
   // a new query or a facet selection is a new window, not a local filter
-  watch(() => store.searchbar, () => { store.resetWindow(); void store.loadPage() })
-  watch(() => store.facetSelectionSignature, () => { store.resetWindow(); void store.loadPage() })
+  watch(() => store.searchbar, () => {
+    store.resetWindow()
+    void store.loadPage()
+    void store.loadFacets(true)
+  })
+  watch(() => store.facetSelectionSignature, () => {
+    store.resetWindow()
+    void store.loadPage()
+    void store.loadFacets(true)
+  })
 })
 
 const postAuth = () => {

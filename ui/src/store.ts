@@ -119,6 +119,9 @@ export const useMainStore = defineStore("main", () => {
     const rows = ref<Row[]>([])
     const rowsIds = ref<Record<string, boolean>>({})
     const facets = ref<FacetValues>({})
+    /** How many matching records the facet counts cover. */
+    const facetRecords = ref<number>(0)
+    const facetsLoaded = ref<boolean>(false)
     // The table is a window the backend produced, not a buffer: rows only ever
     // hold the records of the current page.
     const BUCKET_OVERRIDE_KEY = "logdy.histogram.buckets"
@@ -393,6 +396,7 @@ export const useMainStore = defineStore("main", () => {
         viewRange.value = null
         datepicker.value = { from: 0, to: 0 }
         loadCursor.value = null
+        void loadFacets(true)
     }
 
     const zoomedIn = computed(() => {
@@ -781,6 +785,10 @@ export const useMainStore = defineStore("main", () => {
      * before the oldest one already on screen, which is what scrolling up does.
      */
     const loadPage = async (mode: "replace" | "older" | "newer" = "replace"): Promise<LoadShift | null> => {
+        if (mode === "replace" && !facetsLoaded.value) {
+            facetsLoaded.value = true
+            void loadFacets(true)
+        }
         if (!dataSource.value) {
             return null
         }
@@ -892,7 +900,6 @@ export const useMainStore = defineStore("main", () => {
             }
 
             rebuildRows()
-            rebuildFacets(result.facets)
 
             void loadHistogram()
         } catch (error: any) {
@@ -1021,6 +1028,47 @@ export const useMainStore = defineStore("main", () => {
         void loadPage("replace")
     }
 
+    /**
+     * Reads the facet counts for the current query.
+     *
+     * Separate from the page on purpose: scrolling through the window used to
+     * replace the sidebar counts with the counts of the page that just arrived.
+     */
+    const FACETS_MIN_INTERVAL_MS = 1000
+    let facetsLoading = false
+    let facetsLoadedAt = 0
+
+    const loadFacets = async (force = false) => {
+        if (!dataSource.value) {
+            return
+        }
+
+        // A live stream refreshes the window twice a second; counting the facets
+        // over the whole buffer that often would be the most expensive thing the
+        // view does. Explicit question changes bypass the throttle.
+        if (!force && (facetsLoading || Date.now() - facetsLoadedAt < FACETS_MIN_INTERVAL_MS)) {
+            return
+        }
+
+        facetsLoading = true
+
+        try {
+            const result = await dataSource.value.fetchFacets({
+                query: effectiveQuery.value,
+                facets: selectedFacetValues(),
+                scan: DEFAULT_SCAN,
+            })
+
+            rebuildFacets(result.facets)
+            facetRecords.value = result.facetRecords
+            facetsLoadedAt = Date.now()
+        } catch {
+            // a broken query already reports itself in the search bar
+        } finally {
+            facetsLoading = false
+        }
+    }
+
     const loadOlder = async (): Promise<LoadShift | null> => {
         return loadPage("older")
     }
@@ -1086,6 +1134,7 @@ export const useMainStore = defineStore("main", () => {
             }
 
             void loadPage("replace")
+            void loadFacets()
         }, 500)
     }
 
@@ -1146,6 +1195,7 @@ export const useMainStore = defineStore("main", () => {
         setDataSource,
         loadPage,
         loadOlder,
+        loadFacets,
         loadWindow,
         resetWindow,
         setPageSize,
@@ -1164,6 +1214,7 @@ export const useMainStore = defineStore("main", () => {
         facetSelectionSignature,
 
         facets,
+        facetRecords,
         isFacetActive,
         clearFacet,
         searchbar,
