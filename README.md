@@ -164,6 +164,17 @@ value adds `origin.container == "…"` to the query.
 > container picker is only enabled by the `docker` command, never by the other
 > modes, and it is protected by `--ui-pass` when that is set.
 
+**Lifecycle events** stream alongside the logs by default (`--events`, on):
+`die`, `oom`, `kill`, `restart`, `start/stop` and `health_status` become JSON
+records labelled `source: docker` with a level (`die` with a non-zero exit,
+`oom` and `unhealthy` are errors), so the buffer tells you a container was
+OOM-killed before its log stream just ends. `--events=false` turns it off.
+
+**Resource stats** are opt-in (`--stats`): attached containers produce one
+JSON record per 5 seconds (`cpu_percent`, `mem_usage`/`mem_percent`,
+`net_rx`/`net_tx`, `block_read`/`block_write`, `pids`), throttled because the
+buffer is for logs, not a metrics database.
+
 ### Use as a Go library
 ```go
 package main

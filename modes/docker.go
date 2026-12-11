@@ -2,6 +2,7 @@ package modes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -31,6 +32,12 @@ type DockerSource struct {
 	mu      sync.Mutex
 	streams map[string]*dockerStream
 	closed  bool
+
+	// eventsCancel stops the daemon event stream (started once per source by
+	// EnableEvents); statsEnabled makes attached containers stream stats ticks.
+	eventsOnce   sync.Once
+	eventsCancel context.CancelFunc
+	statsEnabled bool
 }
 
 // dockerStream is one container being read.
@@ -158,8 +165,92 @@ func (s *DockerSource) attach(detail docker.ContainerDetail, opts docker.LogOpti
 	}).Info("Streaming docker container logs")
 
 	go s.stream(ctx, stream, opts)
+	if s.statsEnabled {
+		go s.statsLoop(ctx, stream)
+	}
 
 	return attachment, nil
+}
+
+// EnableEvents starts streaming daemon lifecycle events (die, oom, restart,
+// health_status) into the buffer — the alert source: a container that was
+// OOM-killed says so here before its log stream ends. Idempotent.
+func (s *DockerSource) EnableEvents() {
+	s.eventsOnce.Do(func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		s.eventsCancel = cancel
+		go s.eventsLoop(ctx)
+	})
+}
+
+// EnableStats makes attached containers stream resource stats alongside their
+// logs. Must be called before Attach for the streams to pick it up.
+func (s *DockerSource) EnableStats() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.statsEnabled = true
+}
+
+// eventsLoop reads the daemon event stream until the source is closed.
+func (s *DockerSource) eventsLoop(ctx context.Context) {
+	err := s.client.Events(ctx, func(ev docker.Event) {
+		raw, err := json.Marshal(ev.Summary())
+		if err != nil {
+			return
+		}
+
+		level := ev.Level()
+		logType := models.MessageTypeStdout
+		if level == "error" || level == "warn" {
+			logType = models.MessageTypeStderr
+		}
+
+		ProduceMessageStringTimestamped(s.ch, string(raw), logType, &models.MessageOrigin{
+			Container:   ev.Name(),
+			ContainerId: ev.Actor.ID,
+			ApiSource:   "docker",
+			Source:      "docker",
+			Service:     ev.Name(),
+			Level:       level,
+		}, ev.Timestamp())
+	})
+	if err != nil && ctx.Err() == nil {
+		utils.Logger.WithFields(logrus.Fields{"error": err.Error()}).
+			Warn("Docker event stream stopped")
+	}
+}
+
+// statsInterval throttles stats records to one per container per interval:
+// ticks arrive roughly every second, and the buffer is for logs, not a
+// metrics database.
+const statsInterval = 5 * time.Second
+
+// statsLoop streams resource stats for one attached container. It shares the
+// stream's context, so detaching the container stops its stats too.
+func (s *DockerSource) statsLoop(ctx context.Context, stream *dockerStream) {
+	last := time.Time{}
+	err := s.client.Stats(ctx, stream.id, func(tick docker.Stats) {
+		if time.Since(last) < statsInterval {
+			return
+		}
+		last = time.Now()
+
+		raw, err := json.Marshal(tick.Fields())
+		if err != nil {
+			return
+		}
+		ProduceMessageStringTimestamped(s.ch, string(raw), models.MessageTypeStdout, &models.MessageOrigin{
+			Container:   stream.name,
+			ContainerId: stream.id,
+			ApiSource:   "docker",
+			Source:      "docker",
+			Service:     stream.name,
+		}, time.Now())
+	})
+	if err != nil && ctx.Err() == nil {
+		utils.Logger.WithFields(logrus.Fields{"container": stream.name, "error": err.Error()}).
+			Debug("Docker stats stream stopped")
+	}
 }
 
 // stream reads the daemon's log stream until it ends or the attachment is
@@ -293,6 +384,10 @@ func (s *DockerSource) Close() {
 	defer s.mu.Unlock()
 
 	s.closed = true
+
+	if s.eventsCancel != nil {
+		s.eventsCancel()
+	}
 
 	for id, stream := range s.streams {
 		stream.cancel()

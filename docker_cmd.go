@@ -52,6 +52,13 @@ var dockerDefaultLayout = []byte(`{
       "handlerTsCode": "(line: Message): CellHandler => { const stderr = line.log_type === 2; return { text: stderr ? 'stderr' : 'stdout', style: stderr ? { color: '#ff6b6b' } : {} } }"
     },
     {
+      "id": "level",
+      "name": "Level",
+      "width": 80,
+      "faceted": true,
+      "handlerTsCode": "(line: Message): CellHandler => { const level = (line.origin || {}).level || ''; const err = ['emerg','alert','crit','critical','err','error','fatal','panic'].includes(level.toLowerCase()); const warn = ['warn','warning'].includes(level.toLowerCase()); return { text: level || '-', style: err ? { color: '#ff6b6b' } : (warn ? { color: '#f0b429' } : {}) } }"
+    },
+    {
       "id": "message",
       "name": "Message",
       "width": 620,
@@ -101,6 +108,18 @@ func startDockerMode(cmd *cobra.Command, args []string, in io.Reader, out io.Wri
 	}
 
 	source := modes.NewDockerSource(client, http.Ch)
+
+	// Daemon lifecycle events are the alert stream (die, oom, restart,
+	// health_status) and stats are opt-in metrics; both land in the same
+	// buffer labelled source=docker.
+	eventsOn, _ := cmd.Flags().GetBool("events")
+	if eventsOn {
+		source.EnableEvents()
+	}
+	statsOn, _ := cmd.Flags().GetBool("stats")
+	if statsOn {
+		source.EnableStats()
+	}
 
 	// RunE is also called directly by tests (and by any embedder), where cobra
 	// has not filled the command context in yet.

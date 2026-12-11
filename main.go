@@ -261,6 +261,8 @@ func init() {
 	dockerCmd.Flags().StringP("tail", "", "1000", "How many historical log lines to load per container before following, or 'all'")
 	dockerCmd.Flags().StringP("since", "", "", "Only load logs newer than the given duration (10m) or RFC3339 timestamp")
 	dockerCmd.Flags().BoolP("no-follow", "", false, "Load the selected logs and stop following new lines (snapshot mode)")
+	dockerCmd.Flags().BoolP("events", "", true, "Stream daemon lifecycle events (die, oom, restart, health_status) into the buffer")
+	dockerCmd.Flags().BoolP("stats", "", false, "Stream container resource stats (CPU/mem/net, one record per 5s) for attached containers")
 	rootCmd.AddCommand(dockerCmd)
 
 }
