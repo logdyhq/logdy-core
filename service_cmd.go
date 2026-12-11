@@ -94,6 +94,10 @@ Examples:
 		return startServiceMode(cmd, os.Stdout)
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
+		// --detect-only is a report command: it must exit without a server.
+		if detectOnly, _ := cmd.Flags().GetBool("detect-only"); detectOnly {
+			return
+		}
 		startWebServer(cmd)
 	},
 }
