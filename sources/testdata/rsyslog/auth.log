@@ -1,0 +1,3 @@
+<38>Dec 11 10:00:00 web01 sshd[2189]: Accepted password for root from 203.0.113.5 port 52244 ssh2
+<85>Dec 11 10:00:01 web01 sudo: root : TTY=pts/0 ; PWD=/root ; USER=root ; COMMAND=/bin/bash
+Dec 11 10:00:02 web01 systemd-logind[712]: New session 42 of user deploy.

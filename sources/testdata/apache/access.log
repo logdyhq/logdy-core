@@ -1,0 +1,2 @@
+198.51.100.7 - frank [11/Dec/2026:10:05:00 +0000] "POST /login HTTP/1.1" 401 512 "https://shop.example.com/login" "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
+203.0.113.9 - - [11/Dec/2026:10:05:01 +0000] "GET /api/v1/orders HTTP/1.1" 500 0 "-" "curl/8.4.0"

@@ -1,0 +1,3 @@
+[2026-12-11 10:00:00] production.ERROR: SQLSTATE[HY000] [2002] Connection refused {"exception":"RuntimeException"} []
+[2026-12-11 10:00:01] local.DEBUG: User 42 signed in
+[2026-12-11 10:00:02] production.WARNING: Payment retry 2/3 for order 5512

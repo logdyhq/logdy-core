@@ -19,6 +19,16 @@ type Buffer[T any] struct {
 	weigh    func(T) int64
 	bytes    int64
 	dropped  uint64
+
+	// group, when set, names the tenant of an element ("nginx", "pm2", …) and
+	// enables per-group eviction: an element whose group already holds more
+	// than maxShare of the buffer evicts that group's own oldest elements
+	// instead of the buffer's front, so a chatty source cannot push every
+	// other source's history out of the window. An empty group name means
+	// "ungrouped": never quota-limited, never a scan target.
+	group    func(T) string
+	maxShare float64
+	groups   map[string]int
 }
 
 // NewBuffer creates a buffer that holds at most maxItems elements and maxBytes
@@ -51,14 +61,114 @@ func (b *Buffer[T]) weight(elem T) int64 {
 	return b.weigh(elem)
 }
 
+// SetGroupLimit enables per-group eviction. group names the tenant of each
+// element ("" = ungrouped); maxShare is the fraction of maxItems a single
+// group may hold before it starts evicting its own oldest elements instead of
+// the buffer's front (0 or out of range means a default of 0.5). Must be
+// called before the first Push.
+func (b *Buffer[T]) SetGroupLimit(group func(T) string, maxShare float64) {
+	if maxShare <= 0 || maxShare > 1 {
+		maxShare = 0.5
+	}
+	b.group = group
+	b.maxShare = maxShare
+	b.groups = map[string]int{}
+}
+
+// groupQuota is the item count one group may hold before self-evicting.
+// Zero when grouping is off or there is no item bound to enforce against.
+func (b *Buffer[T]) groupQuota() int {
+	if b.groups == nil || b.maxItems <= 0 {
+		return 0
+	}
+	quota := int(float64(b.maxItems) * b.maxShare)
+	if quota < 1 {
+		quota = 1
+	}
+	return quota
+}
+
+// keyOf returns the element's group, or "" when grouping is off.
+func (b *Buffer[T]) keyOf(elem T) string {
+	if b.group == nil {
+		return ""
+	}
+	return b.group(elem)
+}
+
+// evictFront drops the oldest element.
+func (b *Buffer[T]) evictFront() {
+	var zero T
+	elem := b.items[b.head]
+	b.bytes -= b.weight(elem)
+	b.items[b.head] = zero
+	b.head++
+	b.dropped++
+	b.uncount(elem)
+}
+
+// evictGroupOldest drops the oldest element belonging to key, scanning from
+// the front. The scan runs only for over-quota pushes of a dense group, where
+// its oldest element sits close to the front, so it is short exactly when it
+// happens. It reports whether anything was evicted; the caller falls back to
+// the front when it finds nothing.
+func (b *Buffer[T]) evictGroupOldest(key string) bool {
+	for i := b.head; i < len(b.items); i++ {
+		if b.keyOf(b.items[i]) != key {
+			continue
+		}
+		var zero T
+		b.bytes -= b.weight(b.items[i])
+		b.items[i] = zero
+		b.dropped++
+		b.uncountKey(key)
+		if i == b.head {
+			b.head++
+		} else {
+			// Middle hole: remove it while preserving order.
+			copy(b.items[i:], b.items[i+1:])
+			b.items[len(b.items)-1] = zero
+			b.items = b.items[:len(b.items)-1]
+		}
+		return true
+	}
+	return false
+}
+
+// uncount decrements the group count of an evicted element.
+func (b *Buffer[T]) uncount(elem T) {
+	b.uncountKey(b.keyOf(elem))
+}
+
+func (b *Buffer[T]) uncountKey(key string) {
+	if b.groups == nil || key == "" {
+		return
+	}
+	if n := b.groups[key]; n > 1 {
+		b.groups[key] = n - 1
+	} else {
+		delete(b.groups, key)
+	}
+}
+
 // Push appends an element and evicts from the front until the buffer fits. It
 // reports how many elements were evicted. The most recent element is always
 // kept, even when it alone exceeds maxBytes: dropping it would leave the
 // buffer empty while the producer keeps pushing.
+//
+// With grouping on, eviction prefers the pushing element's own group once that
+// group is over its quota: a chatty source rotates its own tail and leaves
+// other sources' records alone. Otherwise the front goes, oldest-first, as
+// without grouping.
 func (b *Buffer[T]) Push(elem T) int {
 	b.items = append(b.items, elem)
 	b.bytes += b.weight(elem)
+	key := b.keyOf(elem)
+	if b.groups != nil && key != "" {
+		b.groups[key]++
+	}
 
+	quota := b.groupQuota()
 	evicted := 0
 	for b.Len() > 1 {
 		overItems := b.maxItems > 0 && b.Len() > b.maxItems
@@ -67,12 +177,16 @@ func (b *Buffer[T]) Push(elem T) int {
 			break
 		}
 
-		var zero T
-		b.bytes -= b.weight(b.items[b.head])
-		b.items[b.head] = zero
-		b.head++
-		b.dropped++
-		evicted++
+		before := b.dropped
+		if quota > 0 && key != "" && b.groups[key] > quota {
+			// The pushing group is over quota: it rotates its own tail.
+			if b.evictGroupOldest(key) {
+				evicted += int(b.dropped - before)
+				continue
+			}
+		}
+		b.evictFront()
+		evicted += int(b.dropped - before)
 	}
 
 	b.compact()

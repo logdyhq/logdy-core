@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"strconv"
 
 	"github.com/logdyhq/logdy-core/http"
 	"github.com/logdyhq/logdy-core/modes"
@@ -116,6 +117,23 @@ func getIntCfgVal(cli string, cmd *cobra.Command) int64 {
 	return getConfigValue(getFlagInt(cli, cmd, false), getFlagInt(cli, cmd, true))
 }
 
+// getSourceShareCfgVal reads --max-source-share (env LOGDY_MAX_SOURCE_SHARE):
+// a fraction in (0, 1]. Anything else keeps the default so a typo cannot
+// silently disable the per-source limits.
+func getSourceShareCfgVal(cmd *cobra.Command, env string) float64 {
+	raw := getStringCfgVal("max-source-share", env, cmd)
+	if raw == "" {
+		return http.DEFAULT_SOURCE_SHARE
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v <= 0 || v > 1 {
+		utils.Logger.WithFields(logrus.Fields{"value": raw}).
+			Warn("Invalid max-source-share, using the default")
+		return http.DEFAULT_SOURCE_SHARE
+	}
+	return v
+}
+
 func parseConfig(cmd *cobra.Command) {
 	config = &http.Config{
 		HttpPathPrefix: "",
@@ -136,6 +154,7 @@ func parseConfig(cmd *cobra.Command) {
 	config.BulkWindowMs = getIntCfgVal("bulk-window", cmd)
 	config.MaxMessageCount = getIntCfgVal("max-message-count", cmd)
 	config.BufferBytes = getSizeCfgVal("buffer-size", prefix+"BUFFER_SIZE", cmd, http.DEFAULT_BUFFER_BYTES)
+	config.MaxSourceShare = getSourceShareCfgVal(cmd, prefix+"MAX_SOURCE_SHARE")
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)

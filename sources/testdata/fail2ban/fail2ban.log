@@ -1,0 +1,2 @@
+<85>Dec 11 10:02:00 web01 fail2ban.actions[1234]: [sshd] Ban 203.0.113.9
+2026-12-11 10:03:00,123 fail2ban.actions [1234]: NOTICE [sshd] Unban 203.0.113.9

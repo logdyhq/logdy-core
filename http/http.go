@@ -210,6 +210,10 @@ type Config struct {
 	// BufferBytes caps the message buffer by accounted size; 0 means the
 	// default (DEFAULT_BUFFER_BYTES).
 	BufferBytes int64
+	// MaxSourceShare is how much of the message buffer a single source may
+	// hold before it starts rotating its own tail instead of evicting other
+	// sources' records; 0 means DEFAULT_SOURCE_SHARE.
+	MaxSourceShare float64
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor

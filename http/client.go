@@ -214,7 +214,30 @@ func NewClients(msgs <-chan Message, maxCount int64) *ClientsStruct {
 
 // NewClientsWithBuffer starts a client registry whose buffer is bounded by both
 // an item count and a byte budget (maxBytes <= 0 means no byte budget).
+// Per-source eviction limits use the default share (DEFAULT_SOURCE_SHARE).
 func NewClientsWithBuffer(msgs <-chan Message, maxCount int64, maxBytes int64) *ClientsStruct {
+	return NewClientsWithBufferShare(msgs, maxCount, maxBytes, DEFAULT_SOURCE_SHARE)
+}
+
+// DEFAULT_SOURCE_SHARE is how much of the message buffer one source may hold
+// before it starts rotating its own tail instead of evicting other sources'
+// records. Without it a chatty container or file pushes the auth log out of
+// the window — the dilution pitfall of mixing every source in one ring.
+const DEFAULT_SOURCE_SHARE = 0.5
+
+// messageSourceKey is the ring's group key: which source produced a message.
+// Messages without a labelled origin (piped stdin) are ungrouped and never
+// quota-limited.
+func messageSourceKey(m Message) string {
+	if m.Origin == nil {
+		return ""
+	}
+	return m.Origin.Source
+}
+
+// NewClientsWithBufferShare is NewClientsWithBuffer with an explicit source
+// share (the fraction of maxCount one source may hold, 0 < share <= 1).
+func NewClientsWithBufferShare(msgs <-chan Message, maxCount int64, maxBytes int64, sourceShare float64) *ClientsStruct {
 	if maxCount == 0 {
 		maxCount = 100_000
 	}
@@ -231,6 +254,8 @@ func NewClientsWithBuffer(msgs <-chan Message, maxCount int64, maxBytes int64) *
 			Count:    0,
 		},
 	}
+	// Must happen before Start() consumes the channel.
+	cls.ring.SetGroupLimit(messageSourceKey, sourceShare)
 
 	go cls.Start()
 
@@ -733,7 +758,11 @@ func InitializeClients(config Config) *ClientsStruct {
 		maxBytes = DEFAULT_BUFFER_BYTES
 	}
 
-	Clients = NewClientsWithBuffer(mainChan, config.MaxMessageCount, maxBytes)
+	sourceShare := config.MaxSourceShare
+	if sourceShare == 0 {
+		sourceShare = DEFAULT_SOURCE_SHARE
+	}
+	Clients = NewClientsWithBufferShare(mainChan, config.MaxMessageCount, maxBytes, sourceShare)
 
 	loader := columns.NewLoader(config.ConfigFilePath)
 	loader.SetFallback(config.DefaultLayout)

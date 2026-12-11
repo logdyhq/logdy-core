@@ -1,0 +1,2 @@
+2026-12-11T10:01:00.000000Z 0 [Note] [MY-010098] [Server] Server startup complete. ready for connections.
+2026-12-11T10:01:05.000000Z 0 [ERROR] [MY-013171] [InnoDB] Cannot open datafile for read-only: './shop/orders.ibd'

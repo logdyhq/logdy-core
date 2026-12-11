@@ -1,0 +1,13 @@
+# Extra server options (RHEL my.cnf.d fragment).
+#
+# /etc/my.cnf.d/zz-logging.cnf
+
+[mysqld]
+datadir=/var/lib/mysql
+socket=/var/lib/mysql/mysql.sock
+# RHEL spells the option with a hyphen
+log-error=/var/log/mysql/zz-hyphen.log
+# the underscore spelling works too
+log_error = /var/log/mysql/zz.log
+slow_query_log=1
+slow_query_log_file=/var/log/mysql/zz-slow.log

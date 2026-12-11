@@ -98,6 +98,12 @@ filterable and facets work per source. The tail engine follows log rotation
 (logrotate rename+create and copytruncate) and in-place truncation (pm2
 truncates its logs on flush); journald is read via `journalctl -o json -f`.
 
+Mixing every source in one buffer would let a chatty container evict the auth
+log you needed, so the buffer enforces **per-source ring limits**: one source
+may hold at most `--max-source-share` (default 0.5) of the message buffer,
+and past that it rotates its own oldest records instead of everyone else's.
+Messages without a source label (piped stdin) are never limited.
+
 ### Reading Docker containers
 `logdy docker` reads the container list straight from the Docker daemon, asks
 which containers to follow and streams their logs into the same in-memory buffer
@@ -324,6 +330,7 @@ Flags:
   -t, --fallthrough                   Will fallthrough all of the stdin received to the terminal as is (will display incoming messages)
   -h, --help                          help for logdy
       --max-message-count int         Max number of messages that will be stored in a buffer for further retrieval. On buffer overflow, oldest messages will be removed. (default 100000)
+      --max-source-share string       How much of the message buffer a single source may hold (0-1] before it starts rotating its own tail instead of evicting other sources' records (env: LOGDY_MAX_SOURCE_SHARE) (default "0.5")
   -n, --no-analytics                  Opt-out from sending anonymous analytical data that helps improve Logdy
   -u, --no-updates                    Opt-out from checking updates on program startup
   -p, --port string                   Port on which the Web UI will be served (env: LOGDY_PORT) (default "8080")
