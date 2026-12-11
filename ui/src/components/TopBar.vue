@@ -42,21 +42,18 @@ const clearTimeframe = () => {
 
 </script>
 <template>
-    <div class="timeframe">
-        <button @click="datepickerVisible = true" class="timeframe-chip"
+    <div class="ctrls">
+        <button @click="datepickerVisible = true" class="ctrl-btn timeframe-chip"
             :class="{ active: store.timeframeActive }" :title="store.timeframeActive
                 ? 'Showing logs in ' + store.datepickerLabel + ' — click to change'
                 : 'All time — click to show only a time range'">
-            <Clock />
+            <Clock width="15" height="15" />
             <span v-html="store.datepickerLabel"></span>
             <span v-if="store.timeframeActive" class="timeframe-clear" title="Clear the timeframe"
                 @click.stop="clearTimeframe">
-                <Close />
+                <Close width="11" height="11" />
             </span>
         </button>
-        <DateModal v-if="datepickerVisible" @close="datepickerVisible = false" @change="updateDates" />
-    </div>
-    <div class="ctrls">
         <button v-if="store.initSettings?.dockerEnabled" @click="store.modalShow = 'docker'" class="ctrl-btn"
             v-tooltip="'Pick docker containers to stream their logs'">
             <Docker width="17" height="17" />
@@ -77,4 +74,5 @@ const clearTimeframe = () => {
             <Cog width="17" height="17" />
         </button>
     </div>
+    <DateModal v-if="datepickerVisible" @close="datepickerVisible = false" @change="updateDates" />
 </template>

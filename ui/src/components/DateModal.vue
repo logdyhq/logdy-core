@@ -66,12 +66,12 @@ const submitDates = (close?: boolean) => {
 <template>
     <div class="modal">
         <div class="date-picker">
-            <span style="margin-bottom:5px">Pick from:</span>
-            <div>
-                <input type="datetime-local" step="1" class="date-from" v-model="from" />
-                <button class="btn-sm" @click="setToNow('from')" style="margin-left:4px; margin-right: 0;">Now</button>
+            <span class="picker-label">Pick from:</span>
+            <div class="picker-row">
+                <input type="datetime-local" step="1" class="date-input" v-model="from" />
+                <button class="btn-sm" @click="setToNow('from')">Now</button>
             </div>
-            <div>
+            <div class="presets">
                 <button class="btn-sm" @click="changePeriod('5_m')">Past 5 minutes</button>
                 <button class="btn-sm" @click="changePeriod('15_m')">Past 15 minutes</button>
                 <button class="btn-sm" @click="changePeriod('30_m')">Past 30 minutes</button>
@@ -79,14 +79,14 @@ const submitDates = (close?: boolean) => {
                 <button class="btn-sm" @click="changePeriod('4_h')">Past 4 hours</button>
                 <button class="btn-sm" @click="changePeriod('1_d')">Past 1 day</button>
             </div>
-            <hr style="width:100%" />
-            <span style="margin-bottom:5px">Pick to:</span>
-            <div>
-                <input type="datetime-local" step="1" v-model="to" />
-                <button class="btn-sm" @click="setToNow('to')" style="margin-left:4px; margin-right: 0;">Now</button>
+            <hr />
+            <span class="picker-label">Pick to:</span>
+            <div class="picker-row">
+                <input type="datetime-local" step="1" class="date-input" v-model="to" />
+                <button class="btn-sm" @click="setToNow('to')">Now</button>
             </div>
-            <hr style="width:100%" />
-            <div style="margin-top:7px">
+            <hr />
+            <div class="submit-row">
                 <button class="btn-sm" @click="submitDates()">Submit</button>
                 <button class="btn-sm" @click="submitDates(true)">Submit and close</button>
                 <button class="btn-sm" @click="changePeriod()">Clear</button>
@@ -97,47 +97,97 @@ const submitDates = (close?: boolean) => {
 </template>
 
 <style lang="scss" scoped>
+// Click-away layer only: the picker is a dropdown anchored under the toolbar
+// cluster, not a centred dialog.
 .overlay {
     position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
+    inset: 0;
     z-index: 9999;
 }
 
 .modal {
     position: absolute;
+    top: calc(100% + 10px);
+    right: 0;
     display: flex;
     flex-direction: column;
-    transform: translate(-50%, 0);
-    border: 3px solid rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
-
-    width: 250px;
-    max-height: calc(100% - 100px);
-    overflow-y: scroll;
+    width: 320px;
+    max-height: calc(100vh - 80px);
+    overflow-y: auto;
     background: var(--hl-bg);
+    border: 1px solid var(--hl-bg3);
+    border-radius: 12px;
+    box-shadow: 0 16px 48px rgba(0, 0, 0, .4), 0 2px 8px rgba(0, 0, 0, .25);
+    padding: 16px 18px;
     z-index: 10000;
-    padding: 20px;
+    animation: picker-in .15s cubic-bezier(.2, .8, .3, 1);
 
     .date-picker {
-
         display: flex;
         flex-direction: column;
+        gap: 8px;
+    }
 
-        .date-from {
-            margin-bottom: 10px;
+    .picker-label {
+        color: var(--text-muted, #bbb);
+        font-size: 12px;
+        font-weight: 500;
+    }
+
+    .picker-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+
+        .date-input {
+            flex: 1;
+            min-width: 0;
         }
+    }
 
-        span.picker {
-            cursor: pointer;
-            padding: 3px;
+    .date-input {
+        border: 1px solid var(--hl-bg3);
+        border-radius: 8px;
+        background: var(--bg-btn);
+        color: var(--font);
+        padding: 5px 8px;
+        font-size: 12px;
+        font-family: inherit;
 
-            &:hover {
-                background: rgba(255, 255, 255, 0.1);
-            }
+        &:focus {
+            outline: none;
+            border-color: var(--info, #4c9aff);
         }
+    }
+
+    .presets {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    hr {
+        width: 100%;
+        margin: 4px 0;
+        opacity: .15;
+    }
+
+    .submit-row {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 2px;
+    }
+
+    .btn-sm {
+        margin-right: 0;
+    }
+}
+
+@keyframes picker-in {
+    from {
+        opacity: 0;
+        transform: translateY(-6px);
     }
 }
 </style>

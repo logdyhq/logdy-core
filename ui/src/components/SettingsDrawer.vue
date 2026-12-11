@@ -454,8 +454,8 @@ const addMiddleware = () => {
     <div class="drawer">
         <div class="inner-drawer">
             <div class="header">
-                <button class="btn" style="margin-right:3px;" @click="useMainStore().modalShow = 'import'">Export / import settings and columns</button>
-                <button class="btn" style="padding:0.6em; margin-right:3px;" @click="themeHandler.toggleTheme()">
+                <button class="btn" @click="useMainStore().modalShow = 'import'">Export / import settings and columns</button>
+                <button class="btn" @click="themeHandler.toggleTheme()">
                     <Sun v-if="themeHandler.theme.value === 'dark'" />
                     <Moon v-if="themeHandler.theme.value === 'light'" />
                 </button>
@@ -620,17 +620,21 @@ hr {
 
 .drawer {
     position: fixed;
-    right: 0;
-    top: 0;
-    width: 900px;
-    height: calc(100vh - 22px);
+    top: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: min(900px, calc(100vw - 24px));
+    display: flex;
+    flex-direction: column;
     background: var(--hl-bg);
+    border: 1px solid var(--hl-bg3);
+    border-radius: 14px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .45), 0 2px 10px rgba(0, 0, 0, .25);
     z-index: 999;
-    opacity: 0.97;
-    padding: 10px;
+    padding: 20px 24px;
 
     h4 {
-        margin: 2px;
+        margin: 2px 0 8px;
     }
 
 
@@ -646,13 +650,14 @@ hr {
         }
 
         .buttons {
-            margin-top: 10px;
-            background: rgba(0, 0, 0, .2);
-            padding: 10px;
+            margin-top: 12px;
+            background: color-mix(in srgb, var(--hl-bg2) 35%, transparent);
+            border-radius: 10px;
+            padding: 12px;
             text-align: right;
 
             button {
-                font-size: 16px;
+                font-size: 13px;
                 margin-right: 5px;
             }
 
@@ -662,9 +667,9 @@ hr {
         }
 
         .block {
-            border-bottom: 1px solid rgba(255, 255, 255, .1);
-            padding-bottom: 8px;
-            margin-bottom: 8px;
+            border-bottom: 1px solid var(--hl-bg);
+            padding-bottom: 10px;
+            margin-bottom: 10px;
         }
     }
 
@@ -699,13 +704,17 @@ hr {
     }
 
     .inner-drawer {
-        margin-top: 10px;
-        height: calc(100% - 15px);
-        overflow-y: scroll;
+        flex: 1;
+        margin-top: 12px;
+        min-height: 0;
+        overflow-y: auto;
 
         .header {
+            display: flex;
+            align-items: center;
+            justify-content: flex-end;
+            gap: 8px;
             width: 100%;
-            text-align: right;
         }
     }
 
@@ -719,9 +728,9 @@ hr {
 }
 
 .btn-sm {
-    padding: 4px 6px;
+    padding: 5px 9px;
     margin-right: 4px;
-    border-radius: 4px;
+    border-radius: 6px;
     font-size: 12px;
 
     &.active {

@@ -93,60 +93,6 @@
         box-sizing: border-box;
       }
       
-      // The timeframe selector: a labelled chip rather than a bare text button,
-      // because a hidden range filter is a trap (it silently hides records).
-      .timeframe-chip {
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        flex: 0 0 auto;
-        height: 30px;
-        padding: 0 11px;
-        font-size: 12px;
-        font-weight: 600;
-        border-radius: 999px;
-        border: 1px solid var(--hl-bg);
-        background: transparent;
-        color: var(--text-muted, #bbb);
-        cursor: pointer;
-        white-space: nowrap;
-
-        svg {
-          flex: 0 0 auto;
-          opacity: .8;
-        }
-
-        &:hover {
-          border-color: var(--text-muted, #bbb);
-          color: var(--text, #fff);
-        }
-
-        &.active {
-          border-color: var(--info, #4c9aff);
-          color: var(--text, #fff);
-          background: color-mix(in srgb, var(--info, #4c9aff) 18%, transparent);
-        }
-
-        .timeframe-clear {
-          display: flex;
-          align-items: center;
-          margin-left: 2px;
-          padding: 2px;
-          border-radius: 50%;
-          opacity: .75;
-
-          svg {
-            width: 12px;
-            height: 12px;
-          }
-
-          &:hover {
-            opacity: 1;
-            background: rgba(255, 255, 255, .15);
-          }
-        }
-      }
-
       // The help link and the clear button are icon buttons of the same size,
       // so the whole search row shares one rhythm.
       .searchbar-docs {
@@ -206,6 +152,7 @@
     }
   
     .end {
+      position: relative; // anchors the date picker dropdown under the cluster
       display: flex;
       align-items: center;
       gap: 8px;
@@ -216,8 +163,9 @@
         align-items: center;
       }
 
-      // One segmented control: docker, sources, play, pause and settings share
-      // a pill with equal segments, so the icons line up whatever they draw.
+      // One segmented control: the timeframe picker, docker, sources, play,
+      // pause and settings share a pill with equal segments, so the icons line
+      // up whatever they draw.
       .ctrls {
         display: flex;
         align-items: center;
@@ -252,6 +200,52 @@
           }
           &:disabled{
             opacity: .45;
+          }
+        }
+
+        // The timeframe selector is the labelled segment of the same pill: a
+        // labelled control rather than a bare icon, because a hidden range
+        // filter is a trap (it silently hides records).
+        .timeframe-chip {
+          gap: 6px;
+          flex: 0 0 auto;
+          min-width: 0;
+          padding: 0 11px;
+          font-size: 12px;
+          font-weight: 500;
+          white-space: nowrap;
+          color: var(--text-muted, #bbb);
+
+          > span {
+            font-size: 12px;
+          }
+
+          svg {
+            flex: 0 0 auto;
+            opacity: .8;
+          }
+
+          &:hover:not(:disabled) {
+            color: var(--font);
+          }
+
+          &.active {
+            background: color-mix(in srgb, var(--info, #4c9aff) 22%, var(--bg-btn));
+            color: var(--font);
+          }
+
+          .timeframe-clear {
+            display: flex;
+            align-items: center;
+            margin-left: 2px;
+            padding: 2px;
+            border-radius: 50%;
+            opacity: .75;
+
+            &:hover {
+              opacity: 1;
+              background: rgba(255, 255, 255, .15);
+            }
           }
         }
       }
