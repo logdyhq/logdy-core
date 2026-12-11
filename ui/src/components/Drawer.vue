@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Row } from '../types';
 import { Layout } from "../config"
-import { ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import ArrowUp from './icon/ArrowUp.vue'
 import ArrowDown from './icon/ArrowDown.vue'
 import Clipboard from './icon/Clipboard.vue'
@@ -11,15 +11,16 @@ import { parseJsonSafe } from '../utils';
 import VueJsonPretty from 'vue-json-pretty';
 import 'vue-json-pretty/lib/styles.css';
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
     row?: Row,
     layout?: Layout
 }>(), {})
 
 const showRaw = ref<boolean>(false)
 
-defineEmits<{
+const emit = defineEmits<{
     (e: 'close'): void
+    (e: 'add-column', path: string): void
 }>()
 
 const copyToClipboard = (value: string | undefined) => {
@@ -28,6 +29,115 @@ const copyToClipboard = (value: string | undefined) => {
     }
     navigator.clipboard.writeText(value)
 }
+
+// ---- JSON fields: the leaf paths of the row's JSON, ready to become columns
+
+type JsonField = {
+    /** dotted path through the JSON: context.operationName */
+    path: string
+    /** value preview for the row, truncated */
+    preview: string
+}
+
+const PREVIEW_LIMIT = 60
+
+const previewValue = (value: unknown): string => {
+    if (typeof value === "string") {
+        return value
+    }
+    if (value === null) {
+        return "null"
+    }
+    return String(value)
+}
+
+/**
+ * Flattens an object to its leaf paths. Containers recurse (arrays count by
+ * index); an empty object or array is a leaf — its shape is the value.
+ */
+const flattenLeaves = (value: unknown, prefix = "", out: JsonField[] = []): JsonField[] => {
+    if (value !== null && typeof value === "object") {
+        const entries: [string, unknown][] = Array.isArray(value)
+            ? value.map((child, index) => [String(index), child])
+            : Object.entries(value)
+
+        if (entries.length === 0) {
+            out.push({ path: prefix, preview: JSON.stringify(value) })
+            return out
+        }
+        for (const [key, child] of entries) {
+            flattenLeaves(child, prefix ? `${prefix}.${key}` : key, out)
+        }
+        return out
+    }
+
+    if (prefix === "") {
+        return out // a scalar root names no field
+    }
+    const preview = previewValue(value)
+
+    out.push({
+        path: prefix,
+        preview: preview.length > PREVIEW_LIMIT ? preview.slice(0, PREVIEW_LIMIT - 1) + "…" : preview,
+    })
+    return out
+}
+
+const jsonFields = computed<JsonField[]>(() => {
+    const content = props.row?.msg.json_content
+
+    return content === undefined || content === null ? [] : flattenLeaves(content)
+})
+
+/** A path is covered when a column already carries that name. */
+const covered = (path: string): boolean =>
+    (props.layout?.columns ?? []).some(col => col.name === path)
+
+// ---- the field context menu (right click, or the + button for the clicky)
+
+const fieldMenu = ref<{ x: number, y: number, path: string } | null>(null)
+const fieldMenuEl = ref<HTMLElement | null>(null)
+
+const openFieldMenu = (event: MouseEvent, path: string) => {
+    fieldMenu.value = { x: event.clientX, y: event.clientY, path }
+}
+
+const addColumnFromMenu = () => {
+    const path = fieldMenu.value?.path
+    fieldMenu.value = null
+    if (path) {
+        emit("add-column", path)
+    }
+}
+
+const copyFieldFromMenu = () => {
+    const path = fieldMenu.value?.path
+    fieldMenu.value = null
+    copyToClipboard(path)
+}
+
+const onDocClick = (event: MouseEvent) => {
+    if (!fieldMenu.value || fieldMenuEl.value?.contains(event.target as Node)) {
+        return
+    }
+    fieldMenu.value = null
+}
+
+const onDocKey = (event: KeyboardEvent) => {
+    if (fieldMenu.value && event.key === "Escape") {
+        fieldMenu.value = null
+    }
+}
+
+onMounted(() => {
+    document.addEventListener("click", onDocClick)
+    document.addEventListener("keydown", onDocKey)
+})
+
+onBeforeUnmount(() => {
+    document.removeEventListener("click", onDocClick)
+    document.removeEventListener("keydown", onDocKey)
+})
 
 </script>
 
@@ -76,6 +186,28 @@ const copyToClipboard = (value: string | undefined) => {
                     v-if="!row.fields[k] || !row.fields[k].isJson || parseJsonSafe(row.fields[k].text) === undefined">{{
                         row.fields[k]?.text || row.fields[k]?.error }}</pre>
                 <pre v-else><VueJsonPretty :theme="'dark'" :data="parseJsonSafe(row.fields[k].text)"></VueJsonPretty></pre>
+            </div>
+            <h4 v-if="jsonFields.length > 0" class="json-fields-title">JSON fields</h4>
+            <div class="json-fields" v-if="jsonFields.length > 0">
+                <!-- right click (or the + button) turns a field into a table
+                     column; a field the table already shows is marked instead -->
+                <div class="json-field" v-for="field in jsonFields" :key="field.path"
+                    @contextmenu.prevent="openFieldMenu($event, field.path)">
+                    <button v-if="!covered(field.path)" class="field-add" title="Add as column"
+                        @click.stop="emit('add-column', field.path)">+</button>
+                    <div class="field-body">
+                        <span class="field-path" :title="field.path">{{ field.path }}</span>
+                        <span class="field-preview" :title="field.preview">{{ field.preview }}</span>
+                    </div>
+                    <span v-if="covered(field.path)" class="field-chip">in table</span>
+                </div>
+            </div>
+            <!-- position: fixed, so the scrolling drawer cannot clip it: no
+                 ancestor here creates a containing block -->
+            <div v-if="fieldMenu" class="field-menu" ref="fieldMenuEl"
+                :style="{ top: fieldMenu.y + 'px', left: fieldMenu.x + 'px' }">
+                <button class="field-menu-item" @click="addColumnFromMenu">Add as column</button>
+                <button class="field-menu-item" @click="copyFieldFromMenu">Copy field name</button>
             </div>
             <hr />
             <button @click="showRaw = !showRaw">Show/hide raw message</button>
@@ -195,5 +327,108 @@ const copyToClipboard = (value: string | undefined) => {
         white-space: pre-wrap;
     }
 
+    .json-fields-title {
+        margin-top: 12px;
+        cursor: default;
+    }
+
+    .json-fields {
+        margin: 4px 0 8px;
+    }
+
+    .json-field {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 3px 6px;
+        border-radius: 6px;
+        min-width: 0;
+        cursor: context-menu;
+
+        &:hover {
+            background: rgba(255, 255, 255, .05);
+        }
+
+        .field-add {
+            visibility: hidden;
+            flex: 0 0 auto;
+            width: 18px;
+            height: 18px;
+            padding: 0;
+            border: 1px solid var(--hl-bg3);
+            border-radius: 5px;
+            background: var(--bg-btn);
+            color: var(--text-muted, #bbb);
+            font-size: 13px;
+            line-height: 1;
+            cursor: pointer;
+        }
+
+        &:hover .field-add {
+            visibility: visible;
+        }
+
+        .field-body {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            flex-wrap: wrap;
+            min-width: 0;
+        }
+
+        .field-path {
+            font-family: ui-monospace, Menlo, Consolas, monospace;
+            font-size: 12px;
+        }
+
+        .field-preview {
+            color: var(--text-muted, #bbb);
+            font-size: 11px;
+            max-width: 260px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .field-chip {
+            flex: 0 0 auto;
+            font-size: 10px;
+            color: var(--text-muted, #bbb);
+            background: var(--hl-bg2);
+            border-radius: 4px;
+            padding: 1px 6px;
+        }
+    }
+}
+
+// the field menu is fixed-positioned at the cursor (the scrolling drawer
+// cannot clip it); quiet dropdown language: rounded card, hairline border, shadow
+.field-menu {
+    position: fixed;
+    z-index: 10050;
+    min-width: 160px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px;
+    background: var(--hl-bg);
+    border: 1px solid var(--hl-bg3);
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .2);
+
+    .field-menu-item {
+        padding: 6px 10px;
+        border: none;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--font);
+        font-size: 12px;
+        text-align: left;
+        cursor: pointer;
+
+        &:hover {
+            background: var(--hl-bg2);
+        }
+    }
 }
 </style>

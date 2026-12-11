@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest"
-import { applyMiddlewares, buildRowContent, runColumnHandler } from "./rows"
+import { applyMiddlewares, buildRowContent, columnFromField, runColumnHandler } from "./rows"
 import { parseJsonSafe } from "./utils"
+import { Layout } from "./config"
 import type { CellHandler, CellHandlerWithError, Column, Message, Middleware } from "./types"
 
 const msg = (overrides: Partial<Message> = {}): Message => ({
@@ -235,5 +236,53 @@ describe("applyMiddlewares", () => {
         const result = applyMiddlewares([msg(), msg()], [middleware(() => undefined)], false)
 
         expect(result).toHaveLength(0)
+    })
+})
+
+describe("columnFromField", () => {
+    // the real path: layout.add compiles the generated code, runColumnHandler
+    // executes it — the same two mechanisms the drawer's "add as column" uses
+    const render = (path: string, m: Message): string | undefined => {
+        const layout = new Layout("test", {} as any)
+        layout.add(columnFromField(path))
+
+        return runColumnHandler(layout.columns[0], m).text
+    }
+
+    const jsonRow = (json: unknown): Message => ({
+        id: "m1",
+        log_type: 1,
+        content: JSON.stringify(json),
+        is_json: true,
+        json_content: json,
+        ts: 1700000000000,
+    })
+
+    it("reads a simple key", () => {
+        expect(render("level", jsonRow({ level: "debug" }))).toBe("debug")
+    })
+
+    it("reads a nested dotted path", () => {
+        const row = jsonRow({ context: { operationName: "updateOne", duration: 2 } })
+        expect(render("context.operationName", row)).toBe("updateOne")
+        expect(render("context.duration", row)).toBe("2")
+    })
+
+    it("is safe for keys with quotes and odd characters", () => {
+        const row = jsonRow({ 'we"ird key': 42, "a key": true })
+        expect(render("we\"ird key", row)).toBe("42")
+        expect(render("a key", row)).toBe("true")
+    })
+
+    it("renders objects and arrays as JSON", () => {
+        const row = jsonRow({ payload: { a: 1 }, tags: ["x", "y"] })
+        expect(render("payload", row)).toBe('{"a":1}')
+        expect(render("tags", row)).toBe('["x","y"]')
+    })
+
+    it("renders empty text for missing paths, null and non-JSON rows", () => {
+        expect(render("context.duration", jsonRow({ context: {} }))).toBe("")
+        expect(render("a.b", jsonRow({ a: null }))).toBe("")
+        expect(render("level", { id: "m1", log_type: 1, content: "plain", is_json: false, ts: 1 })).toBe("")
     })
 })

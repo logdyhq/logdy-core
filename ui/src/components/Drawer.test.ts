@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, beforeEach, vi } from "vitest"
-import { mount } from "@vue/test-utils"
+import { flushPromises, mount } from "@vue/test-utils"
 import VueJsonPretty from "vue-json-pretty"
 import Drawer from "./Drawer.vue"
 import type { Column, Message, Row } from "../types"
@@ -60,6 +60,15 @@ const layoutWith = (columns: Column[]) => ({
     columns,
     settings: { correlationIdField: undefined, drawerColWidth: 900 },
 })
+
+const jsonRow = (json: unknown) =>
+    row({ msg: message({ content: JSON.stringify(json), is_json: true, json_content: json }) })
+
+const fieldRow = (wrapper: ReturnType<typeof mountDrawer>, path: string) =>
+    wrapper.findAll(".json-field").find(r => r.text().includes(path))!
+
+const fieldMenuItems = (wrapper: ReturnType<typeof mountDrawer>) =>
+    wrapper.findAll(".field-menu-item")
 
 describe("Drawer", () => {
     beforeEach(() => {
@@ -200,5 +209,115 @@ describe("Drawer", () => {
         const wrapper = mountDrawer({ layout: layoutWith([]) })
 
         expect(wrapper.text()).toContain("Reset correlation filter")
+    })
+
+    it("lists the JSON fields of the row with their value previews", () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({
+                timestamp: 1700000000,
+                level: "debug",
+                message: "updateOne",
+                context: { operationName: "updateOne", duration: 2 },
+            }),
+            layout: layoutWith([]),
+        })
+
+        expect(wrapper.text()).toContain("JSON fields")
+        expect(fieldRow(wrapper, "message").text()).toContain("updateOne")
+        expect(fieldRow(wrapper, "context.operationName").text()).toContain("updateOne")
+        expect(fieldRow(wrapper, "context.duration").text()).toContain("2")
+    })
+
+    it("truncates long value previews", () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ note: "x".repeat(80) }),
+            layout: layoutWith([]),
+        })
+
+        const preview = fieldRow(wrapper, "note").find(".field-preview").text()
+        expect(preview.length).toBeLessThanOrEqual(60)
+        expect(preview).toContain("…")
+    })
+
+    it("opens the field menu on right click with the two actions", async () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ context: { duration: 2 } }),
+            layout: layoutWith([]),
+        })
+
+        await fieldRow(wrapper, "context.duration").trigger("contextmenu")
+
+        const items = fieldMenuItems(wrapper).map(b => b.text())
+        expect(items).toContain("Add as column")
+        expect(items).toContain("Copy field name")
+    })
+
+    it("emits add-column with the path from the field menu", async () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ context: { duration: 2 } }),
+            layout: layoutWith([]),
+        })
+
+        await fieldRow(wrapper, "context.duration").trigger("contextmenu")
+        await fieldMenuItems(wrapper).find(b => b.text() === "Add as column")!.trigger("click")
+
+        expect(wrapper.emitted("add-column")).toEqual([["context.duration"]])
+    })
+
+    it("emits add-column from the hover + button", async () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ message: "updateOne" }),
+            layout: layoutWith([]),
+        })
+
+        await fieldRow(wrapper, "message").find("button.field-add").trigger("click")
+
+        expect(wrapper.emitted("add-column")).toEqual([["message"]])
+    })
+
+    it("copies the field name from the field menu", async () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ context: { duration: 2 } }),
+            layout: layoutWith([]),
+        })
+
+        await fieldRow(wrapper, "context.duration").trigger("contextmenu")
+        await fieldMenuItems(wrapper).find(b => b.text() === "Copy field name")!.trigger("click")
+
+        expect(navigator.clipboard.writeText).toHaveBeenCalledWith("context.duration")
+    })
+
+    it("closes the field menu on Escape and on a click away", async () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ context: { duration: 2 } }),
+            layout: layoutWith([]),
+        })
+
+        await fieldRow(wrapper, "context.duration").trigger("contextmenu")
+        expect(fieldMenuItems(wrapper)).toHaveLength(2)
+
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))
+        await flushPromises()
+        expect(fieldMenuItems(wrapper)).toHaveLength(0)
+
+        await fieldRow(wrapper, "context.duration").trigger("contextmenu")
+        document.body.dispatchEvent(new MouseEvent("click", { bubbles: true }))
+        await flushPromises()
+        expect(fieldMenuItems(wrapper)).toHaveLength(0)
+    })
+
+    it("marks fields a column already covers as in table", async () => {
+        const wrapper = mountDrawer({
+            row: jsonRow({ level: "debug", context: { duration: 2 } }),
+            layout: layoutWith([column("level")]),
+        })
+
+        const coveredRow = fieldRow(wrapper, "level")
+        expect(coveredRow.text()).toContain("in table")
+        expect(coveredRow.find("button.field-add").exists()).toBe(false)
+
+        const openRow = fieldRow(wrapper, "context.duration")
+        expect(openRow.text()).not.toContain("in table")
+        expect(openRow.find("button.field-add").exists()).toBe(true)
     })
 })

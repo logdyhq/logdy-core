@@ -2,6 +2,37 @@ import type { CellHandlerWithError, Column, Facet, Message, Middleware } from ".
 import { uniqueFacets } from "./facets"
 
 /**
+ * Builds a table column out of a JSON field path ("context.operationName").
+ *
+ * The generated handler reads the path from line.json_content with optional
+ * bracket access — every segment is JSON.stringify'd, so keys with quotes or
+ * spaces are safe — and renders what it finds: nothing for null/undefined,
+ * compact JSON for objects and arrays, String() for the rest. The column is
+ * returned in "new" shape so the layout's add() assigns the id, compiles the
+ * handler and persists it like any column created in the settings drawer.
+ */
+export const columnFromField = (path: string): Column => {
+    const segments = path.split(".").filter(segment => segment !== "")
+    const accessor = segments.map(segment => `?.[${JSON.stringify(segment)}]`).join("")
+
+    return {
+        id: "new",
+        name: path,
+        width: 160,
+        handlerTsCode: `(line: Message): CellHandler => {
+    const value = (line.json_content as any)${accessor}
+    if (value === null || value === undefined) {
+        return { text: "" }
+    }
+    if (typeof value === "object") {
+        return { text: JSON.stringify(value) }
+    }
+    return { text: String(value) }
+}`,
+    }
+}
+
+/**
  * Runs a column handler against a message. Handlers come from user provided
  * TypeScript, so anything thrown here must be contained: a broken handler
  * should mark its own cell as errored instead of dropping the whole log line.

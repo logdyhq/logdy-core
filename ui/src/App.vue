@@ -2,6 +2,7 @@
 import { StyleValue, computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Column, Settings } from "./types"
 import { Layout } from "./config"
+import { columnFromField } from "./rows"
 import { storageLayout } from "./storage"
 import Drawer from "./components/Drawer.vue"
 import SettingsDrawer from "./components/SettingsDrawer.vue"
@@ -108,6 +109,12 @@ const addRawColumn = () => {
     return { text: line.content || "-"}
 }`
   })
+}
+
+// a JSON field picked in the row drawer becomes a real column: layout.add
+// compiles its handler, then the usual persist + re-render follow
+const addFieldColumn = (path: string) => {
+  columnEdited(columnFromField(path))
 }
 
 const columnEdited = (col: Column) => {
@@ -747,7 +754,8 @@ const updateSampleLine = () => {
         </template>
       </div>
       <div class="drawer-col">
-        <Drawer :row="store.drawer.row" :layout="(store.layout as Layout)" @close="store.closeLogDrawer" />
+        <Drawer :row="store.drawer.row" :layout="(store.layout as Layout)" @close="store.closeLogDrawer"
+            @add-column="addFieldColumn" />
       </div>
     </div>
   </div>
