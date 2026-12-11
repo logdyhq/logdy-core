@@ -1,4 +1,5 @@
 <script lang="ts" setup>
+import { useMainStore } from '../store';
 import { computed } from 'vue';
 import { FacetCollection, FacetItem, FacetValues } from '../types';
 
@@ -59,7 +60,11 @@ const formatNumber = (num: number): string => {
             </div>
         </div>
     </div>
-    <div class="nofacets" v-if="facetsSorted.length === 0">
+    <div class="nofacets" v-if="facetsSorted.length === 0 && useMainStore().facetsLoading">
+        Counting facets…<br />
+        <span>The first count after a layout change scans the whole buffer</span>
+    </div>
+    <div class="nofacets" v-else-if="facetsSorted.length === 0">
         No facets defined<br />
         <span>You can define facets per column in the settings</span>
     </div>

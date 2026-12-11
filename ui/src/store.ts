@@ -1147,7 +1147,7 @@ export const useMainStore = defineStore("main", () => {
      * replace the sidebar counts with the counts of the page that just arrived.
      */
     const FACETS_MIN_INTERVAL_MS = 1000
-    let facetsLoading = false
+    const facetsLoading = ref(false)
     let facetsLoadedAt = 0
 
     const loadFacets = async (force = false) => {
@@ -1158,11 +1158,11 @@ export const useMainStore = defineStore("main", () => {
         // A live stream refreshes the window twice a second; counting the facets
         // over the whole buffer that often would be the most expensive thing the
         // view does. Explicit question changes bypass the throttle.
-        if (!force && (facetsLoading || Date.now() - facetsLoadedAt < FACETS_MIN_INTERVAL_MS)) {
+        if (!force && (facetsLoading.value || Date.now() - facetsLoadedAt < FACETS_MIN_INTERVAL_MS)) {
             return
         }
 
-        facetsLoading = true
+        facetsLoading.value = true
 
         try {
             const result = await dataSource.value.fetchFacets({
@@ -1179,7 +1179,7 @@ export const useMainStore = defineStore("main", () => {
         } catch {
             // a broken query already reports itself in the search bar
         } finally {
-            facetsLoading = false
+            facetsLoading.value = false
         }
     }
 
@@ -1349,6 +1349,7 @@ export const useMainStore = defineStore("main", () => {
         hasOlder,
         scanLabel,
         windowRange,
+        facetsLoading,
         markNewData,
         following,
         facetSelectionSignature,
