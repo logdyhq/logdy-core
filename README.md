@@ -68,6 +68,11 @@ $ logdy service --attach nginx,pm2    # attach specific sources at startup
 $ logdy service --detect-only         # print the detection report and exit
 ```
 
+The web UI has a **sources panel** (next to the containers picker) that lists
+the detection report — readable / not readable / not present, with the
+permission hint and candidate paths — and attaches or detaches sources while
+Logdy runs.
+
 Sources are described by small YAML descriptors (detect probes, path
 resolution, read mode, line parsing, labels). The built-in set ships in the
 binary; drop your own in `/etc/logdy/sources.d/` (or `--sources <dir>`) to add
