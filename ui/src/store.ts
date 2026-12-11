@@ -73,6 +73,10 @@ export const useMainStore = defineStore("main", () => {
         urlParams.has('demo_mode') ||
         urlParams.has('demo')
     )
+    // `?embed` is how logdy.dev puts the UI inside an iframe: the demo controls are
+    // not shown, so the first thing a visitor sees is the search bar and the table.
+    const embedMode = ref<boolean>(urlParams.has('embed'))
+
     const demoStatus = ref<"started" | "stopped">("started")
     const demoContent = ref<"json" | "string">("json")
 
@@ -1259,6 +1263,7 @@ export const useMainStore = defineStore("main", () => {
         confirmProcess,
 
         demoMode,
+        embedMode,
         demoStatus,
         demoContent,
         status,

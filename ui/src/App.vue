@@ -535,9 +535,9 @@ const updateSampleLine = () => {
     @edit="columnEdited" @remove="columnRemoved" @move="reorderColumns" @settings-update="settingsUpdate"
     @update-sample-line="updateSampleLine" :sampleLine="sampleLine" />
   <UpdateBar v-if="useNotificationBarStore().display" />
-  <DemoBar v-if="store.demoMode" @start="store.demoStatus = 'started'" @stop="store.demoStatus = 'stopped'"
-    @mode="changeDemoMode" @add="addDemoData(100)" />
-  <div :class="{ 'demo': store.demoMode, 'update': useNotificationBarStore().display }">
+  <DemoBar v-if="store.demoMode && !store.embedMode" @start="store.demoStatus = 'started'"
+    @stop="store.demoStatus = 'stopped'" @mode="changeDemoMode" @add="addDemoData(100)" />
+  <div :class="{ 'demo': store.demoMode && !store.embedMode, 'update': useNotificationBarStore().display }">
     <div class="top-bar">
       <div class="left">
         <div class="logo">
