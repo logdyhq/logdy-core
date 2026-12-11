@@ -27,3 +27,10 @@ map:
   source: tomcat
   service: "{tag}"
   level: "{level}"
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/tomcat*/*"
+  - "/usr/local/tomcat/logs/*"

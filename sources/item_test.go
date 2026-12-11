@@ -1,0 +1,102 @@
+package sources
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/logdyhq/logdy-core/models"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// The picker lists what can actually be loaded: existing files only. A source
+// whose config exists but whose log files do not (mysql without mysql) shows
+// an empty list — the honest answer to "is this really here?".
+func TestFileItemsListOnlyExistingFiles(t *testing.T) {
+	dir := t.TempDir()
+	mk := func(name string) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0644))
+		return p
+	}
+	access := mk("access.log")
+	vhost := mk("shop.access.log")
+	mk("error.log")
+
+	d, err := ParseDescriptor([]byte(`
+source: nginx
+detect: [{file: ` + filepath.Join(dir, "nginx.conf") + `}]
+read:
+  type: tail
+  paths: ["` + access + `", "` + filepath.Join(dir, "missing.log") + `"]
+list:
+  files: ["` + filepath.Join(dir, "*.log") + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	items := Items(d)
+	ids := []string{}
+	for _, it := range items {
+		ids = append(ids, it.ID)
+		assert.Equal(t, "file", it.Kind)
+		assert.Equal(t, filepath.Base(it.ID), it.Label)
+	}
+
+	assert.Equal(t, []string{
+		access,
+		filepath.Join(dir, "error.log"),
+		vhost,
+	}, ids, "every existing file is offered (sorted), the missing one is not")
+
+	// no files at all: matched but nothing to load
+	dEmpty, err := ParseDescriptor([]byte(`
+source: mysql
+detect: [{dir: /etc}]
+read:
+  type: tail
+  paths: ["` + filepath.Join(dir, "no-such-dir", "*.log") + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+	assert.Empty(t, Items(dEmpty), "a source with no files on disk has nothing to load")
+}
+
+// AttachItems restricts the tail to the picked files and reports them.
+func TestAttachItemsReadsOnlyThePickedFiles(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.log")
+	b := filepath.Join(dir, "b.log")
+	require.NoError(t, os.WriteFile(a, []byte("from a\n"), 0644))
+	require.NoError(t, os.WriteFile(b, []byte("from b\n"), 0644))
+
+	d, err := ParseDescriptor([]byte(`
+source: custom
+detect: [{dir: ` + dir + `}]
+read:
+  type: tail
+  full_read: true
+  paths: ["` + filepath.Join(dir, "*.log") + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	reg := &Registry{byName: map[string]*Descriptor{"custom": d}, order: []string{"custom"}, overridden: map[string]string{}}
+	ch := make(chan models.Message, 8)
+	mgr := NewManager(ch, reg)
+	defer mgr.Close()
+
+	info, err := mgr.AttachItems("custom", []string{a})
+	require.NoError(t, err)
+	assert.Equal(t, []string{a}, info.Items)
+
+	msg := <-ch
+	assert.Equal(t, "from a", msg.Content)
+	select {
+	case m := <-ch:
+		t.Fatalf("the unpicked file was read: %q", m.Content)
+	default:
+	}
+}

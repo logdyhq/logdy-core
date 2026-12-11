@@ -14,6 +14,7 @@ import (
 type SourcesLogs interface {
 	Detect() []sources.Detection
 	Attach(source string) (*sources.AttachmentInfo, error)
+	AttachItems(source string, ids []string) (*sources.AttachmentInfo, error)
 	Detach(source string) bool
 	Attachments() []sources.AttachmentInfo
 }
@@ -34,9 +35,11 @@ type sourcesResponse struct {
 	Attachments []sources.AttachmentInfo `json:"attachments"`
 }
 
-// sourcesAttachRequest is the POST api/sources/attach body.
+// sourcesAttachRequest is the POST api/sources/attach body. Items restricts
+// a source to picked files/units; a source without an entry loads whole.
 type sourcesAttachRequest struct {
-	Sources []string `json:"sources"`
+	Sources []string            `json:"sources"`
+	Items   map[string][]string `json:"items,omitempty"`
 }
 
 // sourcesDetachRequest is the POST api/sources/detach body.
@@ -98,7 +101,13 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		}
 		outcomes := make([]attachOutcome, 0, len(req.Sources))
 		for _, name := range req.Sources {
-			info, err := src.Attach(name)
+			var info *sources.AttachmentInfo
+			var err error
+			if ids := req.Items[name]; len(ids) > 0 {
+				info, err = src.AttachItems(name, ids)
+			} else {
+				info, err = src.Attach(name)
+			}
 			out := attachOutcome{Source: name, Attached: info}
 			if err != nil {
 				out.Error = err.Error()

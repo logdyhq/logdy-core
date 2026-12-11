@@ -27,3 +27,10 @@ map:
     E: error
     F: fatal
     default: info
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/mongodb/*.log"
+  - "/var/log/mongo*/*.log"

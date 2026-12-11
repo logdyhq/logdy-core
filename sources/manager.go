@@ -24,12 +24,15 @@ import (
 
 // AttachmentInfo is what the API and UI show about one attached source.
 type AttachmentInfo struct {
-	Source      string    `json:"source"`
-	Description string    `json:"description"`
-	ReadType    string    `json:"read_type"`
-	Paths       []string  `json:"paths,omitempty"`
-	StartedAt   time.Time `json:"started_at"`
-	Lines       uint64    `json:"lines"`
+	Source      string   `json:"source"`
+	Description string   `json:"description"`
+	ReadType    string   `json:"read_type"`
+	Paths       []string `json:"paths,omitempty"`
+	// Items are the loaded item ids (files/units); empty means the whole
+	// source is loaded.
+	Items     []string  `json:"items,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	Lines     uint64    `json:"lines"`
 }
 
 // Manager owns the detected sources and the running attachments of a `logdy
@@ -45,9 +48,13 @@ type Manager struct {
 // run is one attached source: its cancellation, the paths it follows, the
 // compiled parser and labeler, and a counter of lines produced.
 type run struct {
-	desc    *Descriptor
-	cancel  context.CancelFunc
-	paths   []string
+	desc   *Descriptor
+	cancel context.CancelFunc
+	paths  []string
+	// units restricts a journal read to the picked systemd units ("" = all)
+	units []string
+	// items are the loaded item ids; empty means the whole source
+	items   []string
 	started time.Time
 	lines   atomic.Uint64
 
@@ -71,9 +78,17 @@ func (m *Manager) Detect() []Detection {
 	return DetectAll(m.reg.Descriptors())
 }
 
-// Attach starts reading a source. Resolution runs once, at attach time —
-// config introspection forks processes and must never sit in a hot loop.
+// Attach starts reading a whole source. AttachItems restricts the read to the
+// picked items (files, units).
 func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
+	return m.AttachItems(source, nil)
+}
+
+// AttachItems starts reading a source restricted to the given item ids
+// (as listed by Items); an empty list loads the whole source. Resolution runs
+// once, at attach time — config introspection forks processes and must never
+// sit in a hot loop.
+func (m *Manager) AttachItems(source string, ids []string) (*AttachmentInfo, error) {
 	d, ok := m.reg.Get(source)
 	if !ok {
 		return nil, fmt.Errorf("unknown source %q", source)
@@ -98,12 +113,33 @@ func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
 			paths = append(paths, p)
 		}
 	}
+
+	units := []string{}
+	if len(ids) > 0 {
+		// a picked subset: files come from the pick itself, units from the
+		// unit ids in the pick
+		picked := []string{}
+		for _, id := range ids {
+			if strings.Contains(id, "/") {
+				picked = append(picked, id) // a path: a file item
+			} else {
+				units = append(units, id) // no path separator: a unit id
+			}
+		}
+		if d.Read.Type == ReadTail {
+			paths = picked
+		}
+	}
+
 	if d.Read.Type == ReadTail && len(paths) == 0 {
 		return nil, fmt.Errorf("source %q resolved no log paths (check permissions or override the descriptor)", source)
 	}
+	if d.Read.Type == ReadJournal && len(ids) > 0 && len(units) == 0 {
+		return nil, fmt.Errorf("source %q: none of the picked items is a unit", source)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &run{desc: d, cancel: cancel, paths: paths, started: time.Now()}
+	r := &run{desc: d, cancel: cancel, paths: paths, units: units, items: ids, started: time.Now()}
 
 	parser, perr := ParseWith(d.Parse)
 	if perr != nil {
@@ -201,6 +237,7 @@ func (r *run) info() AttachmentInfo {
 		Description: r.desc.Description,
 		ReadType:    string(r.desc.Read.Type),
 		Paths:       r.paths,
+		Items:       r.items,
 		StartedAt:   r.started,
 		Lines:       r.lines.Load(),
 	}
@@ -302,6 +339,9 @@ func (r *run) journalLoop(ctx context.Context, m *Manager) {
 		args = append(args, "0")
 	}
 	if u := r.desc.Read.Unit; u != "" {
+		args = append(args, "-u", u)
+	}
+	for _, u := range r.units {
 		args = append(args, "-u", u)
 	}
 	r.commandLoop(ctx, m, "journalctl", args, journalLine)

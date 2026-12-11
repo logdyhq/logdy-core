@@ -40,3 +40,10 @@ map:
   source: php-fpm
   service: "{pool}"
   level: "{level}"
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/php*"
+  - "/var/log/php*/*"

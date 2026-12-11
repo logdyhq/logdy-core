@@ -25,3 +25,15 @@ map:
   source: rsyslog
   service: "{tag}"
   level: "{severity_text}"
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/syslog"
+  - "/var/log/messages"
+  - "/var/log/auth.log"
+  - "/var/log/secure"
+  - "/var/log/kern.log"
+  - "/var/log/mail.log"
+  - "/var/log/syslog.*"

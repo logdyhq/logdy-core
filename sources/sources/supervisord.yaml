@@ -28,3 +28,9 @@ map:
     error: error
     stderr: warn
     default: info
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/supervisor/*.log"

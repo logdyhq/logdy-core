@@ -244,6 +244,13 @@ type MapSpec struct {
 	Level   LevelSpec `yaml:"level"`
 }
 
+// ListSpec names what the picker should enumerate beyond the configured
+// paths: extra globs whose existing files are loadable items (the "show me
+// everything in /var/log/nginx" case).
+type ListSpec struct {
+	Files []string `yaml:"files"`
+}
+
 // Descriptor is one native log source: how to detect it, where its logs live,
 // how to read them, how to parse lines and which labels to stamp on records.
 type Descriptor struct {
@@ -256,6 +263,7 @@ type Descriptor struct {
 	Read        ReadSpec  `yaml:"read"`
 	Parse       ParseSpec `yaml:"parse"`
 	Map         MapSpec   `yaml:"map"`
+	List        ListSpec  `yaml:"list"`
 }
 
 // ParseDescriptor validates and compiles one YAML descriptor.

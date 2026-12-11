@@ -22,3 +22,9 @@ map:
     error: error
     out: info
     default: info
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "~/.pm2/logs/*.log"

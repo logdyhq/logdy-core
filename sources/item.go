@@ -1,0 +1,141 @@
+package sources
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Item is one concrete thing a source can load: a log file on disk, a systemd
+// unit in the journal. The panel lists them so loading is a checkbox choice —
+// nginx shows its files, journald shows its services — instead of an
+// all-or-nothing attach. An empty item list for a file source is also the
+// honest answer to "is this really here?": a config without a single log file
+// has nothing to load.
+type Item struct {
+	// ID is what attach takes: the path for files, the unit name for units.
+	ID   string `json:"id"`
+	Kind string `json:"kind"` // "file" | "unit"
+	// Label is what the panel shows: a short name, with the directory or the
+	// unit type left for the tooltip.
+	Label string `json:"label"`
+}
+
+// Items enumerates what a source can load right now: existing files for tail
+// sources (the descriptor's read paths, its resolved candidates and any list
+// globs), running units for journal sources. Discovery is best-effort — a
+// source that cannot enumerate yields no items and the panel says so.
+func Items(d *Descriptor) []Item {
+	switch d.Read.Type {
+	case ReadTail:
+		return fileItems(d)
+	case ReadJournal:
+		return unitItems()
+	default:
+		// exec/stream/push sources attach whole: there is nothing to pick
+		return nil
+	}
+}
+
+// fileItems lists the loadable files: everything that exists among the
+// configured paths, the resolved candidates and the list globs.
+func fileItems(d *Descriptor) []Item {
+	seen := map[string]bool{}
+	var out []Item
+
+	add := func(path string) {
+		path = expandPath(normalizeLogPath(path))
+		if path == "" || seen[path] {
+			return
+		}
+		if info, err := os.Stat(path); err != nil || info.IsDir() {
+			return // only real files are loadable
+		}
+		seen[path] = true
+		out = append(out, Item{
+			ID:    path,
+			Kind:  "file",
+			Label: filepath.Base(path),
+		})
+	}
+
+	for _, p := range d.Read.Paths {
+		p = expandPath(p)
+		if strings.ContainsAny(p, "*?[") {
+			if matches, err := filepath.Glob(p); err == nil {
+				for _, m := range matches {
+					add(m)
+				}
+			}
+			continue
+		}
+		add(p)
+	}
+	for _, p := range Resolve(d) {
+		add(p)
+	}
+	for _, g := range d.List.Files {
+		if matches, err := filepath.Glob(expandPath(g)); err == nil {
+			for _, m := range matches {
+				add(m)
+			}
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+// unitsCache keeps the unit listing off the hot path: the panel can poll the
+// sources API without shelling out to systemctl every time.
+var (
+	unitsMu     sync.Mutex
+	unitsCached []Item
+	unitsAt     time.Time
+)
+
+// unitItems lists the systemd services journald carries. The journal is the
+// union of what runs, so the unit list is the natural picker.
+func unitItems() []Item {
+	unitsMu.Lock()
+	defer unitsMu.Unlock()
+
+	if unitsCached != nil && time.Since(unitsAt) < 30*time.Second {
+		return unitsCached
+	}
+
+	out := []Item{}
+	cmd := exec.Command("systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager")
+	raw, err := cmd.Output()
+	if err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			fields := strings.Fields(line)
+			if len(fields) == 0 {
+				continue
+			}
+			name := fields[0]
+			if name == "" || strings.HasPrefix(name, "UNIT") {
+				continue
+			}
+			out = append(out, Item{
+				ID:    name,
+				Kind:  "unit",
+				Label: strings.TrimSuffix(name, ".service"),
+			})
+		}
+	}
+	if err != nil {
+		// no systemd here (or not permitted): the journal source can still
+		// be attached whole
+		out = nil
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	unitsCached = out
+	unitsAt = time.Now()
+	return out
+}

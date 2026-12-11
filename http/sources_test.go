@@ -34,6 +34,16 @@ func newFakeSources() *fakeSources {
 
 func (f *fakeSources) Detect() []sources.Detection { return f.detections }
 
+func (f *fakeSources) AttachItems(source string, ids []string) (*sources.AttachmentInfo, error) {
+	f.attachCalls = append(f.attachCalls, source+":"+strings.Join(ids, ","))
+	if msg, ok := f.attachErr[source]; ok {
+		return nil, errorsNew(msg)
+	}
+	info := &sources.AttachmentInfo{Source: source, Items: ids}
+	f.attached[source] = info
+	return info, nil
+}
+
 func (f *fakeSources) Attach(source string) (*sources.AttachmentInfo, error) {
 	f.attachCalls = append(f.attachCalls, source)
 	if msg, ok := f.attachErr[source]; ok {
@@ -144,4 +154,19 @@ func TestSourcesRequirePassword(t *testing.T) {
 	req = httptest.NewRequest(http.MethodGet, "/api/sources?password=secret", nil)
 	handleSourcesList(fake, "secret")(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
+}
+
+// A source with picked items attaches restricted to them; a source without
+// picks attaches whole (unchanged behaviour).
+func TestSourcesAttachPickedItems(t *testing.T) {
+	fake := newFakeSources()
+
+	rec := httptest.NewRecorder()
+	body := strings.NewReader(`{"sources":["nginx","pm2"],"items":{"nginx":["/var/log/nginx/access.log"]}}`)
+	handleSourcesAttach(fake, "")(rec, httptest.NewRequest(http.MethodPost, "/api/sources/attach", body))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	assert.Equal(t, []string{"nginx:/var/log/nginx/access.log", "pm2"}, fake.attachCalls,
+		"the picked source is item-restricted, the unpicked one loads whole")
+	assert.Contains(t, rec.Body.String(), "/var/log/nginx/access.log")
 }

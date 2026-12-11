@@ -23,3 +23,9 @@ map:
   source: gunicorn
   service: "gunicorn"
   level: "{level}"
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/gunicorn/*"

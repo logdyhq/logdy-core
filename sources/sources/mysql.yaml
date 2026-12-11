@@ -41,3 +41,11 @@ map:
     "[note]": info
     "[system]": info
     default: info
+
+# everything loadable in these directories is offered as a pickable item,
+# even when no config names it
+list:
+  files:
+  - "/var/log/mysql/*"
+  - "/var/log/mysql/*.log"
+  - "/var/log/mysqld.log"

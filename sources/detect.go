@@ -38,6 +38,10 @@ type Detection struct {
 	Hint        string   `json:"hint,omitempty"`
 	Hits        []Hit    `json:"hits"`
 	Candidates  []string `json:"candidates"`
+	// Items are the concrete things the source can load right now (files on
+	// disk, systemd units). A matched source with no items has nothing to
+	// load — the honest answer to "is this really here?".
+	Items []Item `json:"items"`
 }
 
 const defaultPermissionHint = "found but not readable — check file permissions or group membership"
@@ -112,6 +116,8 @@ func Detect(d *Descriptor) Detection {
 			det.Hint = hit.Hint
 		}
 	}
+
+	det.Items = Items(d)
 
 	if det.Matched {
 		det.Candidates = append(det.Candidates, Resolve(d)...)
