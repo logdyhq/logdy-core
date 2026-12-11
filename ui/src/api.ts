@@ -113,8 +113,11 @@ class httpClient {
         return this.sendGet(`sources?password=${encodeURIComponent(password)}`)
     }
 
-    async sourcesAttach(password: string, sources: string[]) {
-        return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`, { sources })
+    // A source with an item list attaches restricted to those items (files,
+    // units); a source without an entry in `items` attaches whole.
+    async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>) {
+        return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`,
+            items && Object.keys(items).length > 0 ? { sources, items } : { sources })
     }
 
     async sourcesDetach(password: string, source: string) {

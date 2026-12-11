@@ -288,18 +288,35 @@ export type SourceProbeHit = {
 }
 
 /**
+ * One concrete thing a source can load: a log file on disk, a systemd unit in
+ * the journal. The panel lists them so loading is a checkbox choice instead of
+ * an all-or-nothing attach.
+ */
+export type SourceItem = {
+    /** what attach takes: the full path for files, the unit name for units */
+    id: string,
+    kind: string, // "file" | "unit"
+    /** the short name the panel shows */
+    label: string,
+}
+
+/**
  * A log source as the Logdy process detects it on this host.
  */
 export type SourceDetection = {
     source: string,
     description: string,
     tier?: string,
+    /** reader type: tail, journal, exec, stream or push */
+    read_type: string,
     matched: boolean,
     readable: boolean,
     hint?: string,
     hits: SourceProbeHit[],
     /** log paths the source would read (resolved from its config) */
     candidates: string[],
+    /** the concrete things to load: files on disk, systemd units */
+    items: SourceItem[],
 }
 
 /**
@@ -311,6 +328,8 @@ export type SourceAttachment = {
     /** reader type: tail, journal, exec, stream or push */
     read_type: string,
     paths?: string[],
+    /** the loaded item ids (files/units); empty means the whole source */
+    items?: string[],
     started_at: string,
     /** how many lines this source produced into the buffer */
     lines: number,

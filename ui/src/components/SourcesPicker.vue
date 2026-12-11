@@ -2,16 +2,19 @@
 import { computed, onMounted, ref } from 'vue'
 import { client } from "../api"
 import { useMainStore } from '../store'
-import { SourceAttachment, SourceDetection } from '../types'
+import { SourceAttachment, SourceDetection, SourceItem } from '../types'
 import Info from "./icon/Info.vue"
 
 const store = useMainStore()
 
-const pickerTooltip = "Logdy detects the log sources installed on this host (docker, journald, pm2, nginx, apache, mongodb, custom files) and streams the ones you pick into its buffer, so you can browse, search and inspect them like any other log source. Stopping a source removes its lines from the buffer."
+const pickerTooltip = "Logdy detects the log sources installed on this host (docker, journald, pm2, nginx, apache, mongodb, custom files) and streams the ones you pick into its buffer, so you can browse, search and inspect them like any other log source. A source with files or services expands into the concrete things to load — pick the nginx files, the docker containers, the systemd units. Stopping a source removes its lines from the buffer."
 
 const detections = ref<SourceDetection[]>([])
 const attachments = ref<SourceAttachment[]>([])
-const selected = ref<string[]>([])
+// item-level selection: source -> the checked item ids. Whole sources (push,
+// stream, exec) have no items and are simply checked as a name.
+const selectedItems = ref<Record<string, string[]>>({})
+const selectedWhole = ref<string[]>([])
 const filter = ref<string>("")
 const loading = ref<boolean>(false)
 const attaching = ref<boolean>(false)
@@ -24,7 +27,7 @@ const unavailable = ref<boolean>(false)
 // per-source attach errors, kept until the next attach attempt (the API fails
 // one source without failing the request)
 const attachErrors = ref<Record<string, string>>({})
-// log paths of which sources are expanded under the row
+// sources whose item lists are expanded under the row
 const expanded = ref<string[]>([])
 
 const attachmentFor = (source: string): SourceAttachment | undefined =>
@@ -32,7 +35,23 @@ const attachmentFor = (source: string): SourceAttachment | undefined =>
 
 const isReading = (source: string): boolean => attachmentFor(source) !== undefined
 
-const readable = computed(() => detections.value.filter(d => d.matched && d.readable))
+const itemsFor = (detection: SourceDetection): SourceItem[] => detection.items ?? []
+
+/**
+ * A source with no items either has nothing to load (a tail source whose
+ * configured files are not on disk) or loads as a whole — push, stream, exec
+ * and journal sources have no per-item choice.
+ */
+const attachableWhole = (detection: SourceDetection): boolean =>
+    detection.matched && detection.readable && itemsFor(detection).length === 0 &&
+    detection.read_type !== "tail"
+
+/** Sources that can actually load something, for "Attach all readable". */
+const loadable = (detection: SourceDetection): boolean =>
+    detection.matched && detection.readable &&
+    (itemsFor(detection).length > 0 || attachableWhole(detection))
+
+const readable = computed(() => detections.value.filter(loadable))
 
 const filtered = computed(() => {
     let needle = filter.value.trim().toLowerCase()
@@ -49,7 +68,7 @@ const filtered = computed(() => {
 
 const readingCount = computed(() => attachments.value.length)
 
-const togglePaths = (source: string) => {
+const toggleExpanded = (source: string) => {
     if (expanded.value.includes(source)) {
         expanded.value = expanded.value.filter(s => s !== source)
     } else {
@@ -57,12 +76,95 @@ const togglePaths = (source: string) => {
     }
 }
 
+const isExpanded = (source: string): boolean => expanded.value.includes(source)
+
+// ---- selection -----------------------------------------------------------
+
+const checkedItems = (source: string): string[] => selectedItems.value[source] ?? []
+
+const itemChecked = (source: string, id: string): boolean => checkedItems(source).includes(id)
+
+const sourceChecked = (detection: SourceDetection): boolean => {
+    const items = itemsFor(detection)
+    if (items.length > 0) {
+        const checked = checkedItems(detection.source)
+        return checked.length > 0 && items.every(item => checked.includes(item.id))
+    }
+    return selectedWhole.value.includes(detection.source)
+}
+
+const sourceIndeterminate = (detection: SourceDetection): boolean => {
+    const items = itemsFor(detection)
+    if (items.length === 0) {
+        return false
+    }
+    const checked = checkedItems(detection.source)
+    return checked.length > 0 && !items.every(item => checked.includes(item.id))
+}
+
+// The source row's checkbox is "select all of its items": a checked source row
+// with the list collapsed is fine — expand it and everything is ticked.
+const toggleSource = (detection: SourceDetection) => {
+    const items = itemsFor(detection)
+    if (items.length > 0) {
+        selectedItems.value = {
+            ...selectedItems.value,
+            [detection.source]: sourceChecked(detection) ? [] : items.map(item => item.id),
+        }
+        return
+    }
+    selectedWhole.value = selectedWhole.value.includes(detection.source)
+        ? selectedWhole.value.filter(s => s !== detection.source)
+        : [...selectedWhole.value, detection.source]
+}
+
+const toggleItem = (source: string, id: string) => {
+    const checked = checkedItems(source)
+    selectedItems.value = {
+        ...selectedItems.value,
+        [source]: checked.includes(id) ? checked.filter(i => i !== id) : [...checked, id],
+    }
+}
+
+/** How many checkboxes are ticked; a checked whole source counts as one. */
+const selectionCount = computed(() =>
+    selectedWhole.value.length +
+    Object.values(selectedItems.value).reduce((sum, ids) => sum + ids.length, 0))
+
+// ---- statuses -----------------------------------------------------------
+
 const statusLabel = (detection: SourceDetection): string => {
     if (!detection.matched) {
         return "not present"
     }
-    return detection.readable ? "readable" : "not readable"
+    if (!detection.readable) {
+        return "not readable"
+    }
+    if (itemsFor(detection).length > 0) {
+        return "readable"
+    }
+    // a tail source whose files are not on disk has nothing to load; a source
+    // without per-item choice is simply ready to stream
+    return detection.read_type === "tail" ? "nothing to load" : "ready"
 }
+
+const statusClass = (detection: SourceDetection) => ({
+    ok: detection.matched && detection.readable && statusLabel(detection) !== "nothing to load",
+    bad: detection.matched && !detection.readable,
+    absent: !detection.matched,
+    dim: statusLabel(detection) === "nothing to load",
+})
+
+/** "N files" / "N services" for the item count badge. */
+const itemCountLabel = (detection: SourceDetection): string => {
+    const items = itemsFor(detection)
+    const unit = items.some(item => item.kind === "unit") ? "service" : "file"
+    return `${items.length} ${unit}${items.length === 1 ? "" : "s"}`
+}
+
+/** The containing directory of a file item, for the compact row. */
+const itemDir = (item: SourceItem): string =>
+    item.kind === "file" ? item.id.slice(0, Math.max(0, item.id.length - item.label.length - 1)) : ""
 
 const readingLabel = (source: string): string => {
     const attachment = attachmentFor(source)
@@ -71,6 +173,13 @@ const readingLabel = (source: string): string => {
     }
     return `reading, ${attachment.lines} lines`
 }
+
+const loadedItemsLabel = (source: string): string => {
+    const items = attachmentFor(source)?.items
+    return items && items.length > 0 ? `${items.length} item(s)` : ""
+}
+
+// ---- actions ------------------------------------------------------------
 
 const readError = (res: { status: number, json?: Record<string, any> }, fallback: string): string => {
     if (res.json && typeof res.json.error === "string") {
@@ -107,11 +216,26 @@ const refresh = async () => {
     detections.value = (res.json?.detections || []) as SourceDetection[]
     attachments.value = (res.json?.attachments || []) as SourceAttachment[]
 
-    // a refresh can happen while the selection is stale
-    selected.value = selected.value.filter(source => detections.value.some(d => d.source === source && d.matched))
+    // a refresh can make the selection stale: keep only items that still exist
+    // and whole sources that are still attachable
+    const kept: Record<string, string[]> = {}
+    for (const detection of detections.value) {
+        const ids = checkedItems(detection.source)
+        if (ids.length === 0) {
+            continue
+        }
+        const known = new Set(itemsFor(detection).map(item => item.id))
+        const fresh = ids.filter(id => known.has(id))
+        if (fresh.length > 0) {
+            kept[detection.source] = fresh
+        }
+    }
+    selectedItems.value = kept
+    selectedWhole.value = selectedWhole.value.filter(source =>
+        detections.value.some(d => d.source === source && attachableWhole(d)))
 }
 
-const attach = async (sources: string[]) => {
+const attach = async (sources: string[], items?: Record<string, string[]>) => {
     if (sources.length === 0) {
         return
     }
@@ -121,7 +245,7 @@ const attach = async (sources: string[]) => {
     notice.value = ""
     attachErrors.value = {}
 
-    const res = await client.sourcesAttach(store.getPassword(), sources)
+    const res = await client.sourcesAttach(store.getPassword(), sources, items)
 
     attaching.value = false
 
@@ -132,7 +256,10 @@ const attach = async (sources: string[]) => {
 
     const results = (res.json?.results || []) as { source: string, attached?: SourceAttachment, error?: string }[]
 
-    selected.value = []
+    const asked = items ? Object.values(items).reduce((sum, ids) => sum + ids.length, 0) : sources.length
+
+    selectedItems.value = {}
+    selectedWhole.value = []
     await refresh()
 
     // one bad source fails alone: keep its error next to its row
@@ -142,7 +269,7 @@ const attach = async (sources: string[]) => {
     const attached = results.filter(r => r.attached && !r.error)
 
     if (attached.length > 0) {
-        notice.value = `Reading ${attached.length} source(s) into the buffer. Close this window to browse the logs.`
+        notice.value = `Loading ${asked} item(s) into the buffer. Close this window to browse the logs.`
         // the whole point of picking sources is seeing their logs, so start
         // receiving instead of leaving the table paused
         if (store.receiveStatus !== "following") {
@@ -151,9 +278,26 @@ const attach = async (sources: string[]) => {
     }
 }
 
-const attachSelected = () => attach(selected.value)
+// "Load logs": checked items grouped by source; checked whole sources go
+// without an items entry and attach as a whole.
+const attachSelected = () => {
+    const sources: string[] = []
+    const items: Record<string, string[]> = {}
 
-const attachAllReadable = () => attach(readable.value.map(d => d.source))
+    for (const detection of detections.value) {
+        const ids = checkedItems(detection.source)
+        if (ids.length > 0) {
+            sources.push(detection.source)
+            items[detection.source] = ids
+        } else if (selectedWhole.value.includes(detection.source)) {
+            sources.push(detection.source)
+        }
+    }
+
+    void attach(sources, Object.keys(items).length > 0 ? items : undefined)
+}
+
+const attachAllReadable = () => void attach(readable.value.map(d => d.source))
 
 const detach = async (source: string) => {
     error.value = ""
@@ -184,14 +328,17 @@ onMounted(refresh)
             Reading {{ readingCount }} source(s). Stopping a source removes its lines from the buffer.
         </p>
         <p class="hint" v-else-if="!unavailable">
-            Pick the sources whose logs should be loaded into Logdy's buffer.
+            Pick the sources — and the files or services under them — to load into Logdy's buffer.
         </p>
 
         <div class="toolbar">
             <input class="input grow" v-model="filter" placeholder="Filter by name or description" />
             <button @click="refresh" :disabled="loading" v-tooltip="'Detect the log sources again'">Refresh</button>
+            <button @click="attachSelected" :disabled="selectionCount === 0 || attaching">
+                {{ attaching ? "Starting…" : `Load logs (${selectionCount})` }}
+            </button>
             <button @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
-                v-tooltip="'Start reading every readable source'">Attach all readable</button>
+                v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
         </div>
 
         <div class="err" v-if="error">{{ error }}</div>
@@ -201,72 +348,95 @@ onMounted(refresh)
             Run <code>logdy service</code> to detect and stream this host's log sources.
         </p>
 
-        <table v-if="filtered.length > 0">
-            <thead>
-                <tr>
-                    <th></th>
-                    <th>Source</th>
-                    <th>Status</th>
-                    <th>Log paths</th>
-                    <th>Reading</th>
-                    <th></th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr v-for="detection in filtered" :key="detection.source" :class="{ present: detection.matched }">
-                    <td>
-                        <input v-if="detection.matched" type="checkbox" :value="detection.source" v-model="selected"
-                            :id="'source-' + detection.source" />
-                    </td>
-                    <td>
-                        <label :for="'source-' + detection.source">{{ detection.source }}</label>
-                        <div class="muted desc">{{ detection.description }}</div>
-                        <div class="err inline" v-if="attachErrors[detection.source]">{{ attachErrors[detection.source] }}
-                        </div>
-                    </td>
-                    <td>
-                        <span class="status" :class="{
-                            ok: detection.matched && detection.readable,
-                            bad: detection.matched && !detection.readable,
-                            absent: !detection.matched,
-                        }">{{ statusLabel(detection) }}</span>
-                        <div class="hint-inline" v-if="detection.hint">{{ detection.hint }}</div>
-                    </td>
-                    <td>
-                        <template v-if="(detection.candidates?.length || 0) > 0">
-                            <button class="link" @click="togglePaths(detection.source)">
-                                {{ detection.candidates?.length }} file(s) {{ expanded.includes(detection.source) ? '▾' :
-                                    '▸' }}
-                            </button>
-                            <ul class="paths" v-if="expanded.includes(detection.source)">
-                                <li v-for="path in (detection.candidates || [])" :key="path">{{ path }}</li>
-                            </ul>
+        <div class="table-scroll" v-if="filtered.length > 0">
+            <table>
+                <thead>
+                    <tr>
+                        <th></th>
+                        <th>Source</th>
+                        <th>Status</th>
+                        <th>Items</th>
+                        <th>Reading</th>
+                        <th></th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <template v-for="detection in filtered" :key="detection.source">
+                        <tr class="source-row" :class="{ present: detection.matched }" :data-source="detection.source">
+                            <td>
+                                <input v-if="loadable(detection)" type="checkbox" :id="'source-' + detection.source"
+                                    :checked="sourceChecked(detection)" :indeterminate.prop="sourceIndeterminate(detection)"
+                                    @change="toggleSource(detection)" />
+                            </td>
+                            <td>
+                                <button v-if="itemsFor(detection).length > 0" class="chevron"
+                                    :title="isExpanded(detection.source) ? 'Hide the list' : 'Show what can be loaded'"
+                                    @click="toggleExpanded(detection.source)">
+                                    {{ isExpanded(detection.source) ? '▾' : '▸' }}
+                                </button>
+                                <label :for="'source-' + detection.source">{{ detection.source }}</label>
+                                <div class="muted desc">{{ detection.description }}</div>
+                                <div class="err inline" v-if="attachErrors[detection.source]">{{ attachErrors[detection.source] }}
+                                </div>
+                            </td>
+                            <td>
+                                <span class="status" :class="statusClass(detection)">{{ statusLabel(detection) }}</span>
+                                <div class="hint-inline" v-if="detection.hint">{{ detection.hint }}</div>
+                            </td>
+                            <td>
+                                <template v-if="itemsFor(detection).length > 0">
+                                    <button class="link" @click="toggleExpanded(detection.source)">
+                                        {{ itemCountLabel(detection) }} {{ isExpanded(detection.source) ? '▾' : '▸' }}
+                                    </button>
+                                </template>
+                                <span class="muted" v-else>–</span>
+                            </td>
+                            <td>
+                                <span v-if="isReading(detection.source)" class="reading">● {{ readingLabel(detection.source)
+                                    }}</span>
+                                <div class="muted read-type" v-if="isReading(detection.source)">{{
+                                    attachmentFor(detection.source)?.read_type }}
+                                    <span v-if="loadedItemsLabel(detection.source)"> · {{
+                                        loadedItemsLabel(detection.source) }}</span>
+                                </div>
+                                <span v-else class="muted">–</span>
+                            </td>
+                            <td>
+                                <button v-if="isReading(detection.source)" class="btn-sm"
+                                    @click="detach(detection.source)">Stop</button>
+                            </td>
+                        </tr>
+                        <template v-if="isExpanded(detection.source)">
+                        <tr v-for="item in itemsFor(detection)" :key="item.id"
+                            class="item-row" :data-source="detection.source">
+                            <td>
+                                <input type="checkbox" :id="'item-' + detection.source + '-' + item.id"
+                                    :checked="itemChecked(detection.source, item.id)"
+                                    @change="toggleItem(detection.source, item.id)" />
+                            </td>
+                            <td class="item-cell">
+                                <div class="item-line">
+                                    <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
+                                        :title="item.id">{{ item.label }}</label>
+                                    <span v-if="item.kind === 'unit'" class="tag">service</span>
+                                </div>
+                                <div v-if="itemDir(item)" class="muted item-dir" :title="item.id">{{ itemDir(item) }}</div>
+                            </td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                            <td></td>
+                        </tr>
                         </template>
-                        <span class="muted" v-else>–</span>
-                    </td>
-                    <td>
-                        <span v-if="isReading(detection.source)" class="reading">● {{ readingLabel(detection.source)
-                            }}</span>
-                        <div class="muted read-type" v-if="isReading(detection.source)">{{
-                            attachmentFor(detection.source)?.read_type }}</div>
-                        <span v-else class="muted">–</span>
-                    </td>
-                    <td>
-                        <button v-if="isReading(detection.source)" class="btn-sm"
-                            @click="detach(detection.source)">Stop</button>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
+                    </template>
+                </tbody>
+            </table>
+        </div>
 
         <p class="hint" v-else-if="!loading && loaded && !unavailable">
             No log sources found on this host.
         </p>
         <p class="hint" v-else-if="loading">Detecting log sources…</p>
-
-        <button class="btn" @click="attachSelected" :disabled="selected.length === 0 || attaching">
-            {{ attaching ? "Starting…" : `Read logs (${selected.length})` }}
-        </button>
     </div>
 </template>
 
@@ -313,12 +483,13 @@ onMounted(refresh)
 
     .input {
         padding: 5px 8px;
-        border-radius: 4px;
+        border-radius: 8px;
         border: 1px solid var(--hl-bg3);
         background: var(--bg-btn);
         color: var(--font);
         font-family: inherit;
         font-size: 12px;
+        min-width: 0;
 
         &::placeholder {
             color: var(--text-muted, #bbb);
@@ -334,7 +505,7 @@ onMounted(refresh)
     .notice {
         margin: 8px 0;
         padding: 6px 8px;
-        border-radius: 4px;
+        border-radius: 8px;
     }
 
     .err {
@@ -359,10 +530,19 @@ onMounted(refresh)
         border-radius: 3px;
     }
 
+    // the list scrolls inside the panel: the modal stays put and only the
+    // rows move
+    .table-scroll {
+        max-height: min(520px, 52vh);
+        overflow-y: auto;
+        margin-bottom: 14px;
+        border: 1px solid var(--hl-bg);
+        border-radius: 10px;
+    }
+
     table {
         width: 100%;
         border-collapse: collapse;
-        margin-bottom: 14px;
     }
 
     th,
@@ -374,6 +554,10 @@ onMounted(refresh)
     }
 
     th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--hl-bg);
         font-weight: 600;
         color: var(--text-muted, #bbb);
         font-size: 11px;
@@ -387,6 +571,73 @@ onMounted(refresh)
 
     tr.present td:first-child {
         border-left: 2px solid #4caf50;
+    }
+
+    // item rows sit under their source row: indented, quieter, smaller
+    tr.item-row td {
+        padding-top: 3px;
+        padding-bottom: 3px;
+        border-bottom: 1px solid var(--hl-bg);
+    }
+
+    tr.item-row:hover {
+        background: rgba(255, 255, 255, .02);
+    }
+
+    .item-cell {
+        padding-left: 28px;
+    }
+
+    .item-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+    }
+
+    .item-label {
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+        font-size: 12px;
+        cursor: pointer;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .item-dir {
+        margin-top: 1px;
+        font-family: ui-monospace, Menlo, Consolas, monospace;
+        font-size: 11px;
+        line-height: 1.4;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        max-width: 320px;
+    }
+
+    .tag {
+        flex: 0 0 auto;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: .04em;
+        text-transform: uppercase;
+        color: var(--text-muted, #bbb);
+        background: var(--hl-bg2);
+        border-radius: 4px;
+        padding: 1px 6px;
+    }
+
+    .chevron {
+        background: none;
+        border: none;
+        color: var(--text-muted, #bbb);
+        cursor: pointer;
+        padding: 0 4px 0 0;
+        font-size: 11px;
+
+        &:hover {
+            color: var(--font);
+        }
     }
 
     .desc {
@@ -407,7 +658,8 @@ onMounted(refresh)
             color: #e57777;
         }
 
-        &.absent {
+        &.absent,
+        &.dim {
             color: var(--text-muted, #bbb);
             font-weight: 400;
         }
@@ -433,21 +685,10 @@ onMounted(refresh)
         cursor: pointer;
         padding: 0;
         font-size: 12px;
+        white-space: nowrap;
 
         &:hover {
             text-decoration: underline;
-        }
-    }
-
-    .paths {
-        margin: 4px 0 0;
-        padding-left: 14px;
-
-        li {
-            font-family: ui-monospace, Menlo, Consolas, monospace;
-            font-size: 11px;
-            line-height: 1.6;
-            word-break: break-all;
         }
     }
 

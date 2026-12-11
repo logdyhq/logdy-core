@@ -2,7 +2,7 @@
 import { describe, it, expect, beforeEach, vi } from "vitest"
 import { flushPromises, mount } from "@vue/test-utils"
 import SourcesPicker from "./SourcesPicker.vue"
-import type { SourceAttachment, SourceDetection } from "../types"
+import type { SourceAttachment, SourceDetection, SourceItem } from "../types"
 
 const { mainStore, api } = vi.hoisted(() => ({
     mainStore: {
@@ -27,14 +27,28 @@ vi.mock("../api", () => ({
     client: api.client,
 }))
 
+const file = (path: string): SourceItem => ({
+    id: path,
+    kind: "file",
+    label: path.slice(path.lastIndexOf("/") + 1),
+})
+
+const unit = (name: string): SourceItem => ({
+    id: name,
+    kind: "unit",
+    label: name.replace(/\.service$/, ""),
+})
+
 const detection = (overrides: Partial<SourceDetection> = {}): SourceDetection => ({
     source: "nginx",
     description: "nginx access logs (combined format, paths from the running config)",
     tier: "P0",
+    read_type: "tail",
     matched: true,
     readable: true,
     hits: [{ kind: "file", target: "/etc/nginx/nginx.conf", found: true, readable: true }],
     candidates: ["/var/log/nginx/access.log"],
+    items: [file("/var/log/nginx/access.log"), file("/var/log/nginx/shop.access.log")],
     ...overrides,
 })
 
@@ -43,6 +57,7 @@ const attachment = (overrides: Partial<SourceAttachment> = {}): SourceAttachment
     description: "nginx access logs (combined format, paths from the running config)",
     read_type: "tail",
     paths: ["/var/log/nginx/access.log"],
+    items: ["/var/log/nginx/access.log"],
     started_at: "2026-12-11T21:00:00Z",
     lines: 12,
     ...overrides,
@@ -52,6 +67,12 @@ const listResponse = (detections: SourceDetection[], attachments: SourceAttachme
     status: 200,
     headers: new Headers({ "content-type": "application/json" }),
     json: { detections, attachments },
+})
+
+const attachResponse = (results: { source: string, attached?: SourceAttachment, error?: string }[]) => ({
+    status: 200,
+    headers: new Headers({ "content-type": "application/json" }),
+    json: { results, attachments: results.filter(r => r.attached).map(r => r.attached) },
 })
 
 const mountPicker = () => mount(SourcesPicker, {
@@ -64,6 +85,15 @@ const mountPicker = () => mount(SourcesPicker, {
 
 const buttonByText = (wrapper: ReturnType<typeof mountPicker>, text: string) =>
     wrapper.findAll("button").find(b => b.text().includes(text))!
+
+const rowOf = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
+    wrapper.find(`tr.source-row[data-source="${source}"]`)
+
+const rowCheckbox = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
+    rowOf(wrapper, source).find("input[type='checkbox']")
+
+const itemRows = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
+    wrapper.findAll(`tr.item-row[data-source="${source}"]`)
 
 describe("SourcesPicker", () => {
     beforeEach(() => {
@@ -80,31 +110,53 @@ describe("SourcesPicker", () => {
             detection({
                 source: "pm2",
                 description: "pm2 application logs (~/.pm2/logs, app name from the file name)",
-                candidates: ["/home/u/.pm2/logs/api-out.log", "/home/u/.pm2/logs/api-error.log"],
+                candidates: [],
+                items: [file("/home/u/.pm2/logs/api-out.log"), file("/home/u/.pm2/logs/api-error.log")],
+            }),
+            detection({
+                source: "journald",
+                description: "systemd journal entries",
+                read_type: "journal",
+                candidates: [],
+                items: [unit("nginx.service"), unit("sshd.service")],
             }),
             detection({
                 source: "mysql",
                 description: "MySQL/MariaDB error log",
+                candidates: ["/var/log/mysql/error.log"],
+                items: [],
+            }),
+            detection({
+                source: "otlp",
+                description: "OTLP/HTTP logs receiver",
+                read_type: "push",
+                hits: [],
+                candidates: [],
+                items: [],
+            }),
+            detection({
+                source: "caddy",
+                description: "Caddy JSON access logs",
                 matched: false,
                 readable: false,
-                hits: [{ kind: "dir", target: "/etc/mysql", found: false, readable: false }],
+                read_type: "tail",
+                hits: [{ kind: "file", target: "/etc/caddy/Caddyfile", found: false, readable: false }],
                 candidates: [],
+                items: [],
             }),
         ]))
     })
 
-    it("lists the detected sources with their status and description", async () => {
+    it("lists the detected sources with their derived status", async () => {
         const wrapper = mountPicker()
         await flushPromises()
 
         expect(api.client.sourcesList).toHaveBeenCalledWith("secret")
-        expect(wrapper.text()).toContain("nginx")
         expect(wrapper.text()).toContain("nginx access logs")
-        expect(wrapper.text()).toContain("readable")
-        expect(wrapper.text()).toContain("pm2")
-        expect(wrapper.text()).toContain("mysql")
-        expect(wrapper.text()).toContain("MySQL/MariaDB error log")
-        expect(wrapper.text()).toContain("not present")
+        expect(rowOf(wrapper, "nginx").text()).toContain("readable")
+        expect(rowOf(wrapper, "mysql").text()).toContain("nothing to load")
+        expect(rowOf(wrapper, "otlp").text()).toContain("ready")
+        expect(rowOf(wrapper, "caddy").text()).toContain("not present")
     })
 
     it("lists matched sources before absent ones", async () => {
@@ -112,7 +164,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         const text = wrapper.text()
-        expect(text.indexOf("nginx")).toBeLessThan(text.indexOf("mysql"))
+        expect(text.indexOf("nginx")).toBeLessThan(text.indexOf("caddy"))
     })
 
     it("explains that native sources are not enabled on a 503", async () => {
@@ -146,7 +198,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         expect(wrapper.text()).toContain("pm2")
-        expect(wrapper.text()).not.toContain("nginx")
+        expect(wrapper.text()).not.toContain("nginx access logs")
     })
 
     it("shows the permission hint when detection has one", async () => {
@@ -154,10 +206,12 @@ describe("SourcesPicker", () => {
             detection({
                 source: "docker",
                 description: "Docker engine container logs",
+                read_type: "stream",
                 readable: false,
                 hint: "add the logdy user to the docker group, or mount the socket into the container",
                 hits: [{ kind: "socket", target: "/var/run/docker.sock", found: true, readable: false, hint: "add the logdy user to the docker group" }],
                 candidates: [],
+                items: [],
             }),
         ]))
 
@@ -168,99 +222,209 @@ describe("SourcesPicker", () => {
         expect(wrapper.text()).toContain("add the logdy user to the docker group")
     })
 
-    it("expands the candidate log paths on click", async () => {
+    it("shows the files under an expanded source, with the directory and full path", async () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        expect(wrapper.text()).not.toContain("/home/u/.pm2/logs/api-out.log")
+        expect(wrapper.text()).not.toContain("shop.access.log")
 
-        await buttonByText(wrapper, "2 file(s)").trigger("click")
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
         await flushPromises()
 
-        expect(wrapper.text()).toContain("/home/u/.pm2/logs/api-out.log")
-        expect(wrapper.text()).toContain("/home/u/.pm2/logs/api-error.log")
+        const rows = itemRows(wrapper, "nginx")
+        expect(rows).toHaveLength(2)
+        expect(rows[0].text()).toContain("access.log")
+        expect(rows[0].text()).toContain("/var/log/nginx")
+        expect(rows[0].find("label").attributes("title")).toBe("/var/log/nginx/access.log")
+    })
+
+    it("collapses the item list again on a second click", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+        expect(itemRows(wrapper, "nginx")).toHaveLength(2)
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+        expect(itemRows(wrapper, "nginx")).toHaveLength(0)
+    })
+
+    it("marks unit items with a service tag", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "journald").find("button.chevron").trigger("click")
+        await flushPromises()
+
+        expect(itemRows(wrapper, "journald")[0].text()).toContain("nginx")
+        expect(itemRows(wrapper, "journald")[0].text()).toContain("service")
+    })
+
+    it("the source checkbox selects every item, visible on expand", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        // checked while collapsed: the items are picked without being seen
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+
+        for (const row of itemRows(wrapper, "nginx")) {
+            expect((row.find("input[type='checkbox']").element as HTMLInputElement).checked).toBe(true)
+        }
+        expect(buttonByText(wrapper, "Load logs (2)")).toBeTruthy()
+    })
+
+    it("clears the items when the source checkbox is unticked", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await flushPromises()
+
+        expect(buttonByText(wrapper, "Load logs (0)").attributes("disabled")).toBeDefined()
+    })
+
+    it("marks the source checkbox indeterminate when only some items are picked", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+        await itemRows(wrapper, "nginx")[0].find("input[type='checkbox']").trigger("change")
+        await flushPromises()
+
+        const sourceBox = rowCheckbox(wrapper, "nginx").element as HTMLInputElement
+        expect(sourceBox.checked).toBe(false)
+        expect(sourceBox.indeterminate).toBe(true)
+
+        // one more item makes it whole
+        await itemRows(wrapper, "nginx")[1].find("input[type='checkbox']").trigger("change")
+        await flushPromises()
+        expect((rowCheckbox(wrapper, "nginx").element as HTMLInputElement).checked).toBe(true)
+    })
+
+    it("renders 'nothing to load' without a checkbox for a tail source with no files", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        const row = rowOf(wrapper, "mysql")
+        expect(row.text()).toContain("nothing to load")
+        expect(row.find("input[type='checkbox']").exists()).toBe(false)
+    })
+
+    it("gives a whole source (push) a checkbox and no expandable items", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        const row = rowOf(wrapper, "otlp")
+        expect(row.text()).toContain("ready")
+        expect(row.find("input[type='checkbox']").exists()).toBe(true)
+        expect(row.find("button.chevron").exists()).toBe(false)
+
+        await row.find("input[type='checkbox']").trigger("change")
+        await flushPromises()
+        expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
+    })
+
+    it("posts the picked items grouped by source", async () => {
+        api.client.sourcesAttach.mockResolvedValue(attachResponse([
+            { source: "nginx", attached: attachment() },
+        ]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+        await itemRows(wrapper, "nginx")[1].find("input[type='checkbox']").trigger("change")
+        await flushPromises()
+
+        expect(buttonByText(wrapper, "Load logs (1)").attributes("disabled")).toBeUndefined()
+        await buttonByText(wrapper, "Load logs").trigger("click")
+        await flushPromises()
+
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
+            { nginx: ["/var/log/nginx/shop.access.log"] })
+    })
+
+    it("posts a whole source without an items entry", async () => {
+        api.client.sourcesAttach.mockResolvedValue(attachResponse([
+            { source: "otlp", attached: attachment({ source: "otlp", read_type: "push", items: [] }) },
+        ]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowCheckbox(wrapper, "otlp").trigger("change")
+        await buttonByText(wrapper, "Load logs").trigger("click")
+        await flushPromises()
+
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined)
     })
 
     it("attaches the selected sources and starts receiving", async () => {
         // the refresh after attaching reports the new attachment
         api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
-        api.client.sourcesAttach.mockResolvedValue({
-            status: 200,
-            headers: new Headers(),
-            json: {
-                results: [{ source: "nginx", attached: attachment() }],
-                attachments: [attachment()],
-            },
-        })
+        api.client.sourcesAttach.mockResolvedValue(attachResponse([
+            { source: "nginx", attached: attachment() },
+        ]))
 
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.findAll("input[type='checkbox']")[0].setValue(true)
-        expect(buttonByText(wrapper, "Read logs (1)").attributes("disabled")).toBeUndefined()
-
-        await buttonByText(wrapper, "Read logs").trigger("click")
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
 
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"])
         expect(mainStore.changeReceiveStatus).toHaveBeenCalledWith("following")
-        expect(wrapper.text()).toContain("Reading 1 source(s)")
+        expect(wrapper.text()).toContain("Loading 2 item(s) into the buffer")
         expect(wrapper.text()).toContain("reading, 12 lines")
     })
 
     it("stays paused when the user is already following", async () => {
         mainStore.receiveStatus = "following"
-        api.client.sourcesAttach.mockResolvedValue({
-            status: 200,
-            headers: new Headers(),
-            json: { results: [{ source: "nginx", attached: attachment() }], attachments: [] },
-        })
+        api.client.sourcesAttach.mockResolvedValue(attachResponse([
+            { source: "nginx", attached: attachment() },
+        ]))
 
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.findAll("input[type='checkbox']")[0].setValue(true)
-        await buttonByText(wrapper, "Read logs").trigger("click")
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
 
         expect(mainStore.changeReceiveStatus).not.toHaveBeenCalled()
     })
 
     it("shows the per-source error inline when one source cannot be attached", async () => {
-        api.client.sourcesAttach.mockResolvedValue({
-            status: 200,
-            headers: new Headers(),
-            json: {
-                results: [
-                    { source: "nginx", attached: attachment() },
-                    { source: "pm2", attached: null, error: "source \"pm2\" resolved no log paths" },
-                ],
-                attachments: [attachment()],
-            },
-        })
+        api.client.sourcesAttach.mockResolvedValue(attachResponse([
+            { source: "nginx", attached: attachment() },
+            { source: "pm2", error: 'source "pm2" resolved no log paths' },
+        ]))
 
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.findAll("input[type='checkbox']")[1].setValue(true)
-        await buttonByText(wrapper, "Read logs").trigger("click")
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await rowCheckbox(wrapper, "pm2").trigger("click")
+        await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
 
         expect(wrapper.text()).toContain("resolved no log paths")
     })
 
-    it("attaches every readable source with one action", async () => {
-        api.client.sourcesAttach.mockResolvedValue({
-            status: 200,
-            headers: new Headers(),
-            json: {
-                results: [
-                    { source: "nginx", attached: attachment() },
-                    { source: "pm2", attached: attachment({ source: "pm2" }) },
-                ],
-                attachments: [],
-            },
-        })
+    it("attaches every readable source whole with one action", async () => {
+        api.client.sourcesAttach.mockResolvedValue(attachResponse([
+            { source: "nginx", attached: attachment() },
+            { source: "pm2", attached: attachment({ source: "pm2" }) },
+        ]))
 
         const wrapper = mountPicker()
         await flushPromises()
@@ -268,7 +432,10 @@ describe("SourcesPicker", () => {
         await buttonByText(wrapper, "Attach all readable").trigger("click")
         await flushPromises()
 
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx", "pm2"])
+        // no items map: everything loads whole, and "nothing to load" sources
+        // stay out of the request
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret",
+            ["nginx", "pm2", "journald", "otlp"], undefined)
     })
 
     it("does nothing when the attach request fails wholesale", async () => {
@@ -281,20 +448,20 @@ describe("SourcesPicker", () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.findAll("input[type='checkbox']")[0].setValue(true)
-        await buttonByText(wrapper, "Read logs").trigger("click")
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
 
         expect(wrapper.text()).toContain("wrong password")
         expect(mainStore.changeReceiveStatus).not.toHaveBeenCalled()
     })
 
-    it("stops a source and keeps the loaded lines", async () => {
+    it("stops a source and says its lines are removed", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
         api.client.sourcesDetach.mockResolvedValue({
             status: 200,
             headers: new Headers(),
-            json: { detached: true, attachments: [] },
+            json: { detached: true, removed: 5, attachments: [] },
         })
 
         const wrapper = mountPicker()
@@ -302,11 +469,12 @@ describe("SourcesPicker", () => {
 
         expect(wrapper.text()).toContain("reading, 12 lines")
 
-        await buttonByText(wrapper, "Stop").trigger("click")
+        await rowOf(wrapper, "nginx").find("button.btn-sm").trigger("click")
         await flushPromises()
 
         expect(api.client.sourcesDetach).toHaveBeenCalledWith("secret", "nginx")
         expect(wrapper.text()).toContain("Stopped reading nginx")
+        expect(wrapper.text()).toContain("removed from the buffer")
     })
 
     it("shows why a detach did not work", async () => {
@@ -314,33 +482,50 @@ describe("SourcesPicker", () => {
         api.client.sourcesDetach.mockResolvedValue({
             status: 500,
             headers: new Headers(),
-            json: { error: "unknown source \"nginx\"" },
+            json: { error: 'unknown source "nginx"' },
         })
 
         const wrapper = mountPicker()
         await flushPromises()
 
-        await buttonByText(wrapper, "Stop").trigger("click")
+        await rowOf(wrapper, "nginx").find("button.btn-sm").trigger("click")
         await flushPromises()
 
         expect(wrapper.text()).toContain("unknown source")
     })
 
-    it("keeps the attach button disabled until a source is picked", async () => {
+    it("keeps the Load logs button disabled until something is picked", async () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        expect(buttonByText(wrapper, "Read logs (0)").attributes("disabled")).toBeDefined()
+        expect(buttonByText(wrapper, "Load logs (0)").attributes("disabled")).toBeDefined()
         expect(api.client.sourcesAttach).not.toHaveBeenCalled()
     })
 
-    it("shows the reader type of an attached source", async () => {
+    it("shows the reader type and loaded items of an attached source", async () => {
         api.client.sourcesList.mockResolvedValue(
-            listResponse([detection()], [attachment({ read_type: "push" })]))
+            listResponse([detection()], [attachment({ read_type: "push", items: [] })]))
 
         const wrapper = mountPicker()
         await flushPromises()
 
         expect(wrapper.text()).toContain("push")
+    })
+
+    it("prunes stale selections when a refresh drops items", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await flushPromises()
+
+        // the next detection loses one of the two files
+        api.client.sourcesList.mockResolvedValue(listResponse([
+            detection({ items: [file("/var/log/nginx/access.log")] }),
+        ]))
+        await buttonByText(wrapper, "Refresh").trigger("click")
+        await flushPromises()
+
+        expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
     })
 })
