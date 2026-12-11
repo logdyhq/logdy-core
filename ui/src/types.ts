@@ -265,3 +265,50 @@ export type DockerAttachResult = {
     attached: DockerAttachment[],
     failed: { ref: string, error: string }[],
 }
+
+/**
+ * One detection probe of a native log source (`logdy service`).
+ */
+export type SourceProbeHit = {
+    kind: string,
+    target: string,
+    found: boolean,
+    readable: boolean,
+    hint?: string,
+    error?: string,
+}
+
+/**
+ * A log source as the Logdy process detects it on this host.
+ */
+export type SourceDetection = {
+    source: string,
+    description: string,
+    tier?: string,
+    matched: boolean,
+    readable: boolean,
+    hint?: string,
+    hits: SourceProbeHit[],
+    /** log paths the source would read (resolved from its config) */
+    candidates: string[],
+}
+
+/**
+ * One log source the Logdy process is reading (`logdy service`).
+ */
+export type SourceAttachment = {
+    source: string,
+    description: string,
+    /** reader type: tail, journal, exec, stream or push */
+    read_type: string,
+    paths?: string[],
+    started_at: string,
+    /** how many lines this source produced into the buffer */
+    lines: number,
+}
+
+export type SourceAttachResult = {
+    /** one entry per asked-for source; a bad name fails alone, not the request */
+    results: { source: string, attached?: SourceAttachment, error?: string }[],
+    attachments: SourceAttachment[],
+}

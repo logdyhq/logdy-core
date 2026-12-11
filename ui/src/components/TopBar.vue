@@ -5,12 +5,31 @@ import Close from './icon/Close.vue'
 import Pause from './icon/Pause.vue'
 import PlayNext from './icon/PlayNext.vue'
 import DateModal from '../components/DateModal.vue';
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import Cog from './icon/Cog.vue';
 import Docker from './icon/Docker.vue';
+import Sources from './icon/Sources.vue';
+import { client } from '../api';
 
 const store = useMainStore()
 const datepickerVisible = ref<boolean>()
+
+// The native sources endpoints answer 503 outside `logdy service`, the way the
+// docker endpoints do outside `logdy docker`. The docker picker hides behind a
+// flag the server sends in the init settings; the sources API has no such flag,
+// so the panel probes it once and the button hides on the definitive "not
+// enabled" answer. Any other answer (auth pending, old backend) keeps the
+// button visible — the panel itself explains what is wrong.
+const sourcesAvailable = ref<boolean | undefined>(undefined)
+
+onMounted(async () => {
+    const res = await client.sourcesList(store.getPassword())
+    if (res.status === 200) {
+        sourcesAvailable.value = true
+    } else if (res.status === 503) {
+        sourcesAvailable.value = false
+    }
+})
 
 const updateDates = (range: { from: number, to: number }) => {
     store.applyTimeframe(range)
@@ -41,6 +60,10 @@ const clearTimeframe = () => {
         <button v-if="store.initSettings?.dockerEnabled" @click="store.modalShow = 'docker'" class="ctrl-btn"
             v-tooltip="'Pick docker containers to stream their logs'">
             <Docker width="17" height="17" />
+        </button>
+        <button v-if="sourcesAvailable !== false" @click="store.modalShow = 'sources'" class="ctrl-btn"
+            v-tooltip="'Pick the log sources to read (docker, journald, pm2, nginx, …)'">
+            <Sources width="17" height="17" />
         </button>
         <button :disabled="store.receiveStatus.includes('following')" @click="store.changeReceiveStatus('following')"
             class="ctrl-btn" v-tooltip="'Resume incoming messages, starting with the latest (space)'">
