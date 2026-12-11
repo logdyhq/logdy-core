@@ -349,9 +349,15 @@ func messageFromLine(original models.Message, line *goja.Object) models.Message 
 
 	if origin, ok := exported["origin"].(map[string]any); ok {
 		out.Origin = &models.MessageOrigin{
-			File:      stringValue(origin["file"]),
-			Port:      stringValue(origin["port"]),
-			ApiSource: stringValue(origin["api_source"]),
+			File:        stringValue(origin["file"]),
+			Port:        stringValue(origin["port"]),
+			ApiSource:   stringValue(origin["api_source"]),
+			Container:   stringValue(origin["container"]),
+			ContainerId: stringValue(origin["container_id"]),
+			Source:      stringValue(origin["source"]),
+			Service:     stringValue(origin["service"]),
+			Unit:        stringValue(origin["unit"]),
+			Level:       stringValue(origin["level"]),
 		}
 	}
 
@@ -570,6 +576,10 @@ func lineObject(vm *goja.Runtime, msg models.Message) (*goja.Object, error) {
 			"api_source":   msg.Origin.ApiSource,
 			"container":    msg.Origin.Container,
 			"container_id": msg.Origin.ContainerId,
+			"source":       msg.Origin.Source,
+			"service":      msg.Origin.Service,
+			"unit":         msg.Origin.Unit,
+			"level":        msg.Origin.Level,
 		}
 	}
 

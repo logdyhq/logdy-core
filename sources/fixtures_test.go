@@ -402,7 +402,7 @@ func TestFixtureParseMongodb(t *testing.T) {
 	assert.Equal(t, "info", labs2.Level, "s=I → info")
 
 	labs3 := NewLabeler(d.Map).Labels(parseFixtureLine(t, d, lines[2]).Fields)
-	assert.Equal(t, "warning", labs3.Level, "s=W → warning")
+	assert.Equal(t, "warn", labs3.Level, "s=W → warn")
 }
 
 func TestFixtureParseK8sCRI(t *testing.T) {

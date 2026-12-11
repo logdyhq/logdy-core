@@ -685,33 +685,51 @@ func queryObject(msg models.Message) (map[string]any, error) {
 
 	if msg.Origin != nil {
 		// The container fields are here so a query can tell two followed
-		// containers apart: `origin.container == "api"`.
+		// containers apart: `origin.container == "api"` — and the source
+		// labels so `origin.source == "nginx"` works the same way.
 		object["origin"] = map[string]any{
 			"file":         msg.Origin.File,
 			"port":         msg.Origin.Port,
 			"api_source":   msg.Origin.ApiSource,
 			"container":    msg.Origin.Container,
 			"container_id": msg.Origin.ContainerId,
+			"source":       msg.Origin.Source,
+			"service":      msg.Origin.Service,
+			"unit":         msg.Origin.Unit,
+			"level":        msg.Origin.Level,
 		}
 	}
 
 	return object, nil
 }
 
-// readApiMiddleware protects the read API. With an api key configured the key is
-// required; without one the API is only served when Logdy is bound to loopback,
-// so the default `node app.js | logdy` stays usable without handing the buffer
-// to the network.
+// readApiMiddleware protects the read API. Three ways in:
+//
+//   - the UI password (?password= or Bearer, like the docker and sources
+//     endpoints) — the web UI reads its rows through this API since records
+//     stopped travelling over the websocket, so the password that unlocks the
+//     UI has to unlock its own data path;
+//   - the api key (--api-key, Bearer) for machine clients;
+//   - no credentials at all, but only when Logdy is bound to loopback, so the
+//     default `node app.js | logdy` stays usable without handing the buffer to
+//     the network.
+//
+// Anything else is refused: an unauthenticated remote reader gets 403.
 func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		bearer, _ := strings.CutPrefix(r.Header.Get(API_KEY_HEADER_NAME), "Bearer ")
+
+		if config.UiPass != "" && (r.URL.Query().Get("password") == config.UiPass || bearer == config.UiPass) {
+			f(w, r)
+			return
+		}
+
 		if config.ApiKey != "" {
-			header := r.Header.Get(API_KEY_HEADER_NAME)
-			key, ok := strings.CutPrefix(header, "Bearer ")
-			if !ok || key == "" {
+			if bearer == "" {
 				httpError("Missing '"+API_KEY_HEADER_NAME+"' header with the api key", w, http.StatusUnauthorized)
 				return
 			}
-			if key != config.ApiKey {
+			if bearer != config.ApiKey {
 				httpError("Invalid api key", w, http.StatusUnauthorized)
 				return
 			}

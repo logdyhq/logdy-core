@@ -1,0 +1,18 @@
+# Custom files source for the demo: this is how any app log becomes a native
+# source — describe it, drop the descriptor in /etc/logdy/sources.d/, and
+# `logdy service` detects, labels and streams it.
+source: custom-app
+description: the demo app's JSON log (/srv/app/app.log)
+tier: P0
+detect:
+  - file: /srv/app/app.log
+read:
+  type: tail
+  paths: ["/srv/app/app.log"]
+parse:
+  type: json
+  ts_field: ts
+map:
+  source: custom-app
+  service: demo-worker
+  level: "{level}"

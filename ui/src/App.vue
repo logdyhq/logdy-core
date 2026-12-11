@@ -284,8 +284,18 @@ onMounted(async () => {
     loadAnalytics(true)
     await render()
   } else {
-    // from here on the table is a view over the process buffer
-    store.setDataSource(new HttpDataSource(window.fetch.bind(window)))
+    // from here on the table is a view over the process buffer. The read API
+    // takes the UI password — the same one the docker and sources panels use —
+    // so a remote UI (bound to 0.0.0.0 with --ui-pass) sees its rows.
+    const authedFetch: typeof fetch = (input, init) => {
+      const url = new URL(String(input), window.location.href)
+      const password = store.getPassword()
+      if (password) {
+        url.searchParams.set("password", password)
+      }
+      return window.fetch(url.toString(), init)
+    }
+    store.setDataSource(new HttpDataSource(authedFetch))
     await initWs()
   }
 

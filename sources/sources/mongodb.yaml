@@ -23,7 +23,7 @@ map:
     from: s
     D: debug
     I: info
-    W: warning
+    W: warn
     E: error
     F: fatal
     default: info

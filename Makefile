@@ -26,7 +26,7 @@ SOURCES_CSV = $(subst $(space),$(comma),$(strip $(SOURCES)))
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup ui build dev docker service detect logs demo test test-e2e coverage check fmt clean release
+.PHONY: help setup ui build dev docker service detect sources-demo logs demo test test-e2e coverage check fmt clean release
 
 help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -70,6 +70,13 @@ service: build ## detect and stream local log sources into the UI (SOURCES="ngin
 
 detect: build ## print the log-source detection report for this host and exit
 	@$(BIN) service --detect-only
+
+# Demo container: nginx + pm2-style + mongodb-style + rsyslog-style + custom
+# app logs in one box, with `logdy service --auto` streaming all of them —
+# open http://localhost:$(PORT) and the sources panel is full.
+sources-demo: ## build and run a demo container full of detectable log sources
+	docker build -f dev/sources-demo/Dockerfile -t logdy-sources-demo .
+	docker run --rm -p $(PORT):8080 logdy-sources-demo
 
 logs: ## write a random log file to .dev/app.log
 	@mkdir -p .dev

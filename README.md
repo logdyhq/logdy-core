@@ -73,6 +73,13 @@ the detection report — readable / not readable / not present, with the
 permission hint and candidate paths — and attaches or detaches sources while
 Logdy runs.
 
+To see it populated without installing anything, `make sources-demo` builds a
+container with a running nginx, pm2-style app logs, a mongodb-style JSON log,
+rsyslog-style auth lines and a custom app log (via its own descriptor in
+`/etc/logdy/sources.d/`), all attached at startup — then open
+`http://localhost:8123` (the password is `demo`; the container binds
+`0.0.0.0`, which is exactly where the UI password unlocks the read API).
+
 Sources are described by small YAML descriptors (detect probes, path
 resolution, read mode, line parsing, labels). The built-in set ships in the
 binary; drop your own in `/etc/logdy/sources.d/` (or `--sources <dir>`) to add
