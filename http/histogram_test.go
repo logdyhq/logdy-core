@@ -535,8 +535,8 @@ func TestHistogramGroupsByOrigin(t *testing.T) {
 		require.Len(t, group.Counts, 2, "every series covers every bucket")
 	}
 	assert.Equal(t, map[string]int{
-		"origin_source_pm2":        2,
+		"origin_source_pm2":             2,
 		"origin_file_/var/log/auth.log": 1,
-		"origin_na":                1,
+		"origin_na":                     1,
 	}, totals)
 }
