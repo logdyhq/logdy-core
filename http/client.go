@@ -228,13 +228,12 @@ func NewClientsWithBuffer(msgs <-chan Message, maxCount int64, maxBytes int64) *
 // the window — the dilution pitfall of mixing every source in one ring.
 const DEFAULT_SOURCE_SHARE = 0.5
 
-// How many lines one source may keep in the buffer, and how old its lines may
-// be: a chatty source rotates its own tail past the line cap, and records
-// older than the age limit never load at all (nobody charts a log window that
-// spans years).
-const DEFAULT_SOURCE_MAX_LINES int64 = 20_000
+// The optional per-source load limits. Both default to 0 = unlimited: what
+// loads is the user's choice, informed by the size and dates the picker
+// shows. Set them to bound what one source can bring in.
+const DEFAULT_SOURCE_MAX_LINES int64 = 0
 
-const DEFAULT_SOURCE_MAX_AGE = 30 * 24 * time.Hour
+const DEFAULT_SOURCE_MAX_AGE time.Duration = 0
 
 // minSaneTsMs is 2001-01-01 in epoch millis. A record stamped before it is a
 // misparsed relative timestamp (kernel uptime seconds become 1970 dates),
@@ -258,14 +257,14 @@ func NewClientsWithBufferShare(msgs <-chan Message, maxCount int64, maxBytes int
 	return NewClientsWithLimits(msgs, maxCount, maxBytes, sourceShare, DEFAULT_SOURCE_MAX_AGE, DEFAULT_SOURCE_MAX_LINES)
 }
 
-// NewClientsWithLimits is the full knob set: buffer bounds, source share,
-// per-source line cap and record age limit (0 values mean the defaults).
+// NewClientsWithLimits is the full knob set: buffer bounds, source share and
+// the optional per-source load limits (0 = unlimited).
 func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, sourceShare float64, maxSourceAge time.Duration, maxSourceLines int64) *ClientsStruct {
-	if maxSourceAge <= 0 {
-		maxSourceAge = DEFAULT_SOURCE_MAX_AGE
+	if maxSourceAge < 0 {
+		maxSourceAge = 0
 	}
-	if maxSourceLines <= 0 {
-		maxSourceLines = DEFAULT_SOURCE_MAX_LINES
+	if maxSourceLines < 0 {
+		maxSourceLines = 0
 	}
 	if maxCount == 0 {
 		maxCount = 100_000

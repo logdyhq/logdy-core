@@ -136,7 +136,7 @@ func getSourceShareCfgVal(cmd *cobra.Command, env string) float64 {
 }
 
 // getSourceMaxLinesCfgVal reads --source-max-lines (env LOGDY_SOURCE_MAX_LINES).
-// A non-positive value keeps the default so a typo cannot uncap the buffer.
+// 0 (the default) means unlimited.
 func getSourceMaxLinesCfgVal(cmd *cobra.Command, env string) int64 {
 	raw := getStringCfgVal("source-max-lines", env, cmd)
 	if raw == "" {
@@ -167,8 +167,12 @@ func getSourceMaxAgeCfgVal(cmd *cobra.Command, env string) time.Duration {
 	return http.DEFAULT_SOURCE_MAX_AGE
 }
 
-// parseAgeDuration parses "30d", "12h", "45m" or a plain Go duration.
+// parseAgeDuration parses "30d", "12h", "45m" or a plain Go duration;
+// "0" means no limit.
 func parseAgeDuration(raw string) (time.Duration, bool) {
+	if raw == "0" {
+		return 0, true
+	}
 	if n, err := strconv.ParseFloat(raw[:len(raw)-1], 64); err == nil && len(raw) > 1 {
 		switch raw[len(raw)-1] {
 		case 'd', 'D':

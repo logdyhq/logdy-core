@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"sync"
@@ -23,6 +24,12 @@ type Item struct {
 	// Label is what the panel shows: a short name, with the directory or the
 	// unit type left for the tooltip.
 	Label string `json:"label"`
+	// Size and the file dates let the picker say what loading means before
+	// it happens — a 4 GB log and a 12 KB one are very different choices.
+	// Unix millis; zero when unknown (units carry none).
+	Size     int64 `json:"size"`
+	Created  int64 `json:"created,omitempty"`
+	Modified int64 `json:"modified,omitempty"`
 }
 
 // Items enumerates what a source can load right now: existing files for tail
@@ -59,11 +66,17 @@ func fileItems(d *Descriptor) []Item {
 			return // rotated .gz siblings are not readable as text
 		}
 		seen[path] = true
-		out = append(out, Item{
+		item := Item{
 			ID:    path,
 			Kind:  "file",
 			Label: filepath.Base(path),
-		})
+		}
+		if info, err := os.Stat(path); err == nil {
+			item.Size = info.Size()
+			item.Modified = info.ModTime().UnixMilli()
+			item.Created = createdMillis(info)
+		}
+		out = append(out, item)
 	}
 
 	for _, p := range d.Read.Paths {
@@ -91,6 +104,49 @@ func fileItems(d *Descriptor) []Item {
 
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// createdMillis returns the file's best-effort creation time in unix millis
+// (0 when the platform does not expose one). POSIX exposes a status-change
+// time rather than a true birth time; for a log file that is close enough to
+// "when this file appeared".
+func createdMillis(info os.FileInfo) int64 {
+	type timed interface {
+		Sys() any
+	}
+	holder, ok := info.(timed)
+	if !ok {
+		return 0
+	}
+	sys := holder.Sys()
+	if sys == nil {
+		return 0
+	}
+
+	v := reflect.ValueOf(sys)
+	if v.Kind() == reflect.Ptr {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return 0
+	}
+	for _, name := range []string{"Ctim", "Ctimespec", "Birthtim", "Birthtimespec"} {
+		f := v.FieldByName(name)
+		if !f.IsValid() {
+			continue
+		}
+		sec := f.FieldByName("Sec")
+		nsec := f.FieldByName("Nsec")
+		if !sec.IsValid() {
+			continue
+		}
+		t := time.Unix(sec.Int(), 0)
+		if nsec.IsValid() {
+			t = time.Unix(sec.Int(), nsec.Int())
+		}
+		return t.UnixMilli()
+	}
+	return 0
 }
 
 // compressedFile reports whether a rotated sibling is compressed: the tail
