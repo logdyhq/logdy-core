@@ -52,7 +52,9 @@ export function getLayout(json: boolean = true): Layout {
 
     let l = new Layout("demo", {
         maxMessages: 1000,
-        leftColWidth: 300,
+        // The demo is embedded in the site's hero, so the facet column gives the table
+        // its width back: 200px is still enough for "american_express" and the counts.
+        leftColWidth: 240,
         drawerColWidth: 900,
         middlewares,
         entriesOrder: "desc",
