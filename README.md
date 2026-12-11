@@ -692,6 +692,17 @@ go build
 
 ## Releasing
 
+The whole local flow (steps 1–4 below) is one command — run `make check`
+first, a green `release` is not a green CI:
+
+```bash
+make release VERSION=X.Y.Z
+```
+
+It rebuilds the embedded UI, bumps the `release` file and the "Latest version"
+line, builds every binary, commits and tags `vX.Y.Z`, and prints the two
+remote commands that are left. The manual steps, for reference:
+
 1. Rebuild the embedded UI so the committed assets match the sources (CI fails
    the build job if they don't):
 

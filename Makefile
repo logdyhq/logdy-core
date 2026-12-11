@@ -6,22 +6,35 @@ PORT ?= 8123
 TAIL ?= 1000
 FOLLOW ?= 1
 ALL ?= 0
+# service target: sources to attach at startup ("nginx pm2" or "nginx,pm2"),
+# AUTO=1 attaches every readable source
+SOURCES ?=
+AUTO ?= 0
 LINES ?= 100000
 # spread the generated lines over the past two months, with incidents
 SPREAD ?= 60d
 BUFFER_SIZE ?= 256M
 MAX_MESSAGES ?= 200000
 RATE ?= 3
+# release target: the version to cut (required, e.g. VERSION=0.21.0)
+VERSION ?=
+
+comma := ,
+empty :=
+space := $(empty) $(empty)
+SOURCES_CSV = $(subst $(space),$(comma),$(strip $(SOURCES)))
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup ui build dev docker logs demo test test-e2e coverage check fmt clean
+.PHONY: help setup ui build dev docker service detect logs demo test test-e2e coverage check fmt clean release
 
 help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
 		| awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-12s\033[0m %s\n", $$1, $$2}'
 	@echo
 	@echo "  make dev PORT=9000 LINES=50000 RATE=10 SPREAD=7d"
+	@echo "  make service SOURCES=\"nginx pm2\" AUTO=1"
+	@echo "  make release VERSION=0.21.0"
 
 setup: ## install Go modules and UI dependencies
 	go mod download
@@ -44,6 +57,19 @@ docker: build ## stream local Docker containers into the UI (CONTAINERS="api db"
 		$(if $(filter 0,$(FOLLOW)),--no-follow,) \
 		$(if $(filter 1,$(ALL)),--all,) \
 		$(CONTAINERS)
+
+# Native log sources: `make service` detects docker, pm2, nginx, apache,
+# mongodb, kubernetes files, syslog and custom files on this host and streams
+# the attached ones into the UI. Attach from the browser (sources panel) or
+# name them with SOURCES="nginx pm2". AUTO=1 attaches every readable source
+# at startup instead.
+service: build ## detect and stream local log sources into the UI (SOURCES="nginx pm2")
+	@$(BIN) service --port $(PORT) \
+		$(if $(SOURCES_CSV),--attach $(SOURCES_CSV),) \
+		$(if $(filter 1,$(AUTO)),--auto,)
+
+detect: build ## print the log-source detection report for this host and exit
+	@$(BIN) service --detect-only
 
 logs: ## write a random log file to .dev/app.log
 	@mkdir -p .dev
@@ -76,6 +102,38 @@ coverage: ## fail if backend statement coverage drops below 95%
 
 fmt: ## format Go sources
 	gofmt -w $$(find . -name '*.go' -not -path './ui/node_modules/*')
+
+# Cutting a release: `make release VERSION=0.21.0` runs the local half of the
+# README's Releasing section — rebuild the embedded UI, bump the version in
+# the `release` file and the README line, build every binary, commit and tag —
+# and prints the two remote commands (push and GitHub release). Run
+# `make check` first: a green `release` is not a green CI.
+release: ## prepare a release: UI build, version bump, binaries, commit + tag (VERSION=x.y.z)
+	@test -n "$(VERSION)" || { echo "usage: make release VERSION=x.y.z"; exit 1; }
+	@set -e; \
+	v="$(VERSION)"; v="$${v#v}"; \
+	if ! echo "$$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$'; then \
+		echo "VERSION must look like 0.21.0 (got: $(VERSION))"; exit 1; \
+	fi; \
+	if [ -n "$$(git status --porcelain)" ]; then \
+		echo "working tree is not clean — commit or stash first"; exit 1; \
+	fi; \
+	echo "==> Rebuilding the embedded UI (http/assets)"; \
+	(cd ui && npm ci && npm run build); \
+	echo "==> Bumping version to $$v"; \
+	printf 'ghr v%s bin/\n' "$$v" > release; \
+	d="$$(date +'%d %B %Y' | sed 's/^0//')"; \
+	awk -v v="$$v" -v d="$$d" '/^### Latest version: / { print "### Latest version: " v " (" d ") - [Release notes](https://github.com/logdyhq/logdy-core/releases/tag/v" v ")"; next } { print }' README.md > README.md.tmp && mv README.md.tmp README.md; \
+	echo "==> Building binaries for every architecture"; \
+	./build_across "$$v"; \
+	./scripts/build_rpi.sh "$$v"; \
+	echo "==> Committing and tagging v$$v"; \
+	git commit -am "v$$v"; \
+	git tag "v$$v"; \
+	echo; \
+	echo "Release v$$v is prepared. Two commands left (the tag publishes the docker image):"; \
+	echo "  git push origin main --tags"; \
+	echo "  gh release create v$$v bin/* --title v$$v"
 
 clean: ## remove build artifacts, generated logs and test output
 	rm -rf bin .dev ui/playwright-report ui/test-results
