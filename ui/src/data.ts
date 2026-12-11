@@ -362,6 +362,12 @@ export const toPage = (body: any): RecordsPage => {
     const items: Message[] = (Array.isArray(body?.items) ? body.items : []).map((item: any) => ({
         ...item,
         id: item.id ?? String(item.seq ?? `${item.ts}-${item.mtype}`),
+        // The read API calls the record's JSON payload "json"; the Message
+        // shape (the WS one, the goja line object) calls it json_content.
+        // Normalise once here so every browser-side reader — the drawer's
+        // JSON field list, generated column handlers — sees the shape it
+        // expects instead of undefined.
+        json_content: item.json_content ?? item.json,
     }))
 
     const facets: Record<string, FacetCount[]> = {}

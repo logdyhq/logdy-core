@@ -122,6 +122,12 @@ describe("toPage", () => {
         expect(page.items).toEqual([])
         expect(page.firstSeq).toBe(0)
     })
+
+    it("normalises the wire's json payload to json_content", () => {
+        const page = toPage({ items: [{ seq: 1, json: { message: "hi", nested: { a: 1 } } }] })
+
+        expect((page.items[0] as any).json_content).toEqual({ message: "hi", nested: { a: 1 } })
+    })
 })
 
 describe("facet selections", () => {
