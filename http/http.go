@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/utils"
@@ -214,6 +215,12 @@ type Config struct {
 	// hold before it starts rotating its own tail instead of evicting other
 	// sources' records; 0 means DEFAULT_SOURCE_SHARE.
 	MaxSourceShare float64
+	// MaxSourceLines caps how many lines one source keeps in the buffer;
+	// 0 means DEFAULT_SOURCE_MAX_LINES.
+	MaxSourceLines int64
+	// MaxSourceAge drops source records older than this on the way in;
+	// 0 means DEFAULT_SOURCE_MAX_AGE.
+	MaxSourceAge time.Duration
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor

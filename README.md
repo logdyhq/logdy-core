@@ -111,10 +111,19 @@ filterable and facets work per source. The tail engine follows log rotation
 truncates its logs on flush); journald is read via `journalctl -o json -f`.
 
 Mixing every source in one buffer would let a chatty container evict the auth
-log you needed, so the buffer enforces **per-source ring limits**: one source
-may hold at most `--max-source-share` (default 0.5) of the message buffer,
-and past that it rotates its own oldest records instead of everyone else's.
-Messages without a source label (piped stdin) are never limited.
+log you needed, so the buffer enforces **per-source limits**: one source keeps
+at most `--source-max-lines` (default 20 000) lines and at most
+`--max-source-share` (default 0.5) of the buffer, and past that it rotates
+its own oldest records instead of everyone else's. Records older than
+`--source-max-age` (default 30d) never load at all — a buffer that spans
+years makes the chart unreadable and the timeline useless. Records whose
+timestamp is clearly misparsed (kernel uptime seconds landing in 1970) are
+restamped with their arrival time. Messages without a source label (piped
+stdin) are never limited.
+
+**Stopping a source removes its lines from the buffer** — detaching says
+"this source's records are gone", and the count of removed records comes back
+with the detach response.
 
 ### Reading Docker containers
 `logdy docker` reads the container list straight from the Docker daemon, asks
@@ -350,6 +359,8 @@ Flags:
   -h, --help                          help for logdy
       --max-message-count int         Max number of messages that will be stored in a buffer for further retrieval. On buffer overflow, oldest messages will be removed. (default 100000)
       --max-source-share string       How much of the message buffer a single source may hold (0-1] before it starts rotating its own tail instead of evicting other sources' records (env: LOGDY_MAX_SOURCE_SHARE) (default "0.5")
+      --source-max-age string         How old a source's lines may be to load into the buffer, e.g. 30d or 720h (env: LOGDY_SOURCE_MAX_AGE) (default "30d")
+      --source-max-lines string       How many lines a single source may keep in the buffer before it rotates its own tail (env: LOGDY_SOURCE_MAX_LINES) (default "20000")
   -n, --no-analytics                  Opt-out from sending anonymous analytical data that helps improve Logdy
   -u, --no-updates                    Opt-out from checking updates on program startup
   -p, --port string                   Port on which the Web UI will be served (env: LOGDY_PORT) (default "8080")

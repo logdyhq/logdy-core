@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -763,7 +764,62 @@ func auditTs(v string) (time.Time, bool) {
 // ---------------------------------------------------------------------------
 
 // ParseWith compiles a ParseSpec into a LineParser.
+// ParseWith compiles a ParseSpec into a LineParser. When ts_base is "boot",
+// parsed timestamps are treated as seconds since kernel boot and placed on the
+// wall clock (the kernel ring speaks in uptime: `[ 1234.56]` is not a date).
 func ParseWith(spec ParseSpec) (LineParser, error) {
+	parser, err := parseWith(spec)
+	if err != nil {
+		return nil, err
+	}
+
+	if spec.TsBase != tsBaseBoot {
+		return parser, nil
+	}
+	base, ok := readBootClock()
+	if !ok {
+		// no /proc/uptime: keep the raw parse and let the ingest policy
+		// restamp the record
+		return parser, nil
+	}
+	epoch := time.Unix(0, 0)
+
+	return func(line string) ParsedLine {
+		out := parser(line)
+		if out.TsOK {
+			out.Ts = base.Add(out.Ts.Sub(epoch))
+		}
+		return out
+	}, nil
+}
+
+// tsBaseBoot marks uptime-relative timestamps (seconds since kernel boot).
+const tsBaseBoot = "boot"
+
+// readBootClock is a seam so tests can pin the boot time on hosts without
+// /proc/uptime (the real one reads it).
+var readBootClock = bootWallClock
+
+// bootWallClock returns the wall time of the kernel boot from /proc/uptime,
+// and whether it could be read (Linux only).
+func bootWallClock() (time.Time, bool) {
+	data, err := os.ReadFile("/proc/uptime")
+	if err != nil {
+		return time.Time{}, false
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) == 0 {
+		return time.Time{}, false
+	}
+	uptime, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || uptime < 0 {
+		return time.Time{}, false
+	}
+	return time.Now().Add(-time.Duration(uptime * float64(time.Second))), true
+}
+
+// parseWith is ParseWith without the timestamp base transform.
+func parseWith(spec ParseSpec) (LineParser, error) {
 	switch spec.Type {
 	case ParsePlain, "":
 		return parsePlain, nil

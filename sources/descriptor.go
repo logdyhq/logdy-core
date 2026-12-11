@@ -177,6 +177,10 @@ type ParseSpec struct {
 	// even without TsFormat.
 	TsField  string `yaml:"ts_field"`
 	TsFormat string `yaml:"ts_format"`
+	// TsBase reinterprets the parsed timestamp: "boot" means the value is
+	// seconds since kernel boot (the kernel ring's [ 1234.56] format) and is
+	// placed on the wall clock via /proc/uptime.
+	TsBase string `yaml:"ts_base"`
 }
 
 // LevelSpec maps a parsed field to a severity label. As a scalar it is a
@@ -343,6 +347,9 @@ func (d *Descriptor) Validate() error {
 		if _, err := regexp.Compile(d.Parse.FilePattern); err != nil {
 			return fmt.Errorf("source %s: bad parse.file_pattern: %w", d.Source, err)
 		}
+	}
+	if d.Parse.TsBase != "" && d.Parse.TsBase != "boot" {
+		return fmt.Errorf("source %s: ts_base must be 'boot', got %q", d.Source, d.Parse.TsBase)
 	}
 	if d.Map.Source == "" {
 		d.Map.Source = d.Source

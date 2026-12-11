@@ -238,6 +238,11 @@ const AXIS_STEPS = [
     3600 * 1000, 3 * 3600 * 1000, 6 * 3600 * 1000, 12 * 3600 * 1000,
     24 * 3600 * 1000, 2 * 24 * 3600 * 1000, 7 * 24 * 3600 * 1000,
     14 * 24 * 3600 * 1000, 30 * 24 * 3600 * 1000,
+    // year scale: without these a multi-year span falls through to the 30
+    // day step and the axis drowns in labels
+    90 * 24 * 3600 * 1000, 180 * 24 * 3600 * 1000,
+    365 * 24 * 3600 * 1000, 2 * 365 * 24 * 3600 * 1000,
+    5 * 365 * 24 * 3600 * 1000, 10 * 365 * 24 * 3600 * 1000,
 ]
 
 export type AxisTick = {
@@ -285,6 +290,14 @@ export const axisTickLabel = (ts: number, stepMs: number): string => {
     const day = date.toLocaleDateString(undefined, { month: "short", day: "2-digit" })
     const clock = `${TWO(date.getHours())}:${TWO(date.getMinutes())}`
 
+    if (stepMs >= 300 * 24 * 3600 * 1000) {
+        return date.toLocaleDateString(undefined, { year: "numeric" })
+    }
+
+    if (stepMs >= 28 * 24 * 3600 * 1000) {
+        return date.toLocaleDateString(undefined, { month: "short", year: "numeric" })
+    }
+
     if (stepMs >= 24 * 3600 * 1000) {
         return day
     }
@@ -322,14 +335,19 @@ export const axisTicks = (firstTs: number, lastTs: number, widthPx: number): Axi
     const base = step >= 3600 * 1000 ? startOfLocalDay(firstTs) : 0
     const first = base + Math.ceil((firstTs - base) / step) * step
 
-    // day steps follow the calendar, not 86,400,000 ms (DST exists)
+    // day steps follow the calendar, not 86,400,000 ms (DST exists), and
+    // year steps follow the calendar year (leap days exist)
     const advance = (ts: number): number => {
         if (step < 24 * 3600 * 1000) {
             return ts + step
         }
 
         const next = new Date(ts)
-        next.setDate(next.getDate() + Math.round(step / (24 * 3600 * 1000)))
+        if (step >= 365 * 24 * 3600 * 1000) {
+            next.setFullYear(next.getFullYear() + Math.round(step / (365 * 24 * 3600 * 1000)))
+        } else {
+            next.setDate(next.getDate() + Math.round(step / (24 * 3600 * 1000)))
+        }
 
         return next.getTime()
     }

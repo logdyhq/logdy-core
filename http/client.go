@@ -199,6 +199,9 @@ type ClientsStruct struct {
 	// every message.
 	clientsSnapshot    atomic.Pointer[[]*Client]
 	currentlyConnected int
+	// maxAgeMs drops source-labelled records older than this on the way in
+	// (0 = no limit).
+	maxAgeMs int64
 	// columnsLoader renders layout columns for messages delivered to clients. It
 	// is an atomic pointer because the delivery loop starts before the loader is
 	// attached.
@@ -225,6 +228,19 @@ func NewClientsWithBuffer(msgs <-chan Message, maxCount int64, maxBytes int64) *
 // the window — the dilution pitfall of mixing every source in one ring.
 const DEFAULT_SOURCE_SHARE = 0.5
 
+// How many lines one source may keep in the buffer, and how old its lines may
+// be: a chatty source rotates its own tail past the line cap, and records
+// older than the age limit never load at all (nobody charts a log window that
+// spans years).
+const DEFAULT_SOURCE_MAX_LINES int64 = 20_000
+
+const DEFAULT_SOURCE_MAX_AGE = 30 * 24 * time.Hour
+
+// minSaneTsMs is 2001-01-01 in epoch millis. A record stamped before it is a
+// misparsed relative timestamp (kernel uptime seconds become 1970 dates),
+// not a real log from the past — it is restamped with the arrival time.
+const minSaneTsMs = 978307200000
+
 // messageSourceKey is the ring's group key: which source produced a message.
 // Messages without a labelled origin (piped stdin) are ungrouped and never
 // quota-limited.
@@ -236,8 +252,21 @@ func messageSourceKey(m Message) string {
 }
 
 // NewClientsWithBufferShare is NewClientsWithBuffer with an explicit source
-// share (the fraction of maxCount one source may hold, 0 < share <= 1).
+// share (the fraction of maxCount one source may hold, 0 < share <= 1) and
+// the default per-source load limits.
 func NewClientsWithBufferShare(msgs <-chan Message, maxCount int64, maxBytes int64, sourceShare float64) *ClientsStruct {
+	return NewClientsWithLimits(msgs, maxCount, maxBytes, sourceShare, DEFAULT_SOURCE_MAX_AGE, DEFAULT_SOURCE_MAX_LINES)
+}
+
+// NewClientsWithLimits is the full knob set: buffer bounds, source share,
+// per-source line cap and record age limit (0 values mean the defaults).
+func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, sourceShare float64, maxSourceAge time.Duration, maxSourceLines int64) *ClientsStruct {
+	if maxSourceAge <= 0 {
+		maxSourceAge = DEFAULT_SOURCE_MAX_AGE
+	}
+	if maxSourceLines <= 0 {
+		maxSourceLines = DEFAULT_SOURCE_MAX_LINES
+	}
 	if maxCount == 0 {
 		maxCount = 100_000
 	}
@@ -255,7 +284,8 @@ func NewClientsWithBufferShare(msgs <-chan Message, maxCount int64, maxBytes int
 		},
 	}
 	// Must happen before Start() consumes the channel.
-	cls.ring.SetGroupLimit(messageSourceKey, sourceShare)
+	cls.ring.SetGroupLimit(messageSourceKey, sourceShare, int(maxSourceLines))
+	cls.maxAgeMs = maxSourceAge.Milliseconds()
 
 	go cls.Start()
 
@@ -269,6 +299,16 @@ func weighMessage(m Message) int64 {
 		size += ORIGIN_OVERHEAD_BYTES
 	}
 	return size
+}
+
+// PurgeSource drops every buffered record of a source. Detaching a source
+// removes its lines from the buffer instead of leaving them behind; records
+// of other sources and unlabelled ones are untouched. Returns how many went.
+func (c *ClientsStruct) PurgeSource(source string) int {
+	c.ringMu.Lock()
+	defer c.ringMu.Unlock()
+
+	return c.ring.RemoveGroup(source)
 }
 
 // SetColumnsLoader attaches the layout columns. They are evaluated when a
@@ -603,6 +643,19 @@ func (c *ClientsStruct) Start() {
 	for {
 		msg := <-c.mainChan
 
+		// Source-labelled records carry the load policy: a misparsed relative
+		// timestamp (kernel uptime seconds land in 1970) is restamped with
+		// the arrival time — one such record drags the chart across decades —
+		// and records older than the age limit never load at all.
+		if msg.Origin != nil && msg.Origin.Source != "" {
+			if msg.Ts < minSaneTsMs {
+				msg.Ts = time.Now().UnixMilli()
+			}
+			if c.maxAgeMs > 0 && time.Now().UnixMilli()-msg.Ts > c.maxAgeMs {
+				continue
+			}
+		}
+
 		// Middlewares transform the message itself, so they run before it is
 		// buffered: every reader must see the transformed record.
 		if loader := c.columnsLoader.Load(); loader != nil {
@@ -762,7 +815,8 @@ func InitializeClients(config Config) *ClientsStruct {
 	if sourceShare == 0 {
 		sourceShare = DEFAULT_SOURCE_SHARE
 	}
-	Clients = NewClientsWithBufferShare(mainChan, config.MaxMessageCount, maxBytes, sourceShare)
+	Clients = NewClientsWithLimits(mainChan, config.MaxMessageCount, maxBytes, sourceShare,
+		config.MaxSourceAge, config.MaxSourceLines)
 
 	loader := columns.NewLoader(config.ConfigFilePath)
 	loader.SetFallback(config.DefaultLayout)

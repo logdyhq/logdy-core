@@ -15,6 +15,8 @@ parse:
   type: regex
   pattern: '^(?:<(?P<pri>\d+)>)?\s*\[\s*(?P<ts>[\d.]+)\]\s*(?P<message>.*)$'
   ts_field: ts
+  # the kernel ring's [ 1234.56] is seconds since boot, not a date
+  ts_base: boot
 map:
   source: dmesg
   service: "kernel"

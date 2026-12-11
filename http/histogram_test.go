@@ -508,7 +508,9 @@ func TestOriginLabelPriority(t *testing.T) {
 func TestHistogramGroupsByOrigin(t *testing.T) {
 	f := newReadApiFixture(t, 1000, 0)
 
-	base := int64(1700000000000)
+	// fresh timestamps: the source load policy drops labelled records older
+	// than the age limit, and a fixture from 2023 would test that instead
+	base := time.Now().Add(-time.Hour).UnixMilli()
 	origins := []*MessageOrigin{
 		{Source: "pm2"},
 		{Source: "pm2"},

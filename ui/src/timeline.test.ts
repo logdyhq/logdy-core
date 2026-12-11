@@ -384,3 +384,46 @@ describe("the chart's height", () => {
         expect(chartBarHeight(CHART_MIN_HEIGHT)).toBeGreaterThanOrEqual(16)
     })
 })
+
+describe("axis granularity", () => {
+    it("keeps a multi-year span readable with year labels and few ticks", () => {
+        const span = 10 * 365 * 24 * 3600 * 1000
+        const now = Date.now()
+        const ticks = axisTicks(now - span, now, 1200)
+
+        expect(ticks.length).toBeGreaterThan(1)
+        expect(ticks.length).toBeLessThanOrEqual(Math.floor(1200 / 84))
+        for (const tick of ticks) {
+            expect(tick.label).toMatch(/^\d{4}$/)
+        }
+    })
+
+    it("labels months with their year once steps pass a month", () => {
+        const span = 400 * 24 * 3600 * 1000
+        const now = Date.now()
+        const ticks = axisTicks(now - span, now, 1200)
+
+        expect(ticks.length).toBeGreaterThan(1)
+        for (const tick of ticks) {
+            expect(tick.label).toMatch(/[A-Za-z]{3}.*\d{4}/)
+        }
+    })
+
+    it("still shows the day for day-level spans", () => {
+        const span = 3 * 24 * 3600 * 1000
+        const now = Date.now()
+        const ticks = axisTicks(now - span, now, 1200)
+
+        expect(ticks.length).toBeGreaterThan(1)
+        for (const tick of ticks) {
+            expect(tick.label).not.toMatch(/^\d{4}$/)
+        }
+    })
+
+    it("steps up past months instead of falling through to 30 days", () => {
+        const fiveYears = 5 * 365 * 24 * 3600 * 1000
+        // 180-day steps give ~10 ticks over five years; the old ladder capped
+        // at 30 days and drowned the axis
+        expect(axisStep(fiveYears, 1200)).toBeGreaterThanOrEqual(90 * 24 * 3600 * 1000)
+    })
+})

@@ -7,7 +7,7 @@ import Info from "./icon/Info.vue"
 
 const store = useMainStore()
 
-const pickerTooltip = "Logdy detects the log sources installed on this host (docker, journald, pm2, nginx, apache, mongodb, custom files) and streams the ones you pick into its buffer, so you can browse, search and inspect them like any other log source. Stopping a source keeps the lines that were already loaded."
+const pickerTooltip = "Logdy detects the log sources installed on this host (docker, journald, pm2, nginx, apache, mongodb, custom files) and streams the ones you pick into its buffer, so you can browse, search and inspect them like any other log source. Stopping a source removes its lines from the buffer."
 
 const detections = ref<SourceDetection[]>([])
 const attachments = ref<SourceAttachment[]>([])
@@ -166,7 +166,7 @@ const detach = async (source: string) => {
         return
     }
 
-    notice.value = `Stopped reading ${source}. The lines already loaded stay in the buffer.`
+    notice.value = `Stopped reading ${source}. Its lines are removed from the buffer.`
     await refresh()
 }
 
@@ -181,7 +181,7 @@ onMounted(refresh)
         </h3>
 
         <p class="hint" v-if="readingCount > 0">
-            Reading {{ readingCount }} source(s). Lines already loaded stay in the buffer when you stop a source.
+            Reading {{ readingCount }} source(s). Stopping a source removes its lines from the buffer.
         </p>
         <p class="hint" v-else-if="!unavailable">
             Pick the sources whose logs should be loaded into Logdy's buffer.

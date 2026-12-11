@@ -136,8 +136,17 @@ func handleSourcesDetach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 			return
 		}
 		detached := src.Detach(req.Source)
+
+		// Detaching removes the source's lines from the buffer: stopping a
+		// source means its records are gone, not left among the wanted ones.
+		removed := 0
+		if detached && Clients != nil {
+			removed = Clients.PurgeSource(req.Source)
+		}
+
 		writeJSON(w, http.StatusOK, map[string]any{
 			"detached":    detached,
+			"removed":     removed,
 			"attachments": src.Attachments(),
 		})
 	}

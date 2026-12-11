@@ -26,9 +26,10 @@ type Buffer[T any] struct {
 	// instead of the buffer's front, so a chatty source cannot push every
 	// other source's history out of the window. An empty group name means
 	// "ungrouped": never quota-limited, never a scan target.
-	group    func(T) string
-	maxShare float64
-	groups   map[string]int
+	group       func(T) string
+	maxShare    float64
+	maxGroupCap int
+	groups      map[string]int
 }
 
 // NewBuffer creates a buffer that holds at most maxItems elements and maxBytes
@@ -66,12 +67,13 @@ func (b *Buffer[T]) weight(elem T) int64 {
 // group may hold before it starts evicting its own oldest elements instead of
 // the buffer's front (0 or out of range means a default of 0.5). Must be
 // called before the first Push.
-func (b *Buffer[T]) SetGroupLimit(group func(T) string, maxShare float64) {
+func (b *Buffer[T]) SetGroupLimit(group func(T) string, maxShare float64, maxGroupCap int) {
 	if maxShare <= 0 || maxShare > 1 {
 		maxShare = 0.5
 	}
 	b.group = group
 	b.maxShare = maxShare
+	b.maxGroupCap = maxGroupCap
 	b.groups = map[string]int{}
 }
 
@@ -85,7 +87,46 @@ func (b *Buffer[T]) groupQuota() int {
 	if quota < 1 {
 		quota = 1
 	}
+	if b.maxGroupCap > 0 && b.maxGroupCap < quota {
+		quota = b.maxGroupCap
+	}
 	return quota
+}
+
+// RemoveGroup drops every element of a group and reports how many went. It is
+// what "stop reading this source" means: the source's lines leave the buffer
+// instead of lingering around the ones still wanted. Order of the rest is
+// preserved; removed elements are not counted as dropped (they were removed
+// on purpose, not evicted).
+func (b *Buffer[T]) RemoveGroup(key string) int {
+	if b.groups == nil {
+		return 0
+	}
+	if _, ok := b.groups[key]; !ok {
+		return 0
+	}
+
+	kept := make([]T, 0, b.Len())
+	removed := 0
+	for i := b.head; i < len(b.items); i++ {
+		elem := b.items[i]
+		if b.keyOf(elem) == key {
+			b.bytes -= b.weight(elem)
+			b.uncountKey(key)
+			removed++
+			continue
+		}
+		kept = append(kept, elem)
+	}
+
+	var zero T
+	for i := range b.items {
+		b.items[i] = zero
+	}
+	b.items = kept
+	b.head = 0
+
+	return removed
 }
 
 // keyOf returns the element's group, or "" when grouping is off.
@@ -166,6 +207,17 @@ func (b *Buffer[T]) Push(elem T) int {
 	key := b.keyOf(elem)
 	if b.groups != nil && key != "" {
 		b.groups[key]++
+	}
+
+	// The absolute cap binds whether or not the buffer is full: "at most N
+	// lines per source" is a hard limit, so an over-cap group rotates its own
+	// tail immediately instead of waiting for buffer pressure.
+	if b.maxGroupCap > 0 && key != "" {
+		for b.groups[key] > b.maxGroupCap {
+			if !b.evictGroupOldest(key) {
+				break
+			}
+		}
 	}
 
 	quota := b.groupQuota()

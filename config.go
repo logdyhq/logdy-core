@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"strconv"
+	"time"
 
 	"github.com/logdyhq/logdy-core/http"
 	"github.com/logdyhq/logdy-core/modes"
@@ -134,6 +135,59 @@ func getSourceShareCfgVal(cmd *cobra.Command, env string) float64 {
 	return v
 }
 
+// getSourceMaxLinesCfgVal reads --source-max-lines (env LOGDY_SOURCE_MAX_LINES).
+// A non-positive value keeps the default so a typo cannot uncap the buffer.
+func getSourceMaxLinesCfgVal(cmd *cobra.Command, env string) int64 {
+	raw := getStringCfgVal("source-max-lines", env, cmd)
+	if raw == "" {
+		return http.DEFAULT_SOURCE_MAX_LINES
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v <= 0 {
+		utils.Logger.WithFields(logrus.Fields{"value": raw}).
+			Warn("Invalid source-max-lines, using the default")
+		return http.DEFAULT_SOURCE_MAX_LINES
+	}
+	return v
+}
+
+// getSourceMaxAgeCfgVal reads --source-max-age (env LOGDY_SOURCE_MAX_AGE): a Go
+// duration with an optional day suffix ("30d", "720h"). Anything else keeps
+// the default.
+func getSourceMaxAgeCfgVal(cmd *cobra.Command, env string) time.Duration {
+	raw := getStringCfgVal("source-max-age", env, cmd)
+	if raw == "" {
+		return http.DEFAULT_SOURCE_MAX_AGE
+	}
+	if d, ok := parseAgeDuration(raw); ok {
+		return d
+	}
+	utils.Logger.WithFields(logrus.Fields{"value": raw}).
+		Warn("Invalid source-max-age, using the default")
+	return http.DEFAULT_SOURCE_MAX_AGE
+}
+
+// parseAgeDuration parses "30d", "12h", "45m" or a plain Go duration.
+func parseAgeDuration(raw string) (time.Duration, bool) {
+	if n, err := strconv.ParseFloat(raw[:len(raw)-1], 64); err == nil && len(raw) > 1 {
+		switch raw[len(raw)-1] {
+		case 'd', 'D':
+			return time.Duration(n * float64(24*time.Hour)), true
+		case 'h', 'H':
+			return time.Duration(n * float64(time.Hour)), true
+		case 'm', 'M':
+			return time.Duration(n * float64(time.Minute)), true
+		case 's', 'S':
+			return time.Duration(n * float64(time.Second)), true
+		}
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, false
+	}
+	return d, true
+}
+
 func parseConfig(cmd *cobra.Command) {
 	config = &http.Config{
 		HttpPathPrefix: "",
@@ -155,6 +209,8 @@ func parseConfig(cmd *cobra.Command) {
 	config.MaxMessageCount = getIntCfgVal("max-message-count", cmd)
 	config.BufferBytes = getSizeCfgVal("buffer-size", prefix+"BUFFER_SIZE", cmd, http.DEFAULT_BUFFER_BYTES)
 	config.MaxSourceShare = getSourceShareCfgVal(cmd, prefix+"MAX_SOURCE_SHARE")
+	config.MaxSourceLines = getSourceMaxLinesCfgVal(cmd, prefix+"SOURCE_MAX_LINES")
+	config.MaxSourceAge = getSourceMaxAgeCfgVal(cmd, prefix+"SOURCE_MAX_AGE")
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)
