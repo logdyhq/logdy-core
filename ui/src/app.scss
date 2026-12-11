@@ -210,10 +210,19 @@
   }
   
   
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+
+    > .top-bar, > .timeline {
+      flex-shrink: 0;
+    }
+  }
+
   .layout {
     display: flex;
-    // the top bar plus the timeline chart above the table
-    height: calc(100vh - 132px);
+    flex: 1;
     overflow: hidden;
   
     .mid-col {
@@ -234,6 +243,7 @@
   
       overflow: auto;
       overflow-x: hidden;
+      max-height: 100%;
       margin-left: 4px;
       min-width: 150px;
       border-right: 1px solid var(--hl-bg);
