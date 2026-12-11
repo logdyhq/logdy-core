@@ -49,6 +49,14 @@ jobs:
           flavor: |
             latest=auto
 
+      # Cross-compile natively instead of building Go inside the image: for every
+      # target it is one `go build` on the runner, and the arm/v7 image copies the
+      # armv7 binary that buildx asks for as `logdy_linux_arm`.
+      - name: Cross-compile the binaries the image copies
+        run: |
+          ./build_across "${GITHUB_REF_NAME}" bin
+          cp bin/logdy_linux_armv7 bin/logdy_linux_arm
+
       - name: Build and push image
         uses: docker/build-push-action@v6
         with:

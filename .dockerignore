@@ -1,15 +1,10 @@
-# Keep the build context to what `go build` needs. Without this the whole
-# checkout — .git included — is uploaded to the builder on every image build,
-# which is what makes a release's image build take ten minutes or more.
+# The image copies prebuilt binaries out of bin/, so the context is small on
+# purpose: the sources are not needed at all.
 .git
 .github
 .gitignore
-bin
 node_modules
-ui/node_modules
-ui/dist
-ui/test-results
-ui/playwright-report
+ui
 tests
 docs
 *.log
