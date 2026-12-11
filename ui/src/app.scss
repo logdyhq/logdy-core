@@ -235,9 +235,11 @@
       overflow: auto;
       overflow-x: hidden;
       margin-left: 4px;
-      min-width: 180px;
+      min-width: 150px;
       border-right: 1px solid var(--hl-bg);
       padding-right: 5px;
+      // the column can be narrowed by dragging, so its header is what has to adapt
+      container-type: inline-size;
 
       &.empty {
         min-width: unset !important;
@@ -247,9 +249,31 @@
       .counter {
         text-align: center;
         padding-bottom: 10px;
+        // the collapse chevron is positioned over the column's top-right corner
+        padding-right: 24px;
 
         .sort-label{
           font-size: 12px;
+        }
+      }
+
+      // narrow column: the header shrinks instead of running under the chevron
+      @container (max-width: 215px) {
+        .counter {
+          padding-right: 20px;
+
+          .scan-status {
+            font-size: 11px;
+          }
+
+          .sort-label {
+            font-size: 10.5px;
+          }
+
+          .btn-sm {
+            font-size: 10.5px;
+            padding: 3px 5px;
+          }
         }
       }
   

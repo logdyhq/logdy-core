@@ -54,7 +54,7 @@ export function getLayout(json: boolean = true): Layout {
         maxMessages: 1000,
         // The demo is embedded in the site's hero, so the facet column gives the table
         // its width back: 200px is still enough for "american_express" and the counts.
-        leftColWidth: 240,
+        leftColWidth: 190,
         drawerColWidth: 900,
         middlewares,
         entriesOrder: "desc",
