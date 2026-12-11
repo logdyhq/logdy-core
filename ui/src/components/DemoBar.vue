@@ -48,10 +48,6 @@ const applyExample = (query: string) => {
     .top-bar {
         padding-top: 74px !important;
     }
-
-    .layout {
-        height: calc(100vh - 133px) !important;
-    }
 }
 
 .demo-bar {

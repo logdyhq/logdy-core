@@ -462,6 +462,22 @@ test.describe("the window count and the facets", () => {
         return match ? Number(match[1].replace(/,/g, "")) : -1
     }
 
+    test("scrolls the sidebar to reach the last facet in a short viewport", async ({ page }) => {
+        await page.setViewportSize({ width: 1200, height: 420 })
+        await openDemo(page)
+
+        const sidebar = page.locator(".left-col")
+        const lastFacet = sidebar.locator(".facet-header").last()
+        await expect(lastFacet).toBeVisible()
+        await expect(lastFacet).not.toBeInViewport()
+
+        await sidebar.locator(".counter").hover()
+        await page.mouse.wheel(0, 1200)
+
+        await expect(lastFacet).toBeInViewport()
+        await expect.poll(() => sidebar.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
+    })
+
     test("agree once a window is selected", async ({ page }) => {
         await openDemo(page)
 
