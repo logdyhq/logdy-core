@@ -34,6 +34,16 @@ func newFakeSources() *fakeSources {
 
 func (f *fakeSources) Detect() []sources.Detection { return f.detections }
 
+func (f *fakeSources) FieldStats(source, item string) sources.FieldStats {
+	return sources.FieldStats{
+		Records: 2,
+		Fields: []sources.FieldStat{
+			{Path: "timestamp", Count: 2, Kind: "text", Samples: []string{"2026-12-11T20:42:05.311Z"}, Distinct: 2},
+			{Path: "context.operationName", Count: 1, Kind: "text", Samples: []string{"updateOne"}, Distinct: 1},
+		},
+	}
+}
+
 func (f *fakeSources) AttachItems(source string, ids []string) (*sources.AttachmentInfo, error) {
 	f.attachCalls = append(f.attachCalls, source+":"+strings.Join(ids, ","))
 	if msg, ok := f.attachErr[source]; ok {
@@ -169,4 +179,22 @@ func TestSourcesAttachPickedItems(t *testing.T) {
 	assert.Equal(t, []string{"nginx:/var/log/nginx/access.log", "pm2"}, fake.attachCalls,
 		"the picked source is item-restricted, the unpicked one loads whole")
 	assert.Contains(t, rec.Body.String(), "/var/log/nginx/access.log")
+}
+
+// The field inventory endpoint reports the map of parsed fields with stats.
+func TestSourcesFields(t *testing.T) {
+	fake := newFakeSources()
+
+	rec := httptest.NewRecorder()
+	handleSourcesFields(fake, "")(rec, httptest.NewRequest(http.MethodGet, "/api/sources/fields?source=pm2&item=/x/a.log", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var stats sources.FieldStats
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &stats))
+	require.Len(t, stats.Fields, 2)
+	assert.Equal(t, "timestamp", stats.Fields[0].Path)
+
+	rec = httptest.NewRecorder()
+	handleSourcesFields(fake, "")(rec, httptest.NewRequest(http.MethodGet, "/api/sources/fields", nil))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "source is required")
 }

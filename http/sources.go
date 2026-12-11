@@ -17,6 +17,9 @@ type SourcesLogs interface {
 	AttachItems(source string, ids []string) (*sources.AttachmentInfo, error)
 	Detach(source string) bool
 	Attachments() []sources.AttachmentInfo
+	// FieldStats is the field inventory of a source (or one of its items):
+	// every field the parser has seen there, with presence, kind and samples.
+	FieldStats(source, item string) sources.FieldStats
 }
 
 // Paths of the sources API, relative to the UI prefix.
@@ -24,6 +27,7 @@ const (
 	SOURCES_API_LIST   = "api/sources"
 	SOURCES_API_ATTACH = "api/sources/attach"
 	SOURCES_API_DETACH = "api/sources/detach"
+	SOURCES_API_FIELDS = "api/sources/fields"
 )
 
 const sourcesDisabledMessage = "Native sources are not enabled: start Logdy with `logdy service` to detect and follow local log sources"
@@ -118,6 +122,33 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 			"results":     outcomes,
 			"attachments": src.Attachments(),
 		})
+	}
+}
+
+// handleSourcesFields answers GET api/sources/fields?source=pm2[&item=/path]:
+// the map of every field the parser has seen in a source or one of its
+// items, with presence, kind, samples and a capped distinct count — the
+// inventory behind "pull this field out as a column".
+func handleSourcesFields(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
+		if src == nil {
+			jsonError(w, http.StatusServiceUnavailable, sourcesDisabledMessage)
+			return
+		}
+		if r.Method != http.MethodGet {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		source := r.URL.Query().Get("source")
+		if source == "" {
+			jsonError(w, http.StatusBadRequest, "missing 'source' query parameter")
+			return
+		}
+
+		writeJSON(w, http.StatusOK, src.FieldStats(source, r.URL.Query().Get("item")))
 	}
 }
 

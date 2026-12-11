@@ -44,6 +44,11 @@ type Manager struct {
 	reg  *Registry
 	mu   sync.Mutex
 	runs map[string]*run
+	// fields is the per-(source, item) field inventory, kept across
+	// detach/attach so "what fields does this file carry" is answerable
+	// before (and after) anything is loaded.
+	fieldsMu sync.Mutex
+	fields   map[string]*fieldIndex
 }
 
 // run is one attached source: its cancellation, the paths it follows, the
@@ -73,7 +78,78 @@ type run struct {
 // every other logdy mode feeds (http.Ch), so sources mix freely with piped
 // stdin and the docker integration.
 func NewManager(ch chan models.Message, reg *Registry) *Manager {
-	return &Manager{ch: ch, reg: reg, runs: map[string]*run{}}
+	return &Manager{ch: ch, reg: reg, runs: map[string]*run{}, fields: map[string]*fieldIndex{}}
+}
+
+// fieldKey identifies an inventory: source plus the concrete item (file path
+// or systemd unit); "" means the source as a whole.
+func fieldKey(source, item string) string {
+	return source + "\x00" + item
+}
+
+// observeFields feeds one parsed record into the inventory of its
+// (source, item): the file path for tailed files, the unit for journal
+// records, the bare source for everything else.
+func (m *Manager) observeFields(source, item string, fields map[string]string) {
+	m.fieldsMu.Lock()
+	defer m.fieldsMu.Unlock()
+
+	key := fieldKey(source, item)
+	index, ok := m.fields[key]
+	if !ok {
+		index = newFieldIndex()
+		m.fields[key] = index
+	}
+	index.observe(fields)
+}
+
+// FieldStats returns the field inventory of one (source, item) pair, or of
+// the whole source when item is empty — the map of every field the parser
+// has seen there, with presence, kind and samples.
+func (m *Manager) FieldStats(source, item string) FieldStats {
+	m.fieldsMu.Lock()
+	defer m.fieldsMu.Unlock()
+
+	merged := FieldStats{}
+	seen := map[string]int{} // path -> index in merged.Fields
+	for key, index := range m.fields {
+		parts := strings.SplitN(key, "\x00", 2)
+		if parts[0] != source || (item != "" && parts[1] != item) {
+			continue
+		}
+		snap := index.snapshot()
+		merged.Records += snap.Records
+		for _, f := range snap.Fields {
+			if i, ok := seen[f.Path]; ok {
+				merged.Fields[i].Count += f.Count
+				if merged.Fields[i].Kind != f.Kind {
+					merged.Fields[i].Kind = "mixed"
+				}
+				for _, sample := range f.Samples {
+					if len(merged.Fields[i].Samples) >= fieldSampleCap {
+						break
+					}
+					if !containsString(merged.Fields[i].Samples, sample) {
+						merged.Fields[i].Samples = append(merged.Fields[i].Samples, sample)
+					}
+				}
+				if f.Distinct > merged.Fields[i].Distinct {
+					merged.Fields[i].Distinct = f.Distinct
+				}
+				continue
+			}
+			seen[f.Path] = len(merged.Fields)
+			merged.Fields = append(merged.Fields, f)
+		}
+	}
+
+	sort.Slice(merged.Fields, func(i, j int) bool {
+		if merged.Fields[i].Count != merged.Fields[j].Count {
+			return merged.Fields[i].Count > merged.Fields[j].Count
+		}
+		return merged.Fields[i].Path < merged.Fields[j].Path
+	})
+	return merged
 }
 
 // Registry exposes the loaded descriptors.
@@ -326,6 +402,15 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 	if parsed.TsOK {
 		ts = parsed.Ts
 	}
+
+	// the field inventory is built from what the parser produced (the same
+	// shape the labels use): per file for tailed sources, per unit for the
+	// journal, per source otherwise
+	item := ev.path
+	if item == "" {
+		item = parsed.Fields["_SYSTEMD_UNIT"]
+	}
+	m.observeFields(r.desc.Source, item, parsed.Fields)
 
 	labs := r.labeler.Labels(parsed.Fields)
 	origin := labs.Origin(ev.path)
