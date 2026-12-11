@@ -83,6 +83,12 @@ a:hover, .link-style:hover {
   color: #535bf2;
 }
 
+html {
+  /* the height chain for the fixed shell: html -> body -> #app -> .shell */
+  height: 100%;
+  overflow: hidden;
+}
+
 body {
   margin: 0;
   padding: 0;
@@ -90,6 +96,18 @@ body {
   /* align-items: start; */
   min-width: 320px;
   min-height: 100vh;
+  /* The app is a fixed-height shell: every scrollable area (table, sidebar,
+     modals, drawer) scrolls inside it. The window itself must never scroll,
+     or the whole layout drifts a few pixels with it. */
+  height: 100%;
+  overflow: hidden;
+}
+
+#app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
 }
 
 #app.noselect *{

@@ -254,10 +254,28 @@
   }
   
   
+// The shell is a column of exactly one viewport: the top bar and the timeline
+// chart take their natural height, the table gets the rest, and the window
+// itself never scrolls.
+.shell {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+
+  > .timeline {
+    // the chart keeps the height the user dragged it to
+    flex: 0 0 auto;
+  }
+}
+
   .layout {
     display: flex;
-    // the top bar plus the timeline chart above the table
-    height: calc(100vh - 132px);
+    // the table takes whatever the top bar and the timeline chart leave: a
+    // flex shell instead of a viewport calc, so a resized chart or a demo /
+    // update bar can never push the window into scrolling
+    flex: 1 1 auto;
+    min-height: 0;
     overflow: hidden;
   
     .mid-col {
