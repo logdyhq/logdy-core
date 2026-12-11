@@ -231,6 +231,25 @@ test.describe("wheel scrolling", () => {
         expect(await scrollTop(page)).toBe(settled)
     })
 
+    test("adding a column keeps the facets panel", async ({ page }) => {
+        await openDemo(page)
+
+        // facets are up before the change
+        await expect(page.locator(".facet-title", { hasText: "method" })).toBeVisible()
+
+        // pick a JSON field in the row drawer and promote it to a column
+        await page.locator("tr.row").first().click()
+        await page.waitForTimeout(400)
+        await page.locator(".drawer .json-field").first().hover()
+        await page.locator(".drawer .json-field .field-add").first().click()
+        await page.waitForTimeout(600)
+
+        // the layout change re-renders the table, and the facets panel must
+        // come back instead of showing the empty state
+        await expect(page.locator(".nofacets")).toHaveCount(0)
+        await expect(page.locator(".facet-title", { hasText: "method" })).toBeVisible()
+    })
+
     test("a sustained wheel at the edge flies through history", async ({ page }) => {
         await openDemo(page)
 

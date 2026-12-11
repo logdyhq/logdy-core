@@ -153,6 +153,10 @@ const render = async () => {
   loadColumnsFromLayout()
   // the process owns the buffer: the table shows a window it produced
   await store.loadPage()
+  // loadPage fetches facets only once per session (a live stream would
+  // otherwise recount them twice a second), but render() clears them — so a
+  // layout change must ask for them again or the panel stays empty.
+  void store.loadFacets(true)
 }
 
 const connectToWs = () => {
