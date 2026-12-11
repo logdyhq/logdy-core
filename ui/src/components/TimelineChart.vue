@@ -18,6 +18,7 @@ import {
     selectionToRange,
     tsToFraction,
 } from "../timeline"
+import { formatGroupValue, ORIGIN_GROUP } from "../origins"
 
 const props = defineProps<{
     histogram: Histogram | null
@@ -367,7 +368,7 @@ const LEGEND_LIMIT = 6
 // The tooltip names the values, but a colour needs a key before anybody hovers.
 const legendItems = computed(() =>
     (props.histogram?.groups ?? []).slice(0, LEGEND_LIMIT).map((group, index) => ({
-        value: group.value,
+        value: formatGroupValue(props.groupBy, group.value),
         color: groupColor(index),
     })),
 )
@@ -375,11 +376,13 @@ const legendItems = computed(() =>
 const hiddenGroups = computed(() => Math.max(0, (props.histogram?.groups.length ?? 0) - LEGEND_LIMIT))
 
 // The remembered facet must be an option even before the facet list arrives, or
-// the select cannot show it and the choice silently resets.
+// the select cannot show it and the choice silently resets. Origins is always
+// an option: records carry their origin whether the buffer defines facets or not.
 const groupChoices = computed(() => {
     const names = props.facetNames.filter(name => name !== props.groupBy)
+    const choices = props.groupBy ? [props.groupBy, ...names] : names
 
-    return props.groupBy ? [props.groupBy, ...names] : names
+    return choices.includes(ORIGIN_GROUP) ? choices : [...choices, ORIGIN_GROUP]
 })
 
 // Hovering a bar explains it: how many lines it holds and which time range it is.
@@ -404,7 +407,11 @@ const onBarEnter = (index: number) => {
     hover.value = {
         index,
         count: histogram.counts[index] ?? 0,
-        series: stack.map(segment => ({ value: segment.value, count: segment.count, color: segment.color })),
+        series: stack.map(segment => ({
+            value: formatGroupValue(props.groupBy, segment.value),
+            count: segment.count,
+            color: segment.color,
+        })),
         range: formatBucketRange(index, histogram.firstTs, histogram.bucketMs),
         // keep the tooltip inside the chart at both ends
         left: Math.min(92, Math.max(8, center)),
@@ -525,8 +532,7 @@ const onGroupChoice = (event: Event) => {
                 </option>
             </select>
             <select class="timeline-group" :value="groupBy ?? ''" @change="onGroupChoice"
-                :disabled="facetNames.length === 0"
-                title="Split the bars by one facet">
+                title="Split the bars by one facet or by origin">
                 <option value="">one colour</option>
                 <option v-for="name in groupChoices" :key="name" :value="name">
                     by {{ name }}

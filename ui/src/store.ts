@@ -8,7 +8,7 @@ import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN } from "./data";
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
-import { countOrigins, countRowStates, rowMatchesFilters } from "./origins";
+import { countOrigins, countRowStates, rowMatchesFilters, ORIGIN_GROUP } from "./origins";
 import moment from "moment";
 
 export interface Notification {
@@ -1115,11 +1115,12 @@ export const useMainStore = defineStore("main", () => {
     // A remembered facet may not exist in this buffer: fall back to one series.
     // An empty list means "not read yet", not "the facet is gone": the first read
     // can land before the layout is ready, and that used to drop the grouping.
+    // Origins is not a facet and never drops.
     watch(facets, () => {
         if (groupBy.value === null || Object.keys(facets.value).length === 0) {
             return
         }
-        if (!facets.value[groupBy.value]) {
+        if (groupBy.value !== ORIGIN_GROUP && !facets.value[groupBy.value]) {
             groupBy.value = null
             void loadHistogram()
         }

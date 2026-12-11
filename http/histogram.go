@@ -45,7 +45,34 @@ const (
 	MAX_GROUP_VALUES     = 200
 	OTHER_GROUP_VALUE    = "(other)"
 	NONE_GROUP_VALUE     = "(none)"
+	// ORIGIN_GROUP is the reserved histogram group that splits bars by the
+	// record's origin label instead of a facet — the same labels the UI's
+	// Origins sidebar filters on.
+	ORIGIN_GROUP = "origins"
 )
+
+// originLabel is the one origin label a record counts under, mirroring the
+// UI's ui/src/origins.ts: a native log source first (nginx, pm2, …), then the
+// legacy axes (container, file, port), then N/A.
+func originLabel(msg models.Message) string {
+	o := msg.Origin
+	if o == nil {
+		return "origin_na"
+	}
+	if o.Source != "" {
+		return "origin_source_" + o.Source
+	}
+	if o.Container != "" {
+		return "origin_container_" + o.Container
+	}
+	if o.File != "" {
+		return "origin_file_" + o.File
+	}
+	if o.Port != "" {
+		return "origin_port_" + o.Port
+	}
+	return "origin_na"
+}
 
 // HistogramGroup is one facet value's share of the chart: a count per bucket.
 type HistogramGroup struct {
@@ -251,6 +278,12 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 // the facet still belongs somewhere: it is counted as (none), so the stacked bars
 // add up to the chart's total.
 func groupValues(msg models.Message, name string) []string {
+	// The reserved origins group is not a facet: it splits by where the record
+	// came from, one label per record.
+	if name == ORIGIN_GROUP {
+		return []string{originLabel(msg)}
+	}
+
 	values := make([]string, 0, 2)
 
 	for _, facet := range msg.Facets {

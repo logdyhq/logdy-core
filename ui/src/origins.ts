@@ -9,6 +9,15 @@ import type { Message, Row } from "./types"
 export const ORIGIN_NA = "origin_na"
 export const STATE_FILTERS = ["read", "unread", "starred"] as const
 
+/** Reserved histogram group: split the chart's bars by the record's origin
+ * instead of a facet. Mirrors the backend's http.Histogram ORIGIN_GROUP. */
+export const ORIGIN_GROUP = "origins"
+
+/** Display name for one series value of a grouped histogram. */
+export function formatGroupValue(group: string | null, value: string): string {
+    return group === ORIGIN_GROUP ? formatOriginLabel(value) : value
+}
+
 /** The one origin label a record counts under: a native log source first
  * (nginx, pm2, …), then the legacy axes (container, file, port), then N/A. */
 export function originLabel(msg: Message): string {

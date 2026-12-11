@@ -762,4 +762,21 @@ describe("browser-side filters and origins", () => {
         expect(store.rows[1].starred).toBe(true)
         expect(store.filterCounts.starred).toBe(1)
     })
+
+    it("asks the chart to split by origins and never drops that grouping", async () => {
+        const { source } = fakeSource(async () => originPage())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.setGroupBy("origins")
+        await vi.waitFor(() => expect(
+            (source.fetchHistogram as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0].group,
+        ).toBe("origins"))
+
+        // the buffer's facets do not contain "origins" (it is not a facet):
+        // the watcher must not reset the grouping away
+        store.facets = { Level: { name: "Level", toggled: true, items: [] } }
+        await nextTick()
+        expect(store.groupBy).toBe("origins")
+    })
 })

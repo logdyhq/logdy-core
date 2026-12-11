@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest"
-import { countOrigins, countRowStates, formatOriginLabel, originLabel, rowMatchesFilters } from "./origins"
+import {
+    countOrigins, countRowStates, formatGroupValue, formatOriginLabel,
+    originLabel, rowMatchesFilters, ORIGIN_GROUP,
+} from "./origins"
 import type { Message, Row } from "./types"
 
 const msg = (origin?: Message["origin"]): Message => ({
@@ -41,6 +44,12 @@ describe("origin labels", () => {
         expect(formatOriginLabel("origin_file_/x.log")).toBe("File: /x.log")
         expect(formatOriginLabel("origin_port_8123")).toBe("Port: 8123")
         expect(formatOriginLabel("origin_na")).toBe("N/A")
+    })
+
+    it("formats grouped-histogram series values for origins only", () => {
+        expect(formatGroupValue(ORIGIN_GROUP, "origin_source_nginx")).toBe("Source: nginx")
+        expect(formatGroupValue("Level", "error")).toBe("error")
+        expect(formatGroupValue(null, "origin_source_nginx")).toBe("origin_source_nginx")
     })
 })
 

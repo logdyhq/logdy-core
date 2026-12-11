@@ -487,3 +487,56 @@ func TestHistogramGroupsCountEveryValueOfATaggedRecord(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginLabelPriority(t *testing.T) {
+	assert.Equal(t, "origin_source_pm2", originLabel(Message{Origin: &MessageOrigin{
+		Source: "pm2", Container: "api", File: "/x.log", Port: "80",
+	}}))
+	assert.Equal(t, "origin_container_api", originLabel(Message{Origin: &MessageOrigin{
+		Container: "api", File: "/x.log", Port: "80",
+	}}))
+	assert.Equal(t, "origin_file_/x.log", originLabel(Message{Origin: &MessageOrigin{
+		File: "/x.log", Port: "80",
+	}}))
+	assert.Equal(t, "origin_port_80", originLabel(Message{Origin: &MessageOrigin{Port: "80"}}))
+	assert.Equal(t, "origin_na", originLabel(Message{Origin: &MessageOrigin{}}))
+	assert.Equal(t, "origin_na", originLabel(Message{}))
+}
+
+// The reserved origins group splits bars by where records came from — the
+// same labels the UI's Origins sidebar filters on.
+func TestHistogramGroupsByOrigin(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := int64(1700000000000)
+	origins := []*MessageOrigin{
+		{Source: "pm2"},
+		{Source: "pm2"},
+		{File: "/var/log/auth.log"},
+		{},
+	}
+	for i, origin := range origins {
+		f.ch <- Message{
+			Id:      fmt.Sprint(i),
+			Content: "x",
+			Mtype:   MessageTypeStdout,
+			Ts:      base + int64(i)*1000,
+			Origin:  origin,
+		}
+	}
+	waitForTotal(t, f.clients, uint64(len(origins)))
+
+	_, body := f.histogram(t, "buckets=2&group=origins")
+
+	require.Equal(t, "origins", body.Group)
+	totals := map[string]int{}
+	for _, group := range body.Groups {
+		totals[group.Value] = group.Total
+		require.Len(t, group.Counts, 2, "every series covers every bucket")
+	}
+	assert.Equal(t, map[string]int{
+		"origin_source_pm2":        2,
+		"origin_file_/var/log/auth.log": 1,
+		"origin_na":                1,
+	}, totals)
+}
