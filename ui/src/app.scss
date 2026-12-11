@@ -25,6 +25,12 @@
   src: url('../fonts/roboto-mono-v23-latin-700.woff2') format('woff2'); /* Chrome 36+, Opera 23+, Firefox 39+, Safari 12+, iOS 10+ */
 }
 
+// Inside an iframe the page around it already has the logo and the links, and every
+// pixel the app's own chrome takes is a pixel the search bar does not get.
+.embed .top-bar .left {
+    display: none;
+}
+
 .top-bar {
     height: 50px;
     display: flex;

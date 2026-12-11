@@ -537,7 +537,7 @@ const updateSampleLine = () => {
   <UpdateBar v-if="useNotificationBarStore().display" />
   <DemoBar v-if="store.demoMode && !store.embedMode" @start="store.demoStatus = 'started'"
     @stop="store.demoStatus = 'stopped'" @mode="changeDemoMode" @add="addDemoData(100)" />
-  <div :class="{ 'demo': store.demoMode && !store.embedMode, 'update': useNotificationBarStore().display }">
+  <div :class="{ 'demo': store.demoMode && !store.embedMode, embed: store.embedMode, 'update': useNotificationBarStore().display }">
     <div class="top-bar">
       <div class="left">
         <div class="logo">
