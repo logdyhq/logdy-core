@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"time"
@@ -155,7 +156,15 @@ func expandPath(p string) string {
 		return p
 	}
 	if p == "~" || strings.HasPrefix(p, "~/") || strings.HasPrefix(p, `~\`) {
-		if home, err := os.UserHomeDir(); err == nil {
+		// HOME is not always set (systemd units run with a minimal
+		// environment), so fall back to the passwd entry before giving up
+		home, err := os.UserHomeDir()
+		if err != nil || home == "" {
+			if u, uerr := user.Current(); uerr == nil {
+				home = u.HomeDir
+			}
+		}
+		if home != "" {
 			p = filepath.Join(home, strings.TrimLeft(p[1:], `/\`))
 		}
 	}

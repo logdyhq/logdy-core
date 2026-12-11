@@ -55,6 +55,9 @@ func fileItems(d *Descriptor) []Item {
 		if info, err := os.Stat(path); err != nil || info.IsDir() {
 			return // only real files are loadable
 		}
+		if compressedFile(path) {
+			return // rotated .gz siblings are not readable as text
+		}
 		seen[path] = true
 		out = append(out, Item{
 			ID:    path,
@@ -88,6 +91,18 @@ func fileItems(d *Descriptor) []Item {
 
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// compressedFile reports whether a rotated sibling is compressed: the tail
+// reader speaks text, so a .gz offered as an item would load as garbage.
+func compressedFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".gz", ".zst", ".bz2", ".xz", ".zip":
+		return true
+	}
+	// rotated names like access.log.10.gz end in .gz too (Ext handles them);
+	// a trailing .N numeric rotation is plain text and stays.
+	return false
 }
 
 // unitsCache keeps the unit listing off the hot path: the panel can poll the
