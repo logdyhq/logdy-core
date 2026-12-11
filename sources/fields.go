@@ -485,21 +485,23 @@ var syslogMonths = map[string]time.Month{
 // becomes Content (the prefix is stripped), the header becomes fields, and the
 // event time comes from the header timestamp.
 func parseSyslogLine(line string) ParsedLine {
-	pm := syslogPriRe.FindStringSubmatch(line)
-	if pm == nil {
-		return unparseable()
-	}
-	pri, err := strconv.Atoi(pm[1])
-	if err != nil {
-		return unparseable()
-	}
-	rest := pm[2]
+	rest := line
+	fields := map[string]string{}
 
-	fields := map[string]string{
-		"priority":      strconv.Itoa(pri),
-		"facility":      strconv.Itoa(pri / 8),
-		"severity":      strconv.Itoa(pri % 8),
-		"severity_text": severityTexts[pri%8],
+	// The <PRI> prefix is optional: wire-format syslog carries it, but the
+	// lines rsyslog writes to /var/log/syslog and /var/log/auth.log (the
+	// default TraditionalFileFormat) do not — those are the lines this parser
+	// meets most often on disk.
+	if pm := syslogPriRe.FindStringSubmatch(line); pm != nil {
+		pri, err := strconv.Atoi(pm[1])
+		if err != nil {
+			return unparseable()
+		}
+		rest = pm[2]
+		fields["priority"] = strconv.Itoa(pri)
+		fields["facility"] = strconv.Itoa(pri / 8)
+		fields["severity"] = strconv.Itoa(pri % 8)
+		fields["severity_text"] = severityTexts[pri%8]
 	}
 
 	if m := syslog5424Re.FindStringSubmatch(rest); len(m) > 0 && looksLike5424(rest) {

@@ -15,6 +15,12 @@ resolve:
   - configs: /etc/my.cnf
   - configs: /etc/my.cnf.d/*.cnf
   - parse: log_error = <path>
+  - configs: /etc/mysql/my.cnf
+  - configs: /etc/mysql/conf.d/*.cnf
+  - configs: /etc/mysql/mysql.conf.d/*.cnf
+  - configs: /etc/my.cnf
+  - configs: /etc/my.cnf.d/*.cnf
+  - parse: 'log-error = <path>'
   - files: /var/log/mysql/error.log
   - files: /var/log/mysqld.log
 read:
@@ -22,15 +28,16 @@ read:
   paths: ["/var/log/mysql/error.log", "/var/log/mysqld.log", "/var/log/mysql/mysql.log"]
 parse:
   type: regex
-  pattern: '^(?P<ts>\d{4}-\d{2}-\d{2}T[\d:.]+Z?)?\s*(?P<subsystem>\[\w+\])?\s*(?P<message>.*)$'
+  pattern: '^(?P<ts>\d{4}-\d{2}-\d{2}T[\d:.]+Z?)?\s*(?:\d+\s+)?(?P<level>\[\w+\])?\s*(?P<message>.*)$'
   ts_field: ts
   ts_format: "2006-01-02T15:04:05.000000Z"
 map:
   source: mysql
-  service: "{subsystem}"
+  service: mysql
   level:
     from: level
-    "[ERROR]": error
-    "[Warning]": warn
-    "[Note]": info
+    "[error]": error
+    "[warning]": warn
+    "[note]": info
+    "[system]": info
     default: info

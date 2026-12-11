@@ -220,7 +220,10 @@ func (l *LevelSpec) UnmarshalYAML(node *yaml.Node) error {
 			}
 			l.Modulo = n
 		default:
-			l.Rules[k] = v
+			// Rule keys fold to lowercase: mapLevel compares against a
+			// lowercased field value, so mongodb's "D"/"I"/"E" and mysql's
+			// "[ERROR]" rules must not depend on how the config spells them.
+			l.Rules[strings.ToLower(k)] = v
 		}
 	}
 	if l.From == "" {
@@ -449,8 +452,10 @@ func moveSpaceIntoOptionals(tmpl string) string {
 }
 
 // quoteConfigLiteral regex-quotes a literal segment, turning whitespace runs
-// into \s* so `key = value`, `key =value` and `key=value` match the same
-// template.
+// into horizontal-whitespace runs ([^\S\n]*, never crossing lines) so
+// `key = value`, `key =value` and `key=value` match the same template while a
+// match can never span two config lines — an optional [<format>] segment must
+// not swallow the next line's keyword and lose that line's path.
 func quoteConfigLiteral(s string) string {
 	var b strings.Builder
 	space := false
@@ -460,13 +465,13 @@ func quoteConfigLiteral(s string) string {
 			continue
 		}
 		if space {
-			b.WriteString(`\s*`)
+			b.WriteString(`[^\S\n]*`)
 			space = false
 		}
 		b.WriteString(regexp.QuoteMeta(string(r)))
 	}
 	if space {
-		b.WriteString(`\s*`)
+		b.WriteString(`[^\S\n]*`)
 	}
 	return b.String()
 }

@@ -1,8 +1,8 @@
-# fail2ban: ban/unban events and jail state in /var/log/fail2ban.log
-# (syslog format). Ban state also lives in fail2ban.sqlite3 — a future
-# exec source could query `fail2ban-client status` for live ban counts.
+# fail2ban: ban/unban events and jail state. fail2ban writes its own file in
+# its native format when logtarget is a file (the default on Debian); when it
+# logs through rsyslog instead, the rsyslog source covers the same events.
 source: fail2ban
-description: fail2ban ban and jail events (/var/log/fail2ban.log)
+description: fail2ban ban and jail events (/var/log/fail2ban.log, native format)
 tier: P1
 detect:
   - dir: /etc/fail2ban
@@ -11,8 +11,16 @@ read:
   type: tail
   paths: ["/var/log/fail2ban.log"]
 parse:
-  type: syslog
+  type: regex
+  pattern: '^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3})\s+(?P<tag>\S+)\s+\[(?P<pid>\d+)\]:\s+(?P<level>\w+)\s+\[(?P<jail>[^\]]*)\]\s+(?P<message>.*)$'
+  ts_field: ts
+  ts_format: "2006-01-02 15:04:05,000"
 map:
   source: fail2ban
-  service: "{tag}"
-  level: "{severity_text}"
+  service: "{jail}"
+  level:
+    from: level
+    NOTICE: info
+    WARNING: warn
+    ERROR: error
+    default: info

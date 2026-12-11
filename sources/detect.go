@@ -32,6 +32,7 @@ type Detection struct {
 	Source      string   `json:"source"`
 	Description string   `json:"description"`
 	Tier        string   `json:"tier,omitempty"`
+	ReadType    string   `json:"read_type,omitempty"`
 	Matched     bool     `json:"matched"`
 	Readable    bool     `json:"readable"`
 	Hint        string   `json:"hint,omitempty"`
@@ -54,6 +55,7 @@ func Detect(d *Descriptor) Detection {
 		Source:      d.Source,
 		Description: d.Description,
 		Tier:        d.Tier,
+		ReadType:    string(d.Read.Type),
 	}
 
 	// A push source is a listener: always available, nothing to probe.
@@ -135,7 +137,9 @@ func DetectAll(descs []*Descriptor) []Detection {
 }
 
 // expandPath expands a leading ~ and $VARS in descriptor paths, so
-// `~/.pm2/logs/*.log` and `$CATALINA_HOME/logs` work in descriptors.
+// `~/.pm2/logs/*.log` and `$CATALINA_HOME/logs` work in descriptors. A
+// variable that is not set stays literal (${VAR}): half-expanding
+// `${APACHE_LOG_DIR}/access.log` into `/access.log` would invent a path.
 func expandPath(p string) string {
 	if p == "" {
 		return p
@@ -145,7 +149,12 @@ func expandPath(p string) string {
 			p = filepath.Join(home, strings.TrimLeft(p[1:], `/\`))
 		}
 	}
-	return os.ExpandEnv(p)
+	return os.Expand(p, func(v string) string {
+		if val, ok := os.LookupEnv(v); ok {
+			return val
+		}
+		return "${" + v + "}"
+	})
 }
 
 // checkPath reports existence and readability of a path.
@@ -169,6 +178,12 @@ func checkPath(path string, wantDir bool) (found, readable bool, errMsg string) 
 // Resolve runs the descriptor's resolve steps and returns the candidate log
 // paths: static file globs expanded, plus every `path` field the template
 // parses extracted from config dumps. Deduplicated, order preserved.
+//
+// Input steps (run/config/configs) accumulate their output: a descriptor can
+// list several config globs and parse the concatenation, which is how
+// apache's main config + vhosts or mysql's conf.d chain works. Comment lines
+// (# and ;) are dropped before matching, so commented-out directives never
+// become candidates.
 func Resolve(d *Descriptor) []string {
 	var out []string
 	seen := map[string]bool{}
@@ -181,7 +196,7 @@ func Resolve(d *Descriptor) []string {
 		out = append(out, p)
 	}
 
-	var lastOutput string
+	var output strings.Builder
 	for _, step := range d.Resolve {
 		switch {
 		case step.Files != "":
@@ -195,16 +210,17 @@ func Resolve(d *Descriptor) []string {
 				add(m)
 			}
 		case step.Run != "":
-			lastOutput = runResolveCommand(d.Source, step.Run)
+			output.WriteString(runResolveCommand(d.Source, step.Run))
+			output.WriteByte('\n')
 		case step.Config != "":
 			data, err := os.ReadFile(expandPath(step.Config))
 			if err != nil {
 				utils.Logger.WithFields(logrus.Fields{"source": d.Source, "config": step.Config, "error": err.Error()}).
 					Debug("Reading config for path resolution failed")
-				lastOutput = ""
 				continue
 			}
-			lastOutput = string(data)
+			output.Write(data)
+			output.WriteByte('\n')
 		case step.Configs != "":
 			matches, err := filepath.Glob(expandPath(step.Configs))
 			if err != nil {
@@ -212,22 +228,21 @@ func Resolve(d *Descriptor) []string {
 					Warn("Resolving log paths failed")
 				continue
 			}
-			var b strings.Builder
 			for _, m := range matches {
 				if data, err := os.ReadFile(m); err == nil {
-					b.Write(data)
-					b.WriteByte('\n')
+					output.Write(data)
+					output.WriteByte('\n')
 				}
 			}
-			lastOutput = b.String()
 		}
 
-		if step.Parse != "" && lastOutput != "" {
+		if step.Parse != "" {
+			text := stripCommentLines(output.String())
 			re, err := templateToRegexp(step.Parse)
 			if err != nil {
 				continue
 			}
-			for _, m := range re.FindAllStringSubmatch(lastOutput, -1) {
+			for _, m := range re.FindAllStringSubmatch(text, -1) {
 				for i, name := range re.SubexpNames() {
 					if name == "path" && i < len(m) {
 						add(m[i])
@@ -239,15 +254,40 @@ func Resolve(d *Descriptor) []string {
 	return out
 }
 
+// stripCommentLines drops full-line comments (# and ;, the ini convention)
+// so a commented-out directive is never resolved as a log path.
+func stripCommentLines(text string) string {
+	lines := strings.Split(text, "\n")
+	kept := lines[:0]
+	for _, l := range lines {
+		t := strings.TrimSpace(l)
+		if strings.HasPrefix(t, "#") || strings.HasPrefix(t, ";") {
+			continue
+		}
+		kept = append(kept, l)
+	}
+	return strings.Join(kept, "\n")
+}
+
 // normalizeLogPath cleans a path captured from a config dump: quotes and
-// trailing punctuation stripped, pipe programs and syslog targets skipped —
-// `CustomLog "|/usr/bin/rotatelogs …"` is not a file to tail.
+// trailing punctuation stripped, and non-path values skipped — pipe programs
+// (`|/usr/bin/rotatelogs …`), syslog targets and nginx's `access_log off;`
+// are not files to tail.
 func normalizeLogPath(p string) string {
 	p = strings.TrimSpace(p)
 	p = strings.Trim(p, `"'`)
 	p = strings.TrimRight(p, ";,")
 	p = strings.TrimSpace(p)
 	if p == "" || strings.HasPrefix(p, "|") || strings.HasPrefix(p, "syslog:") || strings.HasPrefix(p, "syslog://") {
+		return ""
+	}
+	if p == "off" {
+		// nginx: `access_log off;` disables logging, it names no file.
+		return ""
+	}
+	if strings.Contains(p, "${") {
+		// An environment variable that did not resolve (see expandPath): a
+		// half-expanded path is worse than no path.
 		return ""
 	}
 	return p

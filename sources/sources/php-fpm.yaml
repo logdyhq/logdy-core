@@ -8,12 +8,23 @@ detect:
   - dir: /etc/php-fpm.d
   - cmd: php-fpm
 resolve:
+  - configs: /etc/php/*/fpm/php-fpm.conf
+  - configs: /etc/php-fpm.conf
   - configs: /etc/php/*/fpm/pool.d/*.conf
   - configs: /etc/php-fpm.d/*.conf
   - parse: error_log = <path>
+  - configs: /etc/php/*/fpm/php-fpm.conf
+  - configs: /etc/php-fpm.conf
+  - configs: /etc/php/*/fpm/pool.d/*.conf
+  - configs: /etc/php-fpm.d/*.conf
+  - parse: 'php_admin_value[error_log] = <path>'
+  - configs: /etc/php/*/fpm/php-fpm.conf
+  - configs: /etc/php-fpm.conf
   - configs: /etc/php/*/fpm/pool.d/*.conf
   - configs: /etc/php-fpm.d/*.conf
   - parse: access.log = <path>
+  - configs: /etc/php/*/fpm/php-fpm.conf
+  - configs: /etc/php-fpm.conf
   - configs: /etc/php/*/fpm/pool.d/*.conf
   - configs: /etc/php-fpm.d/*.conf
   - parse: slowlog = <path>

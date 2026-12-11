@@ -21,6 +21,7 @@ read:
 parse:
   type: clf
   ts_field: time_local
+  ts_format: "02/Jan/2006:15:04:05 -0700"
 map:
   source: apache
   service: "{host}"
