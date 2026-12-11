@@ -19,6 +19,7 @@ import {
     tsToFraction,
 } from "../timeline"
 import { formatGroupValue, ORIGIN_GROUP } from "../origins"
+import Dropdown from "./Dropdown.vue"
 
 const props = defineProps<{
     histogram: Histogram | null
@@ -46,7 +47,8 @@ const emit = defineEmits<{
     // around it, so panning loads the neighbouring time and dragging an edge
     // outward zooms out.
     (e: "range", range: { from: number, to: number }): void
-    (e: "zoomout"): void
+    /** Forget the zoom entirely and show the whole buffer again. */
+    (e: "resetzoom"): void
     /** A bucket was clicked: put the viewport at that time (ms). */
     (e: "bar", ts: number): void
     /** The chart width, so the parent can ask for as many bars as fit. */
@@ -84,8 +86,14 @@ onMounted(() => {
 
 onBeforeUnmount(() => observer.disconnect())
 
-const onBucketChoice = (event: Event) => {
-    emit("buckets", Number((event.target as HTMLSelectElement).value))
+const bucketOptions = computed(() =>
+    BUCKET_CHOICES.map(choice => ({
+        value: String(choice),
+        label: choice === 0 ? "auto bars" : choice + " bars",
+    })))
+
+const onBucketChoice = (value: string) => {
+    emit("buckets", Number(value))
 }
 
 const barHeight = computed(() => chartBarHeight(props.chartHeight))
@@ -465,9 +473,20 @@ onBeforeUnmount(() => {
     window.removeEventListener("pointerup", onResizeEnd)
 })
 
-const onGroupChoice = (event: Event) => {
-    const value = (event.target as HTMLSelectElement).value
+const groupOptions = computed(() => {
+    const options = [{ value: "", label: "one colour" }, ...groupChoices.value.map(name => ({ value: name, label: `by ${name}` }))]
 
+    return options
+})
+
+/**
+ * The chart marks the buckets the rows on screen cover — but only while it
+ * shows the whole buffer: zoomed in, every bar is in view and the highlight
+ * would say nothing.
+ */
+const previewing = computed(() => !props.zoomed && activeBars.value.size > 0)
+
+const onGroupChoice = (value: string) => {
     emit("group", value.length > 0 ? value : null)
 }
 </script>
@@ -477,7 +496,7 @@ const onGroupChoice = (event: Event) => {
         :style="{ height: chartHeight + 'px' }" :data-height="chartHeight"
         :data-from-ts="histogram?.firstTs ?? 0" :data-to-ts="histogram?.lastTs ?? 0" @pointerdown="onPointerDown"
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
-        <div class="timeline-bars" v-if="hasData" :style="{ height: barHeight + 'px' }">
+        <div class="timeline-bars" v-if="hasData" :class="{ 'has-preview': previewing }" :style="{ height: barHeight + 'px' }">
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
                 :class="{ active: activeBars.has(index), stacked: grouped }"
                 :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }"
@@ -525,22 +544,13 @@ const onGroupChoice = (event: Event) => {
             @pointerdown.stop.prevent="onResizeStart" @keydown="onResizeKey"></div>
 
         <div class="timeline-controls">
-            <select class="timeline-buckets" :value="bucketOverride" @change="onBucketChoice"
-                title="How many bars the chart is divided into">
-                <option v-for="choice in BUCKET_CHOICES" :key="choice" :value="choice">
-                    {{ choice === 0 ? "auto bars" : choice + " bars" }}
-                </option>
-            </select>
-            <select class="timeline-group" :value="groupBy ?? ''" @change="onGroupChoice"
-                title="Split the bars by one facet or by origin">
-                <option value="">one colour</option>
-                <option v-for="name in groupChoices" :key="name" :value="name">
-                    by {{ name }}
-                </option>
-            </select>
-            <button v-if="zoomed" class="timeline-zoom-out" @click="emit('zoomout')"
-                title="Zoom the chart back out one level">
-                ⟲ zoom out
+            <Dropdown :model-value="String(bucketOverride)" :options="bucketOptions"
+                title="How many bars the chart is divided into" @update:model-value="onBucketChoice" />
+            <Dropdown :model-value="groupBy ?? ''" :options="groupOptions"
+                title="Split the bars by one facet or by origin" @update:model-value="onGroupChoice" />
+            <button v-if="zoomed" class="timeline-zoom-out" @click="emit('resetzoom')"
+                title="Zoom the chart back out to the whole buffer">
+                Reset zoom
             </button>
         </div>
 

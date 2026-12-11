@@ -606,6 +606,17 @@
     }
   }
 
+  // the buckets the rows on screen cover stand out of the whole buffer: the
+  // rest of the bars stay as context, only while the chart is unzoomed
+  .timeline-bars.has-preview .timeline-bar {
+    opacity: .22;
+
+    &.active,
+    &:hover {
+      opacity: 1;
+    }
+  }
+
   .timeline-selection {
     z-index: 1;
     position: absolute;
@@ -777,33 +788,22 @@
     align-items: center;
     gap: 4px;
 
+    // same quiet chip language as the dropdown triggers it sits next to
     .timeline-zoom-out {
-      padding: 1px 6px;
-      font-size: 10px;
-      border-radius: 4px;
-      border: 1px solid var(--info, #4c9aff);
-      background: color-mix(in srgb, var(--info, #4c9aff) 18%, transparent);
-      color: #e8eaed;
+      display: flex;
+      align-items: center;
+      height: 24px;
+      padding: 0 8px;
+      font-size: 11px;
+      font-weight: 500;
+      border-radius: 6px;
+      border: 1px solid color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
+      background: color-mix(in srgb, var(--info, #4c9aff) 16%, transparent);
+      color: var(--font);
       cursor: pointer;
 
       &:hover {
-        background: color-mix(in srgb, var(--info, #4c9aff) 32%, transparent);
-      }
-    }
-
-    .timeline-buckets {
-      appearance: none;
-      padding: 1px 6px;
-      font-size: 10px;
-      border-radius: 4px;
-      border: 1px solid var(--hl-bg);
-      background: rgba(0, 0, 0, .55);
-      color: #cdd1d6;
-      cursor: pointer;
-
-      &:hover {
-        border-color: var(--text-muted, #9aa0a6);
-        color: #fff;
+        background: color-mix(in srgb, var(--info, #4c9aff) 30%, transparent);
       }
     }
   }

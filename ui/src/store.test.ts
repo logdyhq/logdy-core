@@ -714,6 +714,25 @@ describe("grouping the chart", () => {
     })
 })
 
+describe("resetting the zoom", () => {
+    it("forgets the zoom in one click and re-reads the newest window", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.applyTimeframe({ from: 1700000000, to: 1700001000 })
+        await store.loadWindow(1700000500000)
+        expect(store.zoomedIn).toBe(true)
+
+        store.resetZoom()
+        await vi.waitFor(() => expect(store.zoomedIn).toBe(false))
+
+        // a second click is a no-op, not a page reload storm
+        store.resetZoom()
+        expect(store.zoomedIn).toBe(false)
+    })
+})
+
 describe("browser-side filters and origins", () => {
     const originPage = () => page({
         items: [

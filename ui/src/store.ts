@@ -415,6 +415,19 @@ export const useMainStore = defineStore("main", () => {
         void loadPage()
     }
 
+    /**
+     * One click back to the whole buffer: unlike zoomOut, which steps out one
+     * level, this forgets the zoom entirely and re-reads the newest window.
+     */
+    const resetZoom = () => {
+        if (viewRange.value === null) {
+            return
+        }
+        viewRange.value = null
+        loadCursor.value = null
+        void loadPage()
+    }
+
     const clearTimeframe = () => {
         viewHistory.value = []
         viewRange.value = null
@@ -1350,6 +1363,7 @@ export const useMainStore = defineStore("main", () => {
         clearTimeframe,
         applyTimeframe,
         zoomOut,
+        resetZoom,
         zoomedIn,
         viewRange,
         bufferRange,
