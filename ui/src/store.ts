@@ -119,7 +119,6 @@ export const useMainStore = defineStore("main", () => {
 
     const status = ref<"connected" | "not connected">("not connected")
     const receiveStatus = ref<ReceiveStatus>(demoMode.value ? "following" : "paused")
-    const anotherTab = ref<boolean>(false)
     const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback" | "docker" | "sources">("")
     const password = ref<string>("")
     const stickedToBottom = ref<boolean>(false)
@@ -493,25 +492,12 @@ export const useMainStore = defineStore("main", () => {
         }
     }
 
-    const channel = new BroadcastChannel('tab-activity');
-
-    setInterval(() => {
-        channel.postMessage("ping")
-    }, 5 * 1000)
-
-    channel.addEventListener('message', (event) => {
-        if (event.data === 'ping') {
-            channel.postMessage('pong')
-        }
-
-        if (!anotherTab.value) {
-            confirm("We have detected Logdy opened in another tab. Currently we do not support multiple tabs", () => {
-                anotherTab.value = false
-            })
-        }
-        anotherTab.value = true
-    });
-
+    // Several tabs are supported: each tab is its own view over the shared
+    // process buffer (its own query, filters, follow state and marks), and the
+    // old cross-tab guard is gone — since records stopped travelling over the
+    // websocket, tabs no longer fight over one client-side buffer. The only
+    // thing tabs share is preferences in localStorage (page size, bucket
+    // override, chart grouping and height).
 
     const filterCorrelated = (row: Message) => {
         if (!row.correlation_id) {
@@ -1281,7 +1267,6 @@ export const useMainStore = defineStore("main", () => {
         changeReceiveStatus,
 
         initSettings,
-        anotherTab,
         modalShow,
 
         setPassword,
