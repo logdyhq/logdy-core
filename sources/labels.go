@@ -44,11 +44,17 @@ func (l *Labeler) Labels(fields map[string]string) Labels {
 }
 
 // level applies the level spec: a template over fields, or a rule mapping
-// over one field's value.
+// over one field's value. `from` may name several fields in priority order
+// ("level,stream": a JSON line's own level first, then the file-name hint).
 func (l *Labeler) level(fields map[string]string) string {
 	lv := l.spec.Level
 	if lv.From != "" {
-		return mapLevel(lv, fields[lv.From])
+		for _, name := range strings.Split(lv.From, ",") {
+			if v := fields[strings.TrimSpace(name)]; v != "" {
+				return mapLevel(lv, v)
+			}
+		}
+		return mapLevel(lv, "")
 	}
 	return renderTemplate(lv.Value, fields)
 }

@@ -90,7 +90,7 @@ test.describe("paging the window", () => {
         const label = await page.innerText(".scan-status")
 
         // milliseconds below a second, seconds above it
-        expect(label).toMatch(/^scanned [\d,]+ in (\d+ ms|\d+\.\d{2} s)$/)
+        expect(label).toMatch(/^scanned [\d,]+( of [\d,]+)? in (\d+ ms|\d+\.\d{2} s)$/)
         expect(label).not.toContain("shown")
     })
 
@@ -626,7 +626,7 @@ test.describe("grouping the chart by a facet", () => {
         await page.goto("/")
         await waitForRows(page, 100)
 
-        await expect(page.getByText(/scanned [\d,]+ in \d+ ms/)).toBeVisible()
+        await expect(page.getByText(/scanned [\d,]+( of [\d,]+)? in \d+ ms/)).toBeVisible()
     })
 })
 

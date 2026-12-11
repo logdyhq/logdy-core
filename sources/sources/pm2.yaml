@@ -12,14 +12,23 @@ read:
   truncate: true
   paths: ["~/.pm2/logs/*-out.log", "~/.pm2/logs/*-error.log"]
 parse:
-  type: plain
+  # pm2 apps write whatever they like: JSON lines carry their own timestamp
+  # and level (auto-detected keys: timestamp, ts, time, …), plain lines fall
+  # back to the file-name stream mapping below
+  type: json
   file_pattern: '^(?P<app>.+?)-(?P<stream>out|error)(?:\.\d+)?\.log$'
 map:
   source: pm2
   service: "{app}"
   level:
-    from: stream
+    from: level,stream
     error: error
+    fatal: error
+    err: error
+    warn: warn
+    warning: warn
+    info: info
+    debug: debug
     out: info
     default: info
 

@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"regexp"
 	"testing"
 	"time"
 
@@ -53,4 +54,49 @@ parse: {type: plain, ts_base: banana}
 `))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ts_base")
+}
+
+// pm2 apps write JSON with a timestamp property: the shipped descriptor must
+// take the record time (and level) from the line, not from the load moment.
+func TestPm2DescriptorTakesTimestampsFromJsonLines(t *testing.T) {
+	d := shippedDescriptor(t, "pm2")
+	parser, err := ParseWith(d.Parse)
+	require.NoError(t, err)
+
+	out := parser(`{"timestamp":"2026-12-11T20:42:05.311Z","level":"debug","message":"insertMany"}`)
+	require.NotNil(t, out.Fields)
+	require.True(t, out.TsOK, "the timestamp property is the record time")
+	assert.Equal(t, 2026, out.Ts.Year())
+
+	labs := NewLabeler(d.Map).Labels(applyLabelsForTest(t, out.Fields, "api-out.log"))
+	assert.Equal(t, "debug", labs.Level, "the line's own level beats the file-name hint")
+	assert.Equal(t, "api", labs.Service)
+
+	// plain lines still parse: no fields, file-name level, arrival time
+	plain := parser("[api] handled GET /items")
+	assert.Nil(t, plain.Fields)
+	assert.False(t, plain.TsOK)
+}
+
+// applyLabelsForTest mirrors the manager's file_pattern merge for one file.
+func applyLabelsForTest(t *testing.T, fields map[string]string, file string) map[string]string {
+	if fields == nil {
+		fields = map[string]string{}
+	}
+	re := regexp.MustCompile(shippedDescriptorForTest(t).Parse.FilePattern)
+	if m := re.FindStringSubmatch(file); m != nil {
+		for i, name := range re.SubexpNames() {
+			if i > 0 && name != "" && fields[name] == "" {
+				fields[name] = m[i]
+			}
+		}
+	}
+	return fields
+}
+
+func shippedDescriptorForTest(t *testing.T) *Descriptor {
+	t.Helper()
+	d, err := ParseDescriptor([]byte(shippedYAML(t, "pm2")))
+	require.NoError(t, err)
+	return d
 }

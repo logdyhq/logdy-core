@@ -85,3 +85,23 @@ func TestLabelsOrigin(t *testing.T) {
 	assert.Equal(t, "error", origin.Level)
 	assert.Equal(t, "/home/u/.pm2/logs/api-error.log", origin.File)
 }
+
+// `from` may name several fields in priority order: a JSON line's own level
+// wins, plain lines fall back to the file-name hint.
+func TestLevelFromMultipleFields(t *testing.T) {
+	l := NewLabeler(MapSpec{
+		Source: "pm2",
+		Level: LevelSpec{
+			From:    "level, stream",
+			Rules:   map[string]string{"debug": "debug", "info": "info", "error": "error", "out": "info"},
+			Default: "info",
+		},
+	})
+
+	assert.Equal(t, "debug", l.Labels(map[string]string{"level": "debug", "stream": "out"}).Level,
+		"the line's own level wins over the file hint")
+	assert.Equal(t, "info", l.Labels(map[string]string{"stream": "out"}).Level,
+		"plain lines fall back to the stream hint")
+	assert.Equal(t, "error", l.Labels(map[string]string{"stream": "error"}).Level)
+	assert.Equal(t, "info", l.Labels(map[string]string{}).Level)
+}
