@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 
 import { RECORDS } from "./fixture"
-import { search, waitForRows } from "./helpers"
+import { dropdownTrigger, search, selectDropdown, waitForRows } from "./helpers"
 
 test.describe("log timeline", () => {
     test.beforeEach(async ({ page }) => {
@@ -89,7 +89,7 @@ test.describe("bar count", () => {
         // ~8px per bar, so a wide window shows more detail than the old fixed 60
         expect(bars).toBeGreaterThan(60)
         expect(Math.abs(bars - Math.round(width / 8))).toBeLessThanOrEqual(2)
-        await expect(page.locator(".timeline-buckets")).toHaveValue("0")
+        await expect(dropdownTrigger(page, "buckets")).toContainText("auto bars")
     })
 
     test("can be pinned and the choice survives a reload", async ({ page }) => {
@@ -104,14 +104,14 @@ test.describe("bar count", () => {
             return new URLSearchParams(url.url().split("?")[1]).get("buckets") === "120"
         })
 
-        await page.locator(".timeline-buckets").selectOption("120")
+        await selectDropdown(page, "buckets", 3)
         await request
         await expect(page.locator(".timeline-bar")).toHaveCount(120)
 
         await page.reload()
         await waitForRows(page, 0)
 
-        await expect(page.locator(".timeline-buckets")).toHaveValue("120")
+        await expect(dropdownTrigger(page, "buckets")).toContainText("120 bars")
         await expect(page.locator(".timeline-bar")).toHaveCount(120)
     })
 
@@ -119,13 +119,13 @@ test.describe("bar count", () => {
         await page.goto("/")
         await waitForRows(page, 0)
 
-        await page.locator(".timeline-buckets").selectOption("30")
+        await selectDropdown(page, "buckets", 1)
         await expect(page.locator(".timeline-bar")).toHaveCount(30)
 
-        await page.locator(".timeline-buckets").selectOption("0")
+        await selectDropdown(page, "buckets", 0)
 
-        const auto = await page.locator(".timeline-bar").count()
-        expect(auto).toBeGreaterThan(30)
+        // the histogram reloads after the choice; the bars follow it
+        await expect.poll(async () => page.locator(".timeline-bar").count()).toBeGreaterThan(30)
     })
 })
 
@@ -422,6 +422,22 @@ test.describe("zoom to selection", () => {
         // and the window is still there, no longer half the chart
         expect(await bandWidth(page)).toBeGreaterThan(0.3)
         expect(await bandWidth(page)).toBeLessThan(0.45)
+    })
+
+    test("reset zoom restores the whole buffer in one click", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 0)
+
+        await dragOn(page, 0.2, 0.45)
+        await expect(page.locator(".timeline-reset-zoom")).toBeVisible()
+
+        await page.locator(".timeline-reset-zoom").click()
+
+        // one click, and both the window and the time filter are gone
+        await expect(page.locator(".timeline-selection")).toHaveCount(0)
+        await expect(page.locator(".timeline-zoom-out")).toHaveCount(0)
+        await expect(page.locator(".timeline-reset-zoom")).toHaveCount(0)
+        await expect(page.locator(".timeframe-chip")).toContainText("All time")
     })
 
     test("clearing the timeframe zooms all the way out", async ({ page }) => {

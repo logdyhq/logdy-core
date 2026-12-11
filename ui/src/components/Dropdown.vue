@@ -109,7 +109,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     gap: 5px;
-    height: 24px;
+    height: 22px;
     padding: 0 8px;
     border: 1px solid var(--hl-bg3);
     border-radius: 6px;
@@ -136,6 +136,7 @@ onBeforeUnmount(() => {
 .dropdown-menu {
     position: fixed;
     z-index: 10050;
+    box-sizing: border-box;
     min-width: 170px;
     max-height: 320px;
     overflow-y: auto;

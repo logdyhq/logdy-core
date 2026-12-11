@@ -111,6 +111,7 @@ const submitDates = (close?: boolean) => {
     right: 0;
     display: flex;
     flex-direction: column;
+    box-sizing: border-box;
     width: 320px;
     max-height: calc(100vh - 80px);
     overflow-y: auto;

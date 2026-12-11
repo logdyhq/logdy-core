@@ -595,7 +595,7 @@ const updateSampleLine = () => {
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
       :window-count="store.facetRecords" :group-by="store.groupBy" :facet-names="Object.keys(store.facets)"
       :chart-height="store.chartHeight" @height="store.setChartHeight"
-      @range="applyTimelineRange" @resetzoom="store.resetZoom" @bar="jumpToWindow"
+      @range="applyTimelineRange" @zoomout="store.zoomOut" @resetzoom="store.resetZoom" @bar="jumpToWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" @group="store.setGroupBy" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">

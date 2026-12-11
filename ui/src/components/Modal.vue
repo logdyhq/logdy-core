@@ -27,13 +27,16 @@ defineEmits<{
 
 .modal {
     position: fixed;
-    top: 7vh;
+    // centred with gutters on every side: max-height must include the padding
+    // (border-box), or the card sticks past the bottom edge of the screen
+    top: 50%;
     left: 50%;
-    transform: translateX(-50%);
+    transform: translate(-50%, -50%);
+    box-sizing: border-box;
     display: flex;
     flex-direction: column;
     width: min(920px, calc(100vw - 40px));
-    max-height: calc(100vh - 96px);
+    max-height: calc(100vh - 48px);
     overflow-y: auto;
     background: var(--hl-bg);
     border: 1px solid var(--hl-bg3);
@@ -108,7 +111,7 @@ defineEmits<{
 @keyframes modal-in {
     from {
         opacity: 0;
-        transform: translate(-50%, 10px) scale(.985);
+        transform: translate(-50%, calc(-50% + 12px)) scale(.985);
     }
 }
 

@@ -53,3 +53,22 @@ export const cellTexts = async (page: Page): Promise<string[][]> => {
         trs.map(tr => Array.from(tr.querySelectorAll("td.cell")).map(td => td.textContent?.trim() ?? "")),
     )
 }
+
+/** The chart's styled dropdowns: trigger chips plus a teleported menu. */
+export type DropdownKind = "buckets" | "group"
+
+export const dropdownTrigger = (page: Page, kind: DropdownKind) =>
+    page.locator(".timeline-controls .dropdown-trigger").nth(kind === "buckets" ? 0 : 1)
+
+export const dropdownItems = (page: Page) => page.locator(".dropdown-menu .dropdown-item")
+
+/** Open the dropdown and pick an option by index; picking closes the menu. */
+export const selectDropdown = async (page: Page, kind: DropdownKind, index: number) => {
+    await dropdownTrigger(page, kind).click()
+    await dropdownItems(page).nth(index).click()
+    await page.locator(".dropdown-menu").waitFor({ state: "detached" })
+}
+
+/** The label of the currently chosen option, as the trigger shows it. */
+export const dropdownLabel = async (page: Page, kind: DropdownKind): Promise<string> =>
+    (await dropdownTrigger(page, kind).locator("span").first().innerText()).trim()

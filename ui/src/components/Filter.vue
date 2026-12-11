@@ -23,7 +23,10 @@ const formatStateLabel = (l: string) => l.charAt(0).toUpperCase() + l.slice(1)
             <span class="toggle"></span>
         </div>
         <div class="facet-items">
-            <div class="facet-item" :class="{ 'facet-selected': filterStore.filterToggle[label] }"
+            <!-- filter-item rows are browser-side filters over the loaded
+                 window; the .facet-item rows below the sidebar are the
+                 buffer-wide facets and must not be confused with them -->
+            <div class="facet-item filter-item" :class="{ 'facet-selected': filterStore.filterToggle[label] }"
                 @click="filterStore.toggleFilter(label)" v-for="[label, k] in states" :key="label">
                 <div class="facet-label">{{ formatStateLabel(label) }}</div>
                 <div class="facet-val">{{ k }}</div>
@@ -33,7 +36,7 @@ const formatStateLabel = (l: string) => l.charAt(0).toUpperCase() + l.slice(1)
                     Origins</span>
                 <span class="toggle"></span>
             </div>
-            <div class="facet-item" :class="{ 'facet-selected': filterStore.filterToggle[label] }"
+            <div class="facet-item filter-item" :class="{ 'facet-selected': filterStore.filterToggle[label] }"
                 @click="filterStore.toggleFilter(label)" v-for="[label, k] in origins" :key="label">
                 <div class="facet-label" :title="formatOriginLabel(label)">{{ formatOriginLabel(label) }}</div>
                 <div class="facet-val">{{ k }}</div>

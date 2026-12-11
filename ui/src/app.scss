@@ -782,18 +782,21 @@
   .timeline-controls {
     position: absolute;
     left: 8px;
-    top: 3px;
+    // kept above the tallest bar's hover zone: full-height bars reach ~26px
+    // from the top of the bars area, and a taller row steals their hover
+    top: 2px;
     z-index: 1;
     display: flex;
     align-items: center;
     gap: 4px;
 
-    // same quiet chip language as the dropdown triggers it sits next to
-    .timeline-zoom-out {
+    // the step-out is an icon button, the full reset is the labelled chip —
+    // same quiet language as the dropdown triggers they sit next to
+    .timeline-zoom-out,
+    .timeline-reset-zoom {
       display: flex;
       align-items: center;
-      height: 24px;
-      padding: 0 8px;
+      height: 22px;
       font-size: 11px;
       font-weight: 500;
       border-radius: 6px;
@@ -805,6 +808,16 @@
       &:hover {
         background: color-mix(in srgb, var(--info, #4c9aff) 30%, transparent);
       }
+    }
+
+    .timeline-zoom-out {
+      padding: 0 7px;
+      font-size: 13px;
+      line-height: 1;
+    }
+
+    .timeline-reset-zoom {
+      padding: 0 8px;
     }
   }
 

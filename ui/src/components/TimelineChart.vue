@@ -47,7 +47,9 @@ const emit = defineEmits<{
     // around it, so panning loads the neighbouring time and dragging an edge
     // outward zooms out.
     (e: "range", range: { from: number, to: number }): void
-    /** Forget the zoom entirely and show the whole buffer again. */
+    /** Step the window out one level, keeping the timeframe. */
+    (e: "zoomout"): void
+    /** Forget the zoom and the timeframe entirely: the whole buffer again. */
     (e: "resetzoom"): void
     /** A bucket was clicked: put the viewport at that time (ms). */
     (e: "bar", ts: number): void
@@ -548,8 +550,12 @@ const onGroupChoice = (value: string) => {
                 title="How many bars the chart is divided into" @update:model-value="onBucketChoice" />
             <Dropdown :model-value="groupBy ?? ''" :options="groupOptions"
                 title="Split the bars by one facet or by origin" @update:model-value="onGroupChoice" />
-            <button v-if="zoomed" class="timeline-zoom-out" @click="emit('resetzoom')"
-                title="Zoom the chart back out to the whole buffer">
+            <button v-if="zoomed" class="timeline-zoom-out" @click="emit('zoomout')"
+                title="Zoom the chart out one level, keeping the time filter">
+                ⟲
+            </button>
+            <button v-if="zoomed" class="timeline-reset-zoom" @click="emit('resetzoom')"
+                title="Reset the view and the time filter to the whole buffer">
                 Reset zoom
             </button>
         </div>

@@ -416,15 +416,15 @@ export const useMainStore = defineStore("main", () => {
     }
 
     /**
-     * One click back to the whole buffer: unlike zoomOut, which steps out one
-     * level, this forgets the zoom entirely and re-reads the newest window.
+     * One click back to the whole buffer. A drag selection is a timeframe and
+     * a zoom at once, so restoring everything means clearing both — unlike
+     * zoomOut, which steps the window out one level and keeps the filter.
      */
     const resetZoom = () => {
-        if (viewRange.value === null) {
+        if (viewRange.value === null && datepicker.value.to === 0 && datepicker.value.from === 0) {
             return
         }
-        viewRange.value = null
-        loadCursor.value = null
+        clearTimeframe()
         void loadPage()
     }
 

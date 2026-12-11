@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-import { renderedRowCount, rowCount, search, waitForRows } from "./helpers"
+import { dropdownItems, dropdownLabel, dropdownTrigger, renderedRowCount, rowCount, search, selectDropdown, waitForRows } from "./helpers"
 
 test.describe("toolbar", () => {
     test("offers the timeframe as a labelled, visible control", async ({ page }) => {
@@ -65,9 +65,13 @@ test.describe("toolbar", () => {
         await expect(page.locator('.ctrl-btn[title*="Load logs"]')).toHaveCount(0)
         await expect(page.locator('.ctrl-btn[title*="Clear all"]')).toHaveCount(0)
 
-        // read/unread/marked were driven by the client buffer too
-        await expect(page.locator(".facet-item", { hasText: "Unread" })).toHaveCount(0)
-        await expect(page.locator(".facet-item", { hasText: "Marked" })).toHaveCount(0)
+        // read/unread/starred are back as browser-side filters over the loaded
+        // window (they were dropped with the client buffer and then asked for
+        // again) — one row each, with live counts (exact labels: "Unread"
+        // contains "Read" as a substring and must not match it)
+        await expect(page.locator(".filter-item:has(.facet-label:text-is('Read'))")).toHaveCount(1)
+        await expect(page.locator(".filter-item:has(.facet-label:text-is('Unread'))")).toHaveCount(1)
+        await expect(page.locator(".filter-item:has(.facet-label:text-is('Starred'))")).toHaveCount(1)
     })
 })
 
@@ -294,7 +298,9 @@ test.describe("facet counts while scrolling", () => {
     }
 
     const facetItems = async (page: import("@playwright/test").Page) =>
-        page.evaluate(() => [...document.querySelectorAll(".facet-item")].map(item => item.innerText.trim()))
+        // the browser-side filter rows (Read/Unread/Starred, Origins) move
+        // with the loaded window; the facets describe the whole buffer
+        page.evaluate(() => [...document.querySelectorAll(".facet-item:not(.filter-item)")].map(item => item.innerText.trim()))
 
     test("do not change when scrolling loads more records", async ({ page }) => {
         await openDemo(page)
@@ -530,7 +536,8 @@ test.describe("grouping the chart by a facet", () => {
         await page.getByRole("button", { name: "Stop" }).click()
     }
 
-    const picker = (page: import("@playwright/test").Page) => page.locator(".timeline-group")
+    /** The split-bars picker is a styled dropdown: trigger chip plus menu. */
+    const picker = (page: import("@playwright/test").Page) => dropdownTrigger(page, "group")
 
     /** How many distinct colours the bars are drawn with. */
     const barColours = async (page: import("@playwright/test").Page) =>
@@ -552,10 +559,12 @@ test.describe("grouping the chart by a facet", () => {
     test("offers the facets and starts with one colour", async ({ page }) => {
         await openDemo(page)
 
-        const options = await picker(page).locator("option").allInnerTexts()
-        expect(options.length).toBeGreaterThan(1)
-        expect(options[0]).toBe("one colour")
-        expect(await picker(page).inputValue()).toBe("")
+        await picker(page).click()
+        const labels = await dropdownItems(page).allInnerTexts()
+        expect(labels.length).toBeGreaterThan(1)
+        expect(labels[0]).toContain("one colour")
+        await page.keyboard.press("Escape")
+        await expect(picker(page)).toContainText("one colour")
 
         // a single colour for the whole chart until a facet is chosen
         expect(await barColours(page)).toHaveLength(1)
@@ -564,8 +573,7 @@ test.describe("grouping the chart by a facet", () => {
     test("stacks the bars in several colours once a facet is picked", async ({ page }) => {
         await openDemo(page)
 
-        const facet = await picker(page).locator("option").nth(1).getAttribute("value")
-        await picker(page).selectOption(facet!)
+        await selectDropdown(page, "group", 1)
 
         await expect.poll(async () => (await barColours(page)).length).toBeGreaterThan(1)
 
@@ -578,8 +586,7 @@ test.describe("grouping the chart by a facet", () => {
     test("the tooltip shows the total and every value's count", async ({ page }) => {
         await openDemo(page)
 
-        const facet = await picker(page).locator("option").nth(1).getAttribute("value")
-        await picker(page).selectOption(facet!)
+        await selectDropdown(page, "group", 1)
 
         const bar = page.locator(".timeline-bar").nth(120)
         await bar.hover()
@@ -606,11 +613,10 @@ test.describe("grouping the chart by a facet", () => {
     test("goes back to one colour when the grouping is cleared", async ({ page }) => {
         await openDemo(page)
 
-        const facet = await picker(page).locator("option").nth(1).getAttribute("value")
-        await picker(page).selectOption(facet!)
+        await selectDropdown(page, "group", 1)
         await expect.poll(async () => (await barColours(page)).length).toBeGreaterThan(1)
 
-        await picker(page).selectOption("")
+        await selectDropdown(page, "group", 0)
 
         await expect.poll(async () => (await barColours(page)).length).toBe(1)
         await expect(page.locator(".timeline-legend")).toHaveCount(0)
@@ -715,15 +721,14 @@ test.describe("resizing the chart", () => {
     test("the remembered colour grouping survives a reload", async ({ page }) => {
         await openDemo(page)
 
-        const picker = page.locator(".timeline-group")
-        const facet = await picker.locator("option").nth(1).getAttribute("value")
-        await picker.selectOption(facet!)
-        await expect.poll(async () => picker.inputValue()).toBe(facet)
+        await selectDropdown(page, "group", 1)
+        const chosen = await dropdownLabel(page, "group")
+        expect(chosen).not.toBe("one colour")
 
         await page.reload()
         await waitForRows(page, 500)
 
-        expect(await page.locator(".timeline-group").inputValue()).toBe(facet)
+        expect(await dropdownLabel(page, "group")).toBe(chosen)
         await expect(page.locator(".timeline-legend")).toBeVisible()
     })
 })

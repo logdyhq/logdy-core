@@ -58,10 +58,6 @@ const clearTimeframe = () => {
             v-tooltip="'Pick docker containers to stream their logs'">
             <Docker width="17" height="17" />
         </button>
-        <button v-if="sourcesAvailable !== false" @click="store.modalShow = 'sources'" class="ctrl-btn"
-            v-tooltip="'Pick the log sources to read (docker, journald, pm2, nginx, …)'">
-            <Sources width="17" height="17" />
-        </button>
         <button :disabled="store.receiveStatus.includes('following')" @click="store.changeReceiveStatus('following')"
             class="ctrl-btn" v-tooltip="'Resume incoming messages, starting with the latest (space)'">
             <PlayNext width="17" height="17" />
@@ -69,6 +65,10 @@ const clearTimeframe = () => {
         <button :disabled="store.receiveStatus === 'paused'" @click="store.changeReceiveStatus('paused')"
             class="ctrl-btn" v-tooltip="'Pause incoming messages (space)'">
             <Pause width="17" height="17" />
+        </button>
+        <button v-if="sourcesAvailable !== false" @click="store.modalShow = 'sources'" class="ctrl-btn"
+            v-tooltip="'Pick the log sources to read (docker, journald, pm2, nginx, …)'">
+            <Sources width="17" height="17" />
         </button>
         <button @click="store.settingsDrawer = true" class="ctrl-btn" v-tooltip="'Settings'">
             <Cog width="17" height="17" />
