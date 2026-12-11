@@ -1,9 +1,10 @@
-# OTLP/HTTP logs receiver (JSON encoding): the OpenTelemetry Collector or any
-# OTLP exporter can point at Logdy and fan everything it gathers straight into
-# the buffer. Standard port 4318. Protobuf gets a 415 with an explanation —
-# put a collector in between (otlphttp exporter, encoding: json) if needed.
+# OTLP/HTTP logs receiver: the OpenTelemetry Collector or any OTLP exporter
+# can point at Logdy (standard port 4318) and fan everything it gathers
+# straight into the buffer. Both encodings are accepted — protobuf (the
+# collector's default) and JSON — and land as the same flattened records
+# (time, severity, body, resource.* and record attributes).
 source: otlp
-description: OTLP/HTTP logs receiver (JSON) for OpenTelemetry senders and collectors
+description: OTLP/HTTP logs receiver (protobuf + JSON) for OpenTelemetry senders and collectors
 tier: P0
 read:
   type: push

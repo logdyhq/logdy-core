@@ -181,6 +181,13 @@ JSON record per 5 seconds (`cpu_percent`, `mem_usage`/`mem_percent`,
 `net_rx`/`net_tx`, `block_read`/`block_write`, `pids`), throttled because the
 buffer is for logs, not a metrics database.
 
+**Push inputs** (`logdy service --attach syslog` / `--attach otlp`) accept
+logs from elsewhere: a syslog receiver on UDP+TCP (RFC 5424 / RFC 3164,
+default port 5514) for appliances and network devices, and an OTLP/HTTP logs
+receiver on port 4318 that takes both protobuf (the OpenTelemetry Collector's
+default encoding) and JSON — the highest-leverage protocol, since a collector
+in front can fan *everything* into Logdy.
+
 ### Use as a Go library
 ```go
 package main

@@ -4,11 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	logsv1 "go.opentelemetry.io/proto/otlp/collector/logs/v1"
+	commonv1 "go.opentelemetry.io/proto/otlp/common/v1"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/logdyhq/logdy-core/utils"
 	"github.com/sirupsen/logrus"
@@ -32,13 +37,29 @@ func startOTLPListener(ctx context.Context, addr string, emit pushEmitter) (stri
 			return
 		}
 		ct := r.Header.Get("Content-Type")
+
 		if strings.Contains(ct, "protobuf") {
-			pushJSONError(w, http.StatusUnsupportedMediaType,
-				"OTLP protobuf encoding is not supported yet; send OTLP/HTTP JSON (Content-Type: application/json), for example via the OpenTelemetry Collector's otlphttp exporter with encoding: json")
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 32<<20))
+			if err != nil {
+				pushJSONError(w, http.StatusBadRequest, "invalid OTLP protobuf: "+err.Error())
+				return
+			}
+			var req logsv1.ExportLogsServiceRequest
+			if err := proto.Unmarshal(body, &req); err != nil {
+				pushJSONError(w, http.StatusBadRequest, "invalid OTLP protobuf: "+err.Error())
+				return
+			}
+			count := 0
+			for _, line := range otlpProtoToLines(&req) {
+				emit(line)
+				count++
+			}
+			pushJSONOK(w, count)
 			return
 		}
+
 		if !strings.Contains(ct, "json") && ct != "" {
-			pushJSONError(w, http.StatusUnsupportedMediaType, "expected OTLP/HTTP JSON (Content-Type: application/json)")
+			pushJSONError(w, http.StatusUnsupportedMediaType, "expected OTLP/HTTP JSON or protobuf")
 			return
 		}
 
@@ -216,5 +237,84 @@ func otlpSeverityName(n int) string {
 		return "debug"
 	default:
 		return "trace"
+	}
+}
+
+// otlpProtoToLines flattens a protobuf export request into one JSON line per
+// record, exactly like otlpRecordsToLines does for the JSON encoding — the
+// collector's default otlphttp exporter speaks protobuf, and both encodings
+// must land as the same records.
+func otlpProtoToLines(req *logsv1.ExportLogsServiceRequest) []string {
+	var lines []string
+	for _, rl := range req.GetResourceLogs() {
+		res := map[string]any{}
+		for _, kv := range rl.GetResource().GetAttributes() {
+			res[kv.GetKey()] = protoAnyValue(kv.GetValue())
+		}
+		for _, sl := range rl.GetScopeLogs() {
+			for _, rec := range sl.GetLogRecords() {
+				line := map[string]any{}
+				for k, v := range res {
+					line["resource."+k] = v
+				}
+				if ns := rec.GetTimeUnixNano(); ns > 0 {
+					line["time"] = time.Unix(0, int64(ns)).UTC().Format(time.RFC3339Nano)
+				}
+				severity := rec.GetSeverityText()
+				if severity == "" && rec.GetSeverityNumber() != 0 {
+					severity = otlpSeverityName(int(rec.GetSeverityNumber()))
+				}
+				if severity != "" {
+					line["severity"] = severity
+				}
+				if body := protoAnyValue(rec.GetBody()); body != nil {
+					line["body"] = body
+				}
+				for _, kv := range rec.GetAttributes() {
+					line[kv.GetKey()] = protoAnyValue(kv.GetValue())
+				}
+				b, err := json.Marshal(line)
+				if err != nil {
+					continue
+				}
+				lines = append(lines, string(b))
+			}
+		}
+	}
+	return lines
+}
+
+// protoAnyValue converts an OTLP protobuf AnyValue into the same plain Go
+// values the JSON encoding produces (ints as decimal strings, kvlists as
+// maps, arrays as slices).
+func protoAnyValue(v *commonv1.AnyValue) any {
+	if v == nil {
+		return nil
+	}
+	switch t := v.GetValue().(type) {
+	case *commonv1.AnyValue_StringValue:
+		return t.StringValue
+	case *commonv1.AnyValue_IntValue:
+		return strconv.FormatInt(t.IntValue, 10)
+	case *commonv1.AnyValue_DoubleValue:
+		return t.DoubleValue
+	case *commonv1.AnyValue_BoolValue:
+		return t.BoolValue
+	case *commonv1.AnyValue_ArrayValue:
+		out := make([]any, 0, len(t.ArrayValue.GetValues()))
+		for _, item := range t.ArrayValue.GetValues() {
+			out = append(out, protoAnyValue(item))
+		}
+		return out
+	case *commonv1.AnyValue_KvlistValue:
+		out := map[string]any{}
+		for _, kv := range t.KvlistValue.GetValues() {
+			out[kv.GetKey()] = protoAnyValue(kv.GetValue())
+		}
+		return out
+	case *commonv1.AnyValue_BytesValue:
+		return string(t.BytesValue)
+	default:
+		return nil
 	}
 }
