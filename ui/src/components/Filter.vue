@@ -1,32 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useFilterStore } from '../stores/filter';
+import { useMainStore } from '../store';
+import { formatOriginLabel, STATE_FILTERS } from '../origins';
 
-const store = useFilterStore()
+const filterStore = useFilterStore()
+const main = useMainStore()
 
-const origins = computed(() => {
-    let f: [string, number][] = []
-    for (let i in store.filters) {
-        if (i.startsWith('origin_')) {
-            f.push([i, store.filters[i]])
-        }
-    }
-    return f.sort((a, b) => {
-        if (a[0] === 'origin_na') {
-            return -1
-        }
-        return a[0] > b[0] ? 1 : -1
-    })
-})
+// Both lists are browser-side over the loaded window: the counts move as the
+// table re-reads, and toggling narrows the visible rows only.
+const states = computed<[string, number][]>(() =>
+    STATE_FILTERS.map(label => [label, main.filterCounts[label] ?? 0]))
+const origins = computed<[string, number][]>(() => main.originCounts)
 
-const formatOriginLabel = (l: string) => {
-    l = l.replace('origin_file_', 'File: ')
-    l = l.replace('origin_port_', 'Port: ')
-    l = l.replace('origin_container_', 'Container: ')
-    l = l.replace('origin_na', 'N/A')
-    return l
-}
-
+const formatStateLabel = (l: string) => l.charAt(0).toUpperCase() + l.slice(1)
 </script>
 <template>
     <div class="facet">
@@ -36,13 +23,18 @@ const formatOriginLabel = (l: string) => {
             <span class="toggle"></span>
         </div>
         <div class="facet-items">
+            <div class="facet-item" :class="{ 'facet-selected': filterStore.filterToggle[label] }"
+                @click="filterStore.toggleFilter(label)" v-for="[label, k] in states" :key="label">
+                <div class="facet-label">{{ formatStateLabel(label) }}</div>
+                <div class="facet-val">{{ k }}</div>
+            </div>
             <div class="facet-header">
                 <span class="facet-title">
                     Origins</span>
                 <span class="toggle"></span>
             </div>
-            <div class="facet-item" :class="{ 'facet-selected': store.filterToggle[label] }"
-                @click="store.toggleFilter(label)" v-for="[label, k]  in origins">
+            <div class="facet-item" :class="{ 'facet-selected': filterStore.filterToggle[label] }"
+                @click="filterStore.toggleFilter(label)" v-for="[label, k] in origins" :key="label">
                 <div class="facet-label" :title="formatOriginLabel(label)">{{ formatOriginLabel(label) }}</div>
                 <div class="facet-val">{{ k }}</div>
             </div>

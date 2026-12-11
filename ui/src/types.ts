@@ -62,20 +62,29 @@ export type Message = {
         /**
          * Origin port number
          */
-        port: string
+        port?: string
         /**
          * Origin file name with path
          */
-        file: string,
+        file?: string,
         /**
          * Origin of the message coming from the API
          */
-        api_source: string,
+        api_source?: string,
         /**
          * Docker container name and id, when Logdy follows container logs
          */
         container?: string,
-        container_id?: string
+        container_id?: string,
+        /**
+         * Native log-source labels (`logdy service`): which source produced
+         * the record (nginx, pm2, …), which service within it, which systemd
+         * unit, and the derived severity.
+         */
+        source?: string,
+        service?: string,
+        unit?: string,
+        level?: string
     },
     /** 
      * Special styles that will be applied to entire row

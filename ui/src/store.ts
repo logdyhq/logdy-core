@@ -8,6 +8,7 @@ import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN } from "./data";
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
+import { countOrigins, countRowStates, rowMatchesFilters } from "./origins";
 import moment from "moment";
 
 export interface Notification {
@@ -124,6 +125,10 @@ export const useMainStore = defineStore("main", () => {
     const stickedToBottom = ref<boolean>(false)
     const rows = ref<Row[]>([])
     const rowsIds = ref<Record<string, boolean>>({})
+    // Row marks are browser-side and keyed by record id, so a page reload or
+    // an incoming record does not lose which rows were starred or opened.
+    const starredIds = ref<Set<string>>(new Set())
+    const openedIds = ref<Set<string>>(new Set())
     const facets = ref<FacetValues>({})
     /** How many matching records the facet counts cover. */
     const facetRecords = ref<number>(0)
@@ -450,13 +455,9 @@ export const useMainStore = defineStore("main", () => {
             return
         }
 
-        if (!row.opened) {
-            useFilterStore().changeFilter('read', 1)
-            useFilterStore().changeFilter('unread', -1)
-        }
-
         row.open = true;
         row.opened = true;
+        openedIds.value.add(row.id)
         drawer.value.row = row;
 
     }
@@ -472,8 +473,11 @@ export const useMainStore = defineStore("main", () => {
 
     const toggleRowMark = (row: Row) => {
         row.starred = !row.starred
-        useFilterStore().changeFilter('starred', row.starred ? 1 : -1)
-
+        if (row.starred) {
+            starredIds.value.add(row.id)
+        } else {
+            starredIds.value.delete(row.id)
+        }
     }
 
     const channel = new BroadcastChannel('tab-activity');
@@ -591,6 +595,13 @@ export const useMainStore = defineStore("main", () => {
 
     const searchbarValid = computed(() => breserQueryError.value)
 
+    /** Origins sidebar: what the loaded window is made of, counted live —
+     * native log sources first, then containers, files and ports. */
+    const originCounts = computed(() => countOrigins(rows.value))
+
+    /** Filters sidebar: read / unread / starred over the loaded window. */
+    const filterCounts = computed(() => countRowStates(rows.value))
+
     const displayRows = computed(() => {
         // a rejected query or a failed read shows the message, not a stale table
         if (viewError.value.length > 0 || breserQueryError.value.length > 0) {
@@ -609,35 +620,15 @@ export const useMainStore = defineStore("main", () => {
             })
         }
 
-        let filters = useFilterStore().enabledFilters
-        let fileOriginFilter = filters.filter(f => f.startsWith('origin_file_')).length > 0
-        let portOriginFilter = filters.filter(f => f.startsWith('origin_port_')).length > 0
-        let naOriginFilter = filters.filter(f => f.startsWith('origin_na')).length > 0
-        let originFilter = filters.filter(f => f.startsWith('origin_')).length > 0
+        const filters = useFilterStore().enabledFilters
 
         // Everything else (query, facet selection, ordering, paging) already
         // happened in the process: this only narrows the window the user sees.
-        let response = rows.value.filter((r) => {
+        const response = rows.value.filter((r) => {
             if (correlationFilter.value && correlationFilter.value != r.msg.correlation_id) {
                 return false;
             }
-
-            let ret = true
-            if (filters.length > 0) {
-                if (originFilter) {
-                    if (fileOriginFilter && r.msg.origin?.file && filters.includes('origin_file_' + r.msg.origin?.file)) {
-                        ret = true
-                    } else if (portOriginFilter && r.msg.origin?.port && filters.includes('origin_port_' + r.msg.origin?.port)) {
-                        ret = true
-                    } else if (naOriginFilter && (!r.msg.origin?.file && !r.msg.origin?.port) && filters.includes('origin_na')) {
-                        ret = true
-                    } else {
-                        ret = false
-                    }
-                }
-            }
-
-            return ret
+            return rowMatchesFilters(r, filters)
         })
 
         // the backend returns newest first; the layout decides how to present it
@@ -728,6 +719,8 @@ export const useMainStore = defineStore("main", () => {
                 cells,
                 fields,
                 facets: rowFacets,
+                starred: starredIds.value.has(msg.id),
+                opened: openedIds.value.has(msg.id),
             })
         }
 
@@ -1302,6 +1295,8 @@ export const useMainStore = defineStore("main", () => {
         rowsIds,
         clearRowIds,
         displayRows,
+        originCounts,
+        filterCounts,
         page,
         histogram,
         histogramBuckets,

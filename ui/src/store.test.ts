@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from "pinia"
 import { nextTick } from "vue"
 
 import { useMainStore } from "./store"
+import { useFilterStore } from "./stores/filter"
 import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage } from "./data"
 import type { Message } from "./types"
 
@@ -710,5 +711,55 @@ describe("grouping the chart", () => {
         store.facets = { Level: { name: "Level", toggled: true, items: [] } }
 
         await vi.waitFor(() => expect(store.groupBy).toBeNull())
+    })
+})
+
+describe("browser-side filters and origins", () => {
+    const originPage = () => page({
+        items: [
+            message(3, { origin: { port: "", file: "", api_source: "", source: "pm2", service: "api" } }),
+            message(2, { origin: { port: "", file: "", api_source: "", source: "mongodb", service: "listener" } }),
+            message(1, { origin: { port: "8123", file: "", api_source: "" } }),
+        ],
+    })
+
+    it("counts the loaded window by source and by row state", async () => {
+        const { source } = fakeSource(async () => originPage())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        expect(store.originCounts).toEqual([
+            ["origin_port_8123", 1],
+            ["origin_source_mongodb", 1],
+            ["origin_source_pm2", 1],
+        ])
+        expect(store.filterCounts).toEqual({ read: 0, unread: 3, starred: 0 })
+    })
+
+    it("narrows the visible rows by origin source and starred mark", async () => {
+        const { source } = fakeSource(async () => originPage())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        useFilterStore().toggleFilter("origin_source_pm2")
+        expect(store.displayRows.map(r => r.msg.seq)).toEqual([3])
+
+        useFilterStore().toggleFilter("origin_source_pm2")
+        store.toggleRowMark(store.rows[0])
+        useFilterStore().toggleFilter("starred")
+        expect(store.displayRows.map(r => r.msg.seq)).toEqual([3])
+        expect(store.filterCounts.starred).toBe(1)
+    })
+
+    it("keeps starred marks across page rebuilds", async () => {
+        const { source } = fakeSource(async () => originPage())
+        store.setDataSource(source)
+        await store.loadPage()
+        store.toggleRowMark(store.rows[1])
+
+        await store.loadPage()
+
+        expect(store.rows[1].starred).toBe(true)
+        expect(store.filterCounts.starred).toBe(1)
     })
 })
