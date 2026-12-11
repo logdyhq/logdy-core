@@ -52,6 +52,12 @@ parse: {type: plain}
 		vhost,
 	}, ids, "every existing file is offered (sorted), the missing one is not")
 
+	// the picker says what loading means before it happens
+	for _, it := range items {
+		assert.Equal(t, int64(1), it.Size, "%s reports its size", it.ID)
+		assert.Positive(t, it.Modified, "%s reports its modification time", it.ID)
+	}
+
 	// no files at all: matched but nothing to load
 	dEmpty, err := ParseDescriptor([]byte(`
 source: mysql

@@ -37,6 +37,81 @@ const isReading = (source: string): boolean => attachmentFor(source) !== undefin
 
 const itemsFor = (detection: SourceDetection): SourceItem[] => detection.items ?? []
 
+// The server is the truth of what is loaded: attachments[].items survives a
+// panel refresh and a page reload. An attachment with no item list loaded the
+// whole source, so everything under it counts as loaded.
+const itemLoaded = (source: string, id: string): boolean => {
+    const attachment = attachmentFor(source)
+    if (!attachment) {
+        return false
+    }
+    return !attachment.items || attachment.items.length === 0 || attachment.items.includes(id)
+}
+
+/** Size in human units, empty when unknown (units carry none). */
+const formatSize = (bytes?: number): string => {
+    if (!bytes || bytes <= 0) {
+        return ""
+    }
+    const units = ["B", "KB", "MB", "GB", "TB"]
+    let value = bytes
+    let unit = 0
+    while (value >= 1024 && unit < units.length - 1) {
+        value /= 1024
+        unit++
+    }
+    return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`
+}
+
+/** Relative age ("2h ago"), empty when unknown. */
+const formatAgo = (ms?: number): string => {
+    if (!ms || ms <= 0) {
+        return ""
+    }
+    const seconds = Math.floor((Date.now() - ms) / 1000)
+    if (seconds < 60) {
+        return "just now"
+    }
+    const minutes = Math.floor(seconds / 60)
+    if (minutes < 60) {
+        return `${minutes} min ago`
+    }
+    const hours = Math.floor(minutes / 60)
+    if (hours < 24) {
+        return `${hours}h ago`
+    }
+    const days = Math.floor(hours / 24)
+    if (days < 30) {
+        return `${days}d ago`
+    }
+    const months = Math.floor(days / 30)
+    return months < 12 ? `${months}mo ago` : `${Math.floor(months / 12)}y ago`
+}
+
+// the tooltip carries what the compact row cannot: the full path and the
+// exact dates behind "2h ago"
+const itemTitle = (item: SourceItem): string => {
+    const lines = [item.id]
+    const size = formatSize(item.size)
+    if (size) {
+        lines.push(`size: ${size}`)
+    }
+    if (item.modified && item.modified > 0) {
+        lines.push(`modified: ${new Date(item.modified).toLocaleString()}`)
+    }
+    if (item.created && item.created > 0) {
+        lines.push(`created: ${new Date(item.created).toLocaleString()}`)
+    }
+    return lines.join("\n")
+}
+
+/** "12.4 MB · 2h ago" under the item name; empty when nothing is known. */
+const itemMeta = (item: SourceItem): string => {
+    const parts = [formatSize(item.size), formatAgo(item.modified)].filter(part => part !== "")
+
+    return parts.join(" · ")
+}
+
 /**
  * A source with no items either has nothing to load (a tail source whose
  * configured files are not on disk) or loads as a whole — push, stream, exec
@@ -82,15 +157,17 @@ const isExpanded = (source: string): boolean => expanded.value.includes(source)
 
 const checkedItems = (source: string): string[] => selectedItems.value[source] ?? []
 
-const itemChecked = (source: string, id: string): boolean => checkedItems(source).includes(id)
+// a loaded item is shown checked and cannot be re-attached; only picked
+// (unloaded) items count toward "Load logs (N)"
+const itemChecked = (source: string, id: string): boolean =>
+    itemLoaded(source, id) || checkedItems(source).includes(id)
 
 const sourceChecked = (detection: SourceDetection): boolean => {
     const items = itemsFor(detection)
     if (items.length > 0) {
-        const checked = checkedItems(detection.source)
-        return checked.length > 0 && items.every(item => checked.includes(item.id))
+        return items.every(item => itemChecked(detection.source, item.id))
     }
-    return selectedWhole.value.includes(detection.source)
+    return isReading(detection.source) || selectedWhole.value.includes(detection.source)
 }
 
 const sourceIndeterminate = (detection: SourceDetection): boolean => {
@@ -98,18 +175,29 @@ const sourceIndeterminate = (detection: SourceDetection): boolean => {
     if (items.length === 0) {
         return false
     }
-    const checked = checkedItems(detection.source)
-    return checked.length > 0 && !items.every(item => checked.includes(item.id))
+    const checked = items.filter(item => itemChecked(detection.source, item.id)).length
+    return checked > 0 && checked < items.length
+}
+
+// nothing left to pick: every item loaded, or a whole source already streaming
+const sourceSelectionDisabled = (detection: SourceDetection): boolean => {
+    const items = itemsFor(detection)
+    if (items.length > 0) {
+        return items.every(item => itemLoaded(detection.source, item.id))
+    }
+    return isReading(detection.source)
 }
 
 // The source row's checkbox is "select all of its items": a checked source row
-// with the list collapsed is fine — expand it and everything is ticked.
+// with the list collapsed is fine — expand it and everything is ticked. Items
+// already loaded stay out of the toggle.
 const toggleSource = (detection: SourceDetection) => {
     const items = itemsFor(detection)
     if (items.length > 0) {
+        const unloaded = items.filter(item => !itemLoaded(detection.source, item.id))
         selectedItems.value = {
             ...selectedItems.value,
-            [detection.source]: sourceChecked(detection) ? [] : items.map(item => item.id),
+            [detection.source]: sourceChecked(detection) ? [] : unloaded.map(item => item.id),
         }
         return
     }
@@ -119,6 +207,9 @@ const toggleSource = (detection: SourceDetection) => {
 }
 
 const toggleItem = (source: string, id: string) => {
+    if (itemLoaded(source, id)) {
+        return
+    }
     const checked = checkedItems(source)
     selectedItems.value = {
         ...selectedItems.value,
@@ -126,10 +217,14 @@ const toggleItem = (source: string, id: string) => {
     }
 }
 
-/** How many checkboxes are ticked; a checked whole source counts as one. */
-const selectionCount = computed(() =>
-    selectedWhole.value.length +
-    Object.values(selectedItems.value).reduce((sum, ids) => sum + ids.length, 0))
+/** How many checkboxes are ticked and still loadable; a checked whole source counts as one. */
+const selectionCount = computed(() => {
+    let count = selectedWhole.value.filter(source => !isReading(source)).length
+    for (const [source, ids] of Object.entries(selectedItems.value)) {
+        count += ids.filter(id => !itemLoaded(source, id)).length
+    }
+    return count
+})
 
 // ---- statuses -----------------------------------------------------------
 
@@ -225,14 +320,15 @@ const refresh = async () => {
             continue
         }
         const known = new Set(itemsFor(detection).map(item => item.id))
-        const fresh = ids.filter(id => known.has(id))
+        // an item the attachment now lists is loaded and no longer pickable
+        const fresh = ids.filter(id => known.has(id) && !itemLoaded(detection.source, id))
         if (fresh.length > 0) {
             kept[detection.source] = fresh
         }
     }
     selectedItems.value = kept
     selectedWhole.value = selectedWhole.value.filter(source =>
-        detections.value.some(d => d.source === source && attachableWhole(d)))
+        detections.value.some(d => d.source === source && attachableWhole(d)) && !isReading(source))
 }
 
 const attach = async (sources: string[], items?: Record<string, string[]>) => {
@@ -268,13 +364,20 @@ const attach = async (sources: string[], items?: Record<string, string[]>) => {
 
     const attached = results.filter(r => r.attached && !r.error)
 
+    // picking new items of an attached source is the common mistake: the
+    // backend answers "already attached", and the fix is to stop first
+    const alreadyAttached = failed.some(r => (r.error || "").includes("already attached"))
+
     if (attached.length > 0) {
-        notice.value = `Loading ${asked} item(s) into the buffer. Close this window to browse the logs.`
+        notice.value = `Loading ${asked} item(s) into the buffer. Close this window to browse the logs.` +
+            (alreadyAttached ? " Stop the source first to change its files." : "")
         // the whole point of picking sources is seeing their logs, so start
         // receiving instead of leaving the table paused
         if (store.receiveStatus !== "following") {
             await store.changeReceiveStatus("following")
         }
+    } else if (alreadyAttached) {
+        notice.value = "Stop the source first to change its files."
     }
 }
 
@@ -285,11 +388,11 @@ const attachSelected = () => {
     const items: Record<string, string[]> = {}
 
     for (const detection of detections.value) {
-        const ids = checkedItems(detection.source)
+        const ids = checkedItems(detection.source).filter(id => !itemLoaded(detection.source, id))
         if (ids.length > 0) {
             sources.push(detection.source)
             items[detection.source] = ids
-        } else if (selectedWhole.value.includes(detection.source)) {
+        } else if (selectedWhole.value.includes(detection.source) && !isReading(detection.source)) {
             sources.push(detection.source)
         }
     }
@@ -366,6 +469,7 @@ onMounted(refresh)
                             <td>
                                 <input v-if="loadable(detection)" type="checkbox" :id="'source-' + detection.source"
                                     :checked="sourceChecked(detection)" :indeterminate.prop="sourceIndeterminate(detection)"
+                                    :disabled="sourceSelectionDisabled(detection)"
                                     @change="toggleSource(detection)" />
                             </td>
                             <td>
@@ -412,19 +516,23 @@ onMounted(refresh)
                             <td>
                                 <input type="checkbox" :id="'item-' + detection.source + '-' + item.id"
                                     :checked="itemChecked(detection.source, item.id)"
+                                    :disabled="itemLoaded(detection.source, item.id)"
                                     @change="toggleItem(detection.source, item.id)" />
                             </td>
                             <td class="item-cell">
                                 <div class="item-line">
                                     <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
-                                        :title="item.id">{{ item.label }}</label>
+                                        :title="itemTitle(item)">{{ item.label }}</label>
                                     <span v-if="item.kind === 'unit'" class="tag">service</span>
                                 </div>
-                                <div v-if="itemDir(item)" class="muted item-dir" :title="item.id">{{ itemDir(item) }}</div>
+                                <div v-if="itemMeta(item) || itemDir(item)" class="muted item-dir"
+                                    :title="itemTitle(item)">{{ itemDir(item) ? itemDir(item) + (itemMeta(item) ? ' · ' : '') : '' }}{{ itemMeta(item) }}</div>
                             </td>
                             <td></td>
                             <td></td>
-                            <td></td>
+                            <td>
+                                <span v-if="itemLoaded(detection.source, item.id)" class="reading">● reading</span>
+                            </td>
                             <td></td>
                         </tr>
                         </template>

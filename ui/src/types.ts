@@ -298,6 +298,15 @@ export type SourceItem = {
     kind: string, // "file" | "unit"
     /** the short name the panel shows */
     label: string,
+    /**
+     * Size in bytes and the file dates (unix millis); 0 or absent when
+     * unknown — units carry none. They let the picker show what loading
+     * means before it happens: a 4 GB log is a different choice than a 12 KB
+     * one.
+     */
+    size?: number,
+    created?: number,
+    modified?: number,
 }
 
 /**

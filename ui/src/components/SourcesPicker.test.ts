@@ -27,10 +27,11 @@ vi.mock("../api", () => ({
     client: api.client,
 }))
 
-const file = (path: string): SourceItem => ({
+const file = (path: string, meta: Partial<SourceItem> = {}): SourceItem => ({
     id: path,
     kind: "file",
     label: path.slice(path.lastIndexOf("/") + 1),
+    ...meta,
 })
 
 const unit = (name: string): SourceItem => ({
@@ -369,7 +370,8 @@ describe("SourcesPicker", () => {
     })
 
     it("attaches the selected sources and starts receiving", async () => {
-        // the refresh after attaching reports the new attachment
+        // the attachment already loaded access.log, so selecting the source
+        // picks up only the one file that is still unloadable
         api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
         api.client.sourcesAttach.mockResolvedValue(attachResponse([
             { source: "nginx", attached: attachment() },
@@ -382,8 +384,10 @@ describe("SourcesPicker", () => {
         await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
 
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
+            { nginx: ["/var/log/nginx/shop.access.log"] })
         expect(mainStore.changeReceiveStatus).toHaveBeenCalledWith("following")
-        expect(wrapper.text()).toContain("Loading 2 item(s) into the buffer")
+        expect(wrapper.text()).toContain("Loading 1 item(s) into the buffer")
         expect(wrapper.text()).toContain("reading, 12 lines")
     })
 
@@ -527,5 +531,130 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
+    })
+
+    it("shows size and age on file items, with exact dates in the tooltip", async () => {
+        const modified = Date.now() - 2 * 60 * 60 * 1000
+        api.client.sourcesList.mockResolvedValue(listResponse([
+            detection({
+                items: [file("/var/log/nginx/access.log", { size: 12.4 * 1024 * 1024, modified, created: modified })],
+            }),
+        ]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+
+        const row = itemRows(wrapper, "nginx")[0]
+        expect(row.text()).toContain("12.4 MB")
+        expect(row.text()).toContain("2h ago")
+
+        const title = row.find("label").attributes("title")!
+        expect(title).toContain("/var/log/nginx/access.log")
+        expect(title).toContain("size: 12.4 MB")
+        expect(title).toContain("modified:")
+        expect(title).toContain(new Date(modified).getFullYear().toString())
+    })
+
+    it("keeps unit items free of size and date noise", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "journald").find("button.chevron").trigger("click")
+        await flushPromises()
+
+        const row = itemRows(wrapper, "journald")[0]
+        expect(row.text()).not.toContain("ago")
+        expect(row.text()).not.toContain("MB")
+    })
+
+    it("locks loaded items with a reading badge and keeps them out of the count", async () => {
+        api.client.sourcesList.mockResolvedValue(
+            listResponse([detection()], [attachment({ items: ["/var/log/nginx/access.log"] })]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+
+        const [loaded, pickable] = itemRows(wrapper, "nginx")
+        const loadedBox = loaded.find("input[type='checkbox']").element as HTMLInputElement
+        expect(loadedBox.checked).toBe(true)
+        expect(loadedBox.disabled).toBe(true)
+        expect(loaded.text()).toContain("reading")
+
+        const pickableBox = pickable.find("input[type='checkbox']").element as HTMLInputElement
+        expect(pickableBox.checked).toBe(false)
+        expect(pickableBox.disabled).toBe(false)
+        expect(pickable.text()).not.toContain("reading")
+
+        // select-all ticks only what is still loadable
+        await rowCheckbox(wrapper, "nginx").trigger("change")
+        await flushPromises()
+        expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
+    })
+
+    it("marks every item loaded when the source was attached whole", async () => {
+        api.client.sourcesList.mockResolvedValue(
+            listResponse([detection()], [attachment({ items: [] })]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+
+        for (const row of itemRows(wrapper, "nginx")) {
+            const box = row.find("input[type='checkbox']").element as HTMLInputElement
+            expect(box.checked).toBe(true)
+            expect(box.disabled).toBe(true)
+            expect(row.text()).toContain("reading")
+        }
+        expect(buttonByText(wrapper, "Load logs (0)").attributes("disabled")).toBeDefined()
+    })
+
+    it("keeps the loaded state across a refresh, because attachments say so", async () => {
+        api.client.sourcesList.mockResolvedValue(
+            listResponse([detection()], [attachment({ items: ["/var/log/nginx/access.log"] })]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await buttonByText(wrapper, "Refresh").trigger("click")
+        await flushPromises()
+
+        const rows = itemRows(wrapper, "nginx")
+        expect((rows[0].find("input[type='checkbox']").element as HTMLInputElement).disabled).toBe(true)
+        expect(rows[0].text()).toContain("reading")
+        expect((rows[1].find("input[type='checkbox']").element as HTMLInputElement).disabled).toBe(false)
+    })
+
+    it("hints to stop the source first when it is already attached", async () => {
+        api.client.sourcesList.mockResolvedValue(
+            listResponse([detection()], [attachment({ items: ["/var/log/nginx/access.log"] })]))
+        api.client.sourcesAttach.mockResolvedValue({
+            status: 200,
+            headers: new Headers({ "content-type": "application/json" }),
+            json: {
+                results: [{ source: "nginx", error: 'source "nginx" is already attached' }],
+                attachments: [attachment({ items: ["/var/log/nginx/access.log"] })],
+            },
+        })
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
+        await flushPromises()
+        await itemRows(wrapper, "nginx")[1].find("input[type='checkbox']").trigger("change")
+        await buttonByText(wrapper, "Load logs").trigger("click")
+        await flushPromises()
+
+        expect(wrapper.text()).toContain("already attached")
+        expect(wrapper.text()).toContain("Stop the source first to change its files")
     })
 })
