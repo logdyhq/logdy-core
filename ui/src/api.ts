@@ -106,6 +106,21 @@ class httpClient {
         return this.sendPost(`docker/detach?password=${encodeURIComponent(password)}`, { container })
     }
 
+    // The native sources endpoints carry the same UI-password authentication
+    // as the docker ones and, like them, answer 503 when the process was not
+    // started in the mode that serves them (`logdy service`).
+    async sourcesList(password: string) {
+        return this.sendGet(`sources?password=${encodeURIComponent(password)}`)
+    }
+
+    async sourcesAttach(password: string, sources: string[]) {
+        return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`, { sources })
+    }
+
+    async sourcesDetach(password: string, source: string) {
+        return this.sendPost(`sources/detach?password=${encodeURIComponent(password)}`, { source })
+    }
+
 }
 
 

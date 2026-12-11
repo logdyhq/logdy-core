@@ -119,7 +119,7 @@ export const useMainStore = defineStore("main", () => {
     const status = ref<"connected" | "not connected">("not connected")
     const receiveStatus = ref<ReceiveStatus>(demoMode.value ? "following" : "paused")
     const anotherTab = ref<boolean>(false)
-    const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback" | "docker">("")
+    const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback" | "docker" | "sources">("")
     const password = ref<string>("")
     const stickedToBottom = ref<boolean>(false)
     const rows = ref<Row[]>([])

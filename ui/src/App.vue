@@ -15,6 +15,7 @@ import Confirm from "./components/ConfirmModal.vue"
 import FeedbackModal from "./components/FeedbackModal.vue"
 import Import from "./components/Import.vue"
 import DockerPicker from "./components/DockerPicker.vue"
+import SourcesPicker from "./components/SourcesPicker.vue"
 import DoubleLeft from "./components/icon/DoubleLeft.vue"
 import DoubleRight from "./components/icon/DoubleRight.vue"
 import Flag from "./components/icon/Flag.vue"
@@ -526,6 +527,7 @@ const updateSampleLine = () => {
     <ExportLogs v-if="store.modalShow == 'export-logs'" :rows="store.rows" :visible-rows="store.displayRows"
       :layout="(store.layout as Layout)" />
     <DockerPicker v-if="store.modalShow == 'docker'" />
+    <SourcesPicker v-if="store.modalShow == 'sources'" />
     <FeedbackModal v-if="store.modalShow == 'feedback'" />
   </Modal>
   <ContextMenu v-if="useContextMenuStore().display" />
