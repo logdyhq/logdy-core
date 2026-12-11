@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/logdyhq/logdy-core/models"
 
@@ -98,5 +99,39 @@ parse: {type: plain}
 	case m := <-ch:
 		t.Fatalf("the unpicked file was read: %q", m.Content)
 	default:
+	}
+}
+
+// Picked items load their existing content even when the descriptor follows
+// from EOF: "the files I select" means their lines, not just their future
+// ones (the source limits keep the history bounded).
+func TestAttachItemsLoadsExistingContent(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.log")
+	require.NoError(t, os.WriteFile(a, []byte("history line\n"), 0644))
+
+	d, err := ParseDescriptor([]byte(`
+source: custom
+detect: [{dir: ` + dir + `}]
+read:
+  type: tail
+  paths: ["` + a + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	reg := &Registry{byName: map[string]*Descriptor{"custom": d}, order: []string{"custom"}, overridden: map[string]string{}}
+	ch := make(chan models.Message, 4)
+	mgr := NewManager(ch, reg)
+	defer mgr.Close()
+
+	_, err = mgr.AttachItems("custom", []string{a})
+	require.NoError(t, err)
+
+	select {
+	case msg := <-ch:
+		assert.Equal(t, "history line", msg.Content)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the picked file's existing content was never loaded")
 	}
 }

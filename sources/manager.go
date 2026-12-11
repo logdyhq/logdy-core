@@ -54,9 +54,14 @@ type run struct {
 	// units restricts a journal read to the picked systemd units ("" = all)
 	units []string
 	// items are the loaded item ids; empty means the whole source
-	items   []string
-	started time.Time
-	lines   atomic.Uint64
+	items []string
+	// fullRead loads the existing content before following. Whole-source
+	// attach honours the descriptor; a picked item list always loads what is
+	// there (the source limits cap it) — "the files I select" means their
+	// lines, not just their future ones.
+	fullRead bool
+	started  time.Time
+	lines    atomic.Uint64
 
 	parser  LineParser
 	labeler *Labeler
@@ -139,7 +144,15 @@ func (m *Manager) AttachItems(source string, ids []string) (*AttachmentInfo, err
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &run{desc: d, cancel: cancel, paths: paths, units: units, items: ids, started: time.Now()}
+	r := &run{
+		desc:     d,
+		cancel:   cancel,
+		paths:    paths,
+		units:    units,
+		items:    ids,
+		fullRead: d.Read.FullRead || len(ids) > 0,
+		started:  time.Now(),
+	}
 
 	parser, perr := ParseWith(d.Parse)
 	if perr != nil {
@@ -317,7 +330,7 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 
 // tailLoop follows the source's files with the hardened tailer.
 func (r *run) tailLoop(ctx context.Context, m *Manager) {
-	opts := TailOptions{FullRead: r.desc.Read.FullRead}
+	opts := TailOptions{FullRead: r.fullRead}
 	err := TailFiles(ctx, r.paths, opts, func(line, path string) {
 		r.handleLine(m, lineEvent{raw: line, path: path})
 	})
@@ -333,7 +346,7 @@ func (r *run) tailLoop(ctx context.Context, m *Manager) {
 // touching this manager.
 func (r *run) journalLoop(ctx context.Context, m *Manager) {
 	args := []string{"-f", "-o", "json", "--no-pager", "-n"}
-	if r.desc.Read.FullRead {
+	if r.fullRead {
 		args = append(args, "all")
 	} else {
 		args = append(args, "0")
