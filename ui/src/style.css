@@ -113,17 +113,18 @@ button, .btn {
   font-size: 1em;
   font-weight: 500;
   font-family: inherit;
-  color: var(--color);
+  color: var(--font);
   background-color: var(--bg-btn);
   cursor: pointer;
-  transition: border-color 0.25s;
+  transition: border-color 0.25s, background-color 0.15s;
 
 }
 .btn-danger {
   background: var(--danger) !important;
 }
 button:hover, .btn:hover {
-  border-color: #646cff;
+  background-color: color-mix(in srgb, var(--hl-bg2) 40%, transparent);
+  border-color: transparent;
 }
 button:focus,
 button:focus-visible {

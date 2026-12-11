@@ -17,34 +17,104 @@ defineEmits<{
 <style lang="scss" scoped>
 .overlay {
     position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: black;
-    opacity: 0.5;
+    inset: 0;
+    background: rgba(10, 10, 11, 0.5);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
     z-index: 9999;
+    animation: overlay-in .15s ease-out;
 }
 
 .modal {
     position: fixed;
+    top: 7vh;
+    left: 50%;
+    transform: translateX(-50%);
     display: flex;
     flex-direction: column;
-    top: 40px;
-    left: 50%;
-    transform: translate(-50%, 0);
-    border: 3px solid rgba(255, 255, 255, 0.1);
-    border-radius: 4px;
-
-    width: 900px;
-    max-height: calc(100% - 100px);
-    overflow-y: scroll;
+    width: min(920px, calc(100vw - 40px));
+    max-height: calc(100vh - 96px);
+    overflow-y: auto;
     background: var(--hl-bg);
+    border: 1px solid var(--hl-bg3);
+    border-radius: 14px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, .45), 0 2px 10px rgba(0, 0, 0, .25);
+    padding: 26px 28px;
     z-index: 10000;
-    padding: 20px;
+    animation: modal-in .18s cubic-bezier(.2, .8, .3, 1);
 
     .close {
-        text-align: right;
+        position: absolute;
+        top: 16px;
+        right: 16px;
+
+        button {
+            padding: 4px 12px;
+            border: 1px solid transparent;
+            border-radius: 8px;
+            background: transparent;
+            color: var(--text-muted, #bbb);
+            font-size: 12px;
+            font-weight: 500;
+
+            &:hover {
+                background: var(--hl-bg2);
+                color: var(--font);
+                border-color: transparent;
+            }
+        }
+    }
+
+    // Shared content rhythm for every modal: heading, hint line, the action
+    // toolbar and form fields each component puts in its slot.
+    :deep(h2) {
+        margin: 0 0 4px;
+        font-size: 17px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+    }
+
+    :deep(.hint) {
+        margin: 0 0 14px;
+        color: var(--text-muted, #bbb);
+        font-size: 13px;
+        line-height: 1.5;
+    }
+
+    :deep(.toolbar) {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 16px;
+    }
+
+    :deep(input[type="text"]),
+    :deep(input[type="password"]),
+    :deep(input[type="number"]) {
+        border: 1px solid var(--hl-bg3);
+        border-radius: 8px;
+        background: var(--bg-btn);
+        color: var(--font);
+        padding: 6px 10px;
+        font-size: 13px;
+
+        &:focus {
+            outline: none;
+            border-color: var(--info, #4c9aff);
+        }
+    }
+}
+
+@keyframes modal-in {
+    from {
+        opacity: 0;
+        transform: translate(-50%, 10px) scale(.985);
+    }
+}
+
+@keyframes overlay-in {
+    from {
+        opacity: 0;
     }
 }
 </style>

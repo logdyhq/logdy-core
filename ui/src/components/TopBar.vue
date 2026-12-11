@@ -42,7 +42,7 @@ const clearTimeframe = () => {
 
 </script>
 <template>
-    <div style="display:relative; margin-right: 6px;">
+    <div class="timeframe">
         <button @click="datepickerVisible = true" class="timeframe-chip"
             :class="{ active: store.timeframeActive }" :title="store.timeframeActive
                 ? 'Showing logs in ' + store.datepickerLabel + ' — click to change'
@@ -67,15 +67,14 @@ const clearTimeframe = () => {
         </button>
         <button :disabled="store.receiveStatus.includes('following')" @click="store.changeReceiveStatus('following')"
             class="ctrl-btn" v-tooltip="'Resume incoming messages, starting with the latest (space)'">
-            <PlayNext width="19" height="19" />
+            <PlayNext width="17" height="17" />
         </button>
         <button :disabled="store.receiveStatus === 'paused'" @click="store.changeReceiveStatus('paused')"
             class="ctrl-btn" v-tooltip="'Pause incoming messages (space)'">
-            <Pause width="19" height="19" />
+            <Pause width="17" height="17" />
         </button>
-
+        <button @click="store.settingsDrawer = true" class="ctrl-btn" v-tooltip="'Settings'">
+            <Cog width="17" height="17" />
+        </button>
     </div>
-    <button @click="store.settingsDrawer = true" style="padding: 5px 8px">
-        <Cog />
-    </button>
 </template>

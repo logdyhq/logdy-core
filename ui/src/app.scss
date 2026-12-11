@@ -75,12 +75,17 @@
       flex-grow: 1;
       display: flex;
       align-items: center;
+      gap: 6px;
   
       .searchbar {
         font-family: 'Roboto mono', monospace;
         font-size: 12px;
-        padding: 5px;
+        padding: 6px 10px;
         width: 100%;
+        border: 1px solid var(--hl-bg);
+        border-radius: 8px;
+        background: transparent;
+        color: var(--font);
         -webkit-box-sizing: border-box;
         -moz-box-sizing: border-box;
         -o-box-sizing: border-box;
@@ -95,7 +100,8 @@
         align-items: center;
         gap: 6px;
         flex: 0 0 auto;
-        padding: 5px 9px;
+        height: 30px;
+        padding: 0 11px;
         font-size: 12px;
         font-weight: 600;
         border-radius: 999px;
@@ -141,24 +147,27 @@
         }
       }
 
+      // The help link and the clear button are icon buttons of the same size,
+      // so the whole search row shares one rhythm.
       .searchbar-docs {
         display: flex;
         align-items: center;
         justify-content: center;
         flex: 0 0 auto;
-        width: 18px;
-        height: 18px;
-        margin-right: 4px;
-        border: 1px solid #777;
+        width: 22px;
+        height: 22px;
+        margin: 0 4px;
+        border: 1px solid var(--hl-bg3);
         border-radius: 50%;
-        color: #ccc;
+        color: var(--text-muted, #ccc);
         font-size: 11px;
         font-weight: bold;
         text-decoration: none;
 
         &:hover {
-          border-color: #fff;
-          color: #fff;
+          background: var(--hl-bg2);
+          border-color: var(--hl-bg3);
+          color: var(--font);
           text-decoration: none;
         }
       }
@@ -177,31 +186,72 @@
       }
       
       .clear{
-        margin-left:0px;
-        padding: 5px 7px;
-        border-top-left-radius: 0;
-        background: rgba(255,255,255, .1) !important;
-        border-bottom-left-radius: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        margin-left: 0;
+        padding: 0;
+        border-radius: 50%;
+        border: 1px solid transparent;
+        background: transparent !important;
+        color: var(--text-muted, #ccc);
+
+        &:hover {
+          background: var(--hl-bg2) !important;
+          color: var(--font);
+        }
       }
     }
   
     .end {
       display: flex;
       align-items: center;
-      margin: 0 0px 0 10px;
+      gap: 8px;
+      margin: 0 0 0 10px;
 
+      .timeframe {
+        display: flex;
+        align-items: center;
+      }
+
+      // One segmented control: docker, sources, play, pause and settings share
+      // a pill with equal segments, so the icons line up whatever they draw.
       .ctrls {
-        margin-right: 5px;
+        display: flex;
+        align-items: center;
+        border-radius: 8px;
+        overflow: hidden;
+
         .ctrl-btn{
-          padding: 3px 8px;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          height: 30px;
+          min-width: 34px;
+          padding: 0 8px;
           border-radius: 0;
+          border-left: 1px solid var(--hl-bg);
+          color: var(--text-muted, #ccc);
+          background: var(--bg-btn);
+
           &:first-child{
             border-top-left-radius: 8px;
             border-bottom-left-radius: 8px;
+            border-left: none;
           }
           &:last-child{
             border-top-right-radius: 8px;
             border-bottom-right-radius: 8px;
+          }
+          &:hover:not(:disabled){
+            background: var(--hl-bg2);
+            border-color: transparent;
+            color: var(--font);
+          }
+          &:disabled{
+            opacity: .45;
           }
         }
       }
@@ -409,10 +459,11 @@
   }
   
   .btn-sm {
-    padding: 4px 6px;
-    margin-right: 4px;
-    border-radius: 4px;
+    padding: 5px 9px;
+    margin-right: 6px;
+    border-radius: 6px;
     font-size: 12px;
+    line-height: 1.3;
   }
 
   .kdb, kbd {
