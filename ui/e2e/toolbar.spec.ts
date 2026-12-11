@@ -231,8 +231,16 @@ test.describe("wheel scrolling", () => {
         expect(await scrollTop(page)).toBe(settled)
     })
 
-    test("adding a column keeps the facets panel", async ({ page }) => {
+    test("adding a column keeps the facets panel and saves to the process", async ({ page }) => {
         await openDemo(page)
+
+        // the layout change must reach the process: the facet index is built
+        // server-side, so a browser-only layout can never grow a facet
+        const saves: string[] = []
+        await page.route("**/api/config/save", async (route) => {
+            saves.push(route.request().postData() || "")
+            await route.fulfill({ status: 200, contentType: "application/json", body: '{"location":"test"}' })
+        })
 
         // facets are up before the change
         await expect(page.locator(".facet-title", { hasText: "method" })).toBeVisible()
@@ -248,6 +256,10 @@ test.describe("wheel scrolling", () => {
         // come back instead of showing the empty state
         await expect(page.locator(".nofacets")).toHaveCount(0)
         await expect(page.locator(".facet-title", { hasText: "method" })).toBeVisible()
+
+        // and the new layout was saved to the process, not only to the browser
+        expect(saves.length).toBeGreaterThan(0)
+        expect(saves[saves.length - 1]).toContain("columns")
     })
 
     test("a sustained wheel at the edge flies through history", async ({ page }) => {

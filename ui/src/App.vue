@@ -100,6 +100,18 @@ const loadColumnsFromLayout = () => {
   columns.value = store.layout.columns.filter(col => !col.hidden)
 }
 
+// Every layout change goes to the process as well as to localStorage: the
+// server's loader hot-reloads logdy.config.json (an mtime check) and the
+// facet index rebuilds from it. Without the server copy a column marked
+// faceted never becomes a facet — the ingest-side index never hears of it —
+// and other browsers see a stale layout.
+const persistLayout = () => {
+  storageLayout.update('main', store.layout as Layout)
+  void client.configSave(JSON.stringify((store.layout as Layout).toObj(), null, '\t')).catch(() => {
+    // demo mode or a server that cannot write: the local copy still holds
+  })
+}
+
 const addRawColumn = () => {
   columnEdited({
     name: "raw",
@@ -123,26 +135,26 @@ const columnEdited = (col: Column) => {
   } else {
     store.layout.update(col)
   }
-  storageLayout.update('main', store.layout as Layout)
+  persistLayout()
   void render()
 }
 
 const layoutLoaded = (lt: Layout) => {
   store.layout = lt
-  storageLayout.update('main', store.layout as Layout)
+  persistLayout()
   void render()
 }
 
 const columnRemoved = (colId: string) => {
   store.layout.removeColumn(colId)
-  storageLayout.update('main', store.layout as Layout)
+  persistLayout()
   void render()
 }
 
 const settingsUpdate = (settings: Settings) => {
   store.layout.settings = settings
   store.layout.processMiddlewareHandlers()
-  storageLayout.update('main', store.layout as Layout)
+  persistLayout()
   void render()
 }
 
