@@ -1,1 +1,17 @@
+# Keep the build context to what `go build` needs. Without this the whole
+# checkout — .git included — is uploaded to the builder on every image build,
+# which is what makes a release's image build take ten minutes or more.
+.git
+.github
+.gitignore
+bin
+node_modules
+ui/node_modules
+ui/dist
+ui/test-results
+ui/playwright-report
+tests
+docs
+*.log
+.DS_Store
 ./Dockerfile
