@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -136,6 +137,19 @@ func (m *Manager) AttachItems(source string, ids []string) (*AttachmentInfo, err
 		}
 	}
 
+	if d.Read.Type == ReadTail && len(ids) > 0 {
+		// a picked item comes from the listing, so it must exist: tailing a
+		// typo would silently read nothing forever
+		missing := []string{}
+		for _, p := range paths {
+			if _, err := os.Stat(p); err != nil {
+				missing = append(missing, p)
+			}
+		}
+		if len(missing) > 0 {
+			return nil, fmt.Errorf("source %q: no such file: %s", source, strings.Join(missing, ", "))
+		}
+	}
 	if d.Read.Type == ReadTail && len(paths) == 0 {
 		return nil, fmt.Errorf("source %q resolved no log paths (check permissions or override the descriptor)", source)
 	}

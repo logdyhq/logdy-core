@@ -141,3 +141,29 @@ parse: {type: plain}
 		t.Fatal("the picked file's existing content was never loaded")
 	}
 }
+
+// Picking a file that is not there fails loudly: tailing a typo would
+// silently read nothing forever.
+func TestAttachItemsRejectsMissingFiles(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.log")
+	require.NoError(t, os.WriteFile(a, []byte("x\n"), 0644))
+
+	d, err := ParseDescriptor([]byte(`
+source: custom
+detect: [{dir: ` + dir + `}]
+read:
+  type: tail
+  paths: ["` + a + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	reg := &Registry{byName: map[string]*Descriptor{"custom": d}, order: []string{"custom"}, overridden: map[string]string{}}
+	mgr := NewManager(make(chan models.Message, 4), reg)
+	defer mgr.Close()
+
+	_, err = mgr.AttachItems("custom", []string{filepath.Join(dir, "missing.log")})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no such file")
+}
