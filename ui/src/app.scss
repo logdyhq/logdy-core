@@ -343,7 +343,15 @@
   
     .right-col {
       padding-left: 5px;
-      overflow: scroll;
+      overflow-y: auto;
+      // No scrollbar: the table is a window over the buffer, and a thumb that
+      // only represents the loaded rows lies about where you are. Wheel,
+      // PgUp/PgDn, the edge flights and the window-range line replace it.
+      scrollbar-width: none;
+
+      &::-webkit-scrollbar {
+        display: none;
+      }
       // The browser's scroll anchoring moves the offset when the rows above the
       // viewport change, which a virtual list does on purpose: it fights the
       // windowing and can drag the table to the end after a single tick.
@@ -476,6 +484,13 @@
     border-radius: 6px;
     font-size: 12px;
     line-height: 1.3;
+  }
+
+  .window-range {
+    margin-top: 4px;
+    font-size: 11.5px;
+    color: var(--text-muted, #bbb);
+    font-variant-numeric: tabular-nums;
   }
 
   .kdb, kbd {

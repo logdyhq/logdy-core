@@ -1204,6 +1204,25 @@ export const useMainStore = defineStore("main", () => {
      * What the read cost, in the terms the user cares about: how much was
      * examined and how long it took.
      */
+    /** Where the loaded window sits in time — the scrollbar's job, done
+     *  honestly: the bar only ever scrolled the loaded rows anyway. */
+    const windowRange = computed(() => {
+        const items = page.value?.items ?? []
+        if (items.length === 0) {
+            return ""
+        }
+        let min = items[0].ts
+        let max = items[0].ts
+        for (const it of items) {
+            if (it.ts < min) min = it.ts
+            if (it.ts > max) max = it.ts
+        }
+        const clock = (ms: number) => new Date(ms).toLocaleString(undefined, {
+            month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
+        })
+        return `${clock(min)} – ${clock(max)}`
+    })
+
     const scanLabel = computed(() => {
         const scanned = page.value?.scanned ?? 0
         const elapsed = page.value?.elapsedMs ?? 0
@@ -1329,6 +1348,7 @@ export const useMainStore = defineStore("main", () => {
         newerAvailable,
         hasOlder,
         scanLabel,
+        windowRange,
         markNewData,
         following,
         facetSelectionSignature,

@@ -231,6 +231,22 @@ test.describe("wheel scrolling", () => {
         expect(await scrollTop(page)).toBe(settled)
     })
 
+    test("a sustained wheel at the edge flies through history", async ({ page }) => {
+        await openDemo(page)
+
+        const before = await rowCount(page)
+
+        // a held gesture: wheel events keep landing while pages load, so the
+        // flight keeps turning pages — a single flick still loads one page
+        // (the test above), but keeping the wheel going never stops
+        for (let i = 0; i < 6; i++) {
+            await wheelAt(page, 10_000)
+        }
+
+        await expect.poll(async () => rowCount(page), { timeout: 15_000 })
+            .toBeGreaterThan(before + 1000)
+    })
+
     test("a small tick after a jump into the middle moves only a little", async ({ page }) => {
         // the browser's scroll anchoring used to drag the table to the end here,
         // because the virtual list changes the rows above the viewport

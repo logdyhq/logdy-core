@@ -305,7 +305,25 @@ onMounted(async () => {
   // A wheel against the edge of the loaded window does not move the scroll, so it
   // fires no scroll event: without this the window would stop at its first page
   // and reaching further up (or down) would feel broken.
+  //
+  // Keeping the wheel moving against the edge flies through history (lnav
+  // style): pages keep turning while the wheel is still going, and a single
+  // flick still loads exactly one page. Each wheel event bumps wheelTick; a
+  // flight continues only when a newer tick arrived while the page loaded.
+  let wheelTick = 0
+  const flyPage = async (direction: "older" | "newer") => {
+    const startedTick = wheelTick
+    const shift = direction === "older" ? await store.loadOlder() : await store.loadNewer()
+    applyShift(shift)
+
+    if (shift && wheelTick > startedTick) {
+      await flyPage(direction)
+    }
+  }
+
   table.value?.addEventListener("wheel", (event: WheelEvent) => {
+    wheelTick++
+
     const el = table.value
     if (!el || store.loading) {
       return
@@ -316,9 +334,9 @@ onMounted(async () => {
     const desc = store.layout.settings.entriesOrder === "desc"
 
     if (atTop && event.deltaY < 0) {
-      void (desc ? store.loadNewer() : store.loadOlder()).then(applyShift)
+      void flyPage(desc ? "newer" : "older")
     } else if (atBottom && event.deltaY > 0) {
-      void (desc ? store.loadOlder() : store.loadNewer()).then(applyShift)
+      void flyPage(desc ? "older" : "newer")
     }
   }, { passive: true })
 
@@ -608,6 +626,7 @@ const updateSampleLine = () => {
           <template v-if="!leftColHidden">
             <div class="counter">
               <span class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
+              <div class="window-range" v-if="store.windowRange" :title="'The time range of the loaded window'">{{ store.windowRange }}</div>
               <br />
               <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
                 messages</button>
