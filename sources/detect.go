@@ -56,6 +56,10 @@ func Detect(d *Descriptor) Detection {
 		Description: d.Description,
 		Tier:        d.Tier,
 		ReadType:    string(d.Read.Type),
+		// Never null on the wire: consumers (the sources panel) index into
+		// these directly, and `hits: null` breaks naive clients.
+		Hits:       []Hit{},
+		Candidates: []string{},
 	}
 
 	// A push source is a listener: always available, nothing to probe.
@@ -110,7 +114,7 @@ func Detect(d *Descriptor) Detection {
 	}
 
 	if det.Matched {
-		det.Candidates = Resolve(d)
+		det.Candidates = append(det.Candidates, Resolve(d)...)
 		// Static read.paths join the report: the UI shows what will be read,
 		// resolved and static paths alike.
 		seen := map[string]bool{}

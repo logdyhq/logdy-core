@@ -233,13 +233,13 @@ onMounted(refresh)
                         <div class="hint-inline" v-if="detection.hint">{{ detection.hint }}</div>
                     </td>
                     <td>
-                        <template v-if="detection.candidates.length > 0">
+                        <template v-if="(detection.candidates?.length || 0) > 0">
                             <button class="link" @click="togglePaths(detection.source)">
-                                {{ detection.candidates.length }} file(s) {{ expanded.includes(detection.source) ? '▾' :
+                                {{ detection.candidates?.length }} file(s) {{ expanded.includes(detection.source) ? '▾' :
                                     '▸' }}
                             </button>
                             <ul class="paths" v-if="expanded.includes(detection.source)">
-                                <li v-for="path in detection.candidates" :key="path">{{ path }}</li>
+                                <li v-for="path in (detection.candidates || [])" :key="path">{{ path }}</li>
                             </ul>
                         </template>
                         <span class="muted" v-else>–</span>
