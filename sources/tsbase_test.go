@@ -17,10 +17,10 @@ func TestTsBaseBootConvertsUptimeToWallClock(t *testing.T) {
 	defer func() { readBootClock = orig }()
 
 	parser, err := ParseWith(ParseSpec{
-		Type:     ParseRegex,
-		Pattern:  `^\[\s*(?P<ts>[\d.]+)\]\s*(?P<message>.*)$`,
-		TsField:  "ts",
-		TsBase:   "boot",
+		Type:    ParseRegex,
+		Pattern: `^\[\s*(?P<ts>[\d.]+)\]\s*(?P<message>.*)$`,
+		TsField: "ts",
+		TsBase:  "boot",
 	})
 	require.NoError(t, err)
 

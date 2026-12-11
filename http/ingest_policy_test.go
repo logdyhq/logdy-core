@@ -12,11 +12,11 @@ import (
 
 func labeled(ts int64, source string) Message {
 	return Message{
-		Id:    "id",
+		Id:      "id",
 		Content: "line",
-		Mtype: MessageTypeStdout,
-		Ts:    ts,
-		Origin: &MessageOrigin{Source: source},
+		Mtype:   MessageTypeStdout,
+		Ts:      ts,
+		Origin:  &MessageOrigin{Source: source},
 	}
 }
 
