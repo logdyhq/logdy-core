@@ -9,12 +9,14 @@ LABEL org.opencontainers.image.source="https://github.com/logdyhq/logdy-core"
 WORKDIR /go/src/logdy-core/
 COPY ./ /go/src/logdy-core/
 
+# One build, with the module and build caches mounted. This used to be
+# `go build -x -v && go install -x -v && go clean -v`: three compilations per
+# platform under QEMU, and `go clean` throwing the cache away at the end, which is
+# what made a release's multi-arch image build hang for tens of minutes.
 RUN \
   --mount=type=cache,mode=0755,target=/root/.cache/go-build/ \
   --mount=type=cache,mode=0755,target=/go/pkg/mod/cache/ \
-  go build -x -v -o /go/bin/logdy-core \
-  && go install -x -v \
-  && go clean -v
+  go build -trimpath -o /go/bin/logdy-core .
 
 FROM alpine:latest
 
