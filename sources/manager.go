@@ -93,7 +93,7 @@ func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
 	}
 	for _, p := range d.Read.Paths {
 		p = expandPath(p)
-		if p != "" && !seen[p] {
+		if p != "" && !strings.Contains(p, "${") && !seen[p] {
 			seen[p] = true
 			paths = append(paths, p)
 		}

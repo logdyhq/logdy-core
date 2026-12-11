@@ -119,7 +119,7 @@ func Detect(d *Descriptor) Detection {
 		}
 		for _, p := range d.Read.Paths {
 			p = expandPath(p)
-			if p != "" && !seen[p] {
+			if p != "" && !strings.Contains(p, "${") && !seen[p] {
 				det.Candidates = append(det.Candidates, p)
 			}
 		}
@@ -188,8 +188,11 @@ func Resolve(d *Descriptor) []string {
 	var out []string
 	seen := map[string]bool{}
 	add := func(p string) {
+		// Normalize first (quotes, punctuation, non-path values), then
+		// expand: a ${VAR} the environment resolves is a real path; one it
+		// does not is dropped rather than half-expanded.
 		p = expandPath(normalizeLogPath(p))
-		if p == "" || seen[p] {
+		if p == "" || strings.Contains(p, "${") || seen[p] {
 			return
 		}
 		seen[p] = true
@@ -272,7 +275,8 @@ func stripCommentLines(text string) string {
 // normalizeLogPath cleans a path captured from a config dump: quotes and
 // trailing punctuation stripped, and non-path values skipped — pipe programs
 // (`|/usr/bin/rotatelogs …`), syslog targets and nginx's `access_log off;`
-// are not files to tail.
+// are not files to tail. Environment expansion happens separately (see
+// expandPath): ${APACHE_LOG_DIR}/access.log is a valid path to expand.
 func normalizeLogPath(p string) string {
 	p = strings.TrimSpace(p)
 	p = strings.Trim(p, `"'`)
@@ -283,11 +287,6 @@ func normalizeLogPath(p string) string {
 	}
 	if p == "off" {
 		// nginx: `access_log off;` disables logging, it names no file.
-		return ""
-	}
-	if strings.Contains(p, "${") {
-		// An environment variable that did not resolve (see expandPath): a
-		// half-expanded path is worse than no path.
 		return ""
 	}
 	return p

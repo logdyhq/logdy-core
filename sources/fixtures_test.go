@@ -5,10 +5,6 @@ package sources
 // real Debian/Ubuntu and RHEL syntax — the point is to prove the shipped
 // descriptors work against genuine-looking configs, not against synthetic
 // inputs tailored to the templates.
-//
-// Where the shipped code behaves other than expected, the test asserts the
-// CURRENT behaviour and marks it "KNOWN BUG (reported)" — the findings are
-// reported upstream instead of fixed here.
 
 import (
 	"io/fs"
@@ -136,23 +132,19 @@ func TestFixtureResolveNginx(t *testing.T) {
 	got := Resolve(d)
 	assert.Equal(t, []string{
 		"/var/log/nginx/access.log",
-		// KNOWN BUG (reported): commented directives are not skipped — the
-		// resolve template matches inside `#access_log …` lines because the
-		// regexp is not anchored and knows no comment syntax.
-		"/var/log/nginx/commented.log",
 		"/var/log/nginx/shop.access.log",
-		// KNOWN BUG (reported): `access_log off;` is an nginx directive, not a
-		// file, but `off` is captured as a candidate path.
-		"off",
-		// KNOWN BUG (reported): the optional [<format>] segment swallows the
-		// NEXT line's `access_log` keyword when a directive has no format
-		// name, so /var/log/nginx/api.json.log is never extracted.
+		// Both api vhost lines resolve: the optional [<format>] segment no
+		// longer swallows the next line's keyword when a directive has no
+		// format name.
 		"/var/log/nginx/api.access.log",
+		"/var/log/nginx/api.json.log",
 	}, got)
 
-	// The pipe target and the syslog target are correctly skipped:
-	// "|/usr/bin/rotatelogs …" and "syslog:server=…" produce no candidates.
+	// The commented directive produces nothing, `access_log off;` names no
+	// file, and pipe / syslog targets are never tail candidates.
 	for _, p := range got {
+		assert.NotContains(t, p, "commented")
+		assert.NotEqual(t, "off", p)
 		assert.NotContains(t, p, "rotatelogs")
 		assert.NotContains(t, p, "syslog")
 	}
@@ -167,20 +159,31 @@ func TestFixtureResolveApache(t *testing.T) {
 		{"/etc/httpd/conf/httpd.conf", filepath.Join(td, "apache", "none", "httpd.conf")},
 	})
 
+	// With APACHE_LOG_DIR set (as envvars sets it on Debian), the config
+	// chain resolves across every glob: main config AND vhosts AND conf.d.
+	t.Setenv("APACHE_LOG_DIR", "/var/log/apache2")
+
 	got := Resolve(d)
-	// KNOWN BUG (reported): Resolve replaces its accumulated output on every
-	// configs step, so only the LAST config glob feeds the parse step. The
-	// Debian-layout directives below are read but never extracted:
-	//   /var/log/apache2/access.log                (apache2.conf)
-	//   ${APACHE_LOG_DIR}/shop.access.log          (sites-enabled/shop.conf)
-	//   ${APACHE_LOG_DIR}/api.access.log           (sites-enabled/api.conf)
-	// (the piped CustomLog in shop.conf would be skipped correctly).
 	assert.Equal(t, []string{
+		"/var/log/apache2/access.log",
+		// sites-enabled globs resolve alphabetically (api.conf, shop.conf).
+		"/var/log/apache2/api.access.log",
+		"/var/log/apache2/shop.access.log",
 		"/var/log/httpd/app.access.log",
 	}, got)
 
 	for _, p := range got {
 		assert.NotContains(t, p, "rotatelogs", "piped CustomLog must never become a candidate")
+	}
+
+	// Without the variable, a ${VAR} path is dropped — never half-expanded
+	// into an invented path like /access.log.
+	os.Unsetenv("APACHE_LOG_DIR")
+	gotNoEnv := Resolve(d)
+	assert.Equal(t, []string{"/var/log/httpd/app.access.log"}, gotNoEnv)
+	for _, p := range gotNoEnv {
+		assert.NotContains(t, p, "${")
+		assert.False(t, strings.HasPrefix(p, "/access.log"), "unresolved variables must not invent root paths")
 	}
 }
 
@@ -194,7 +197,8 @@ func TestFixtureResolveMongodb(t *testing.T) {
 	got := Resolve(d)
 	assert.Equal(t, []string{
 		// systemLog.path extracted from the YAML config; the `path: <path>`
-		// template correctly ignores dbPath and timeZoneInfo keys.
+		// template correctly ignores dbPath and timeZoneInfo keys and the
+		// commented-out engine block.
 		"/var/log/mongodb/mongod.log",
 		// the descriptor's `files:` fallback glob, pointed at the fixture.
 		filepath.Join(td, "mongodb", "mongod.log"),
@@ -215,45 +219,57 @@ func TestFixtureResolveMysql(t *testing.T) {
 
 	got := Resolve(d)
 	assert.Equal(t, []string{
-		// Only the LAST configs glob (rhel/my.cnf.d) feeds the parse step:
-		//   KNOWN BUG (reported): `log_error = /var/log/mysql/error.log` from
-		//   the Debian my.cnf is read but never extracted (configs overwrite).
-		// The underscore spelling inside the last file is extracted …
+		// The whole my.cnf chain feeds the parse steps: the Debian spelling
+		// from my.cnf …
+		"/var/log/mysql/error.log",
+		// … and both spellings from the RHEL fragment (the hyphen variant
+		// via the dedicated `log-error = <path>` step).
 		"/var/log/mysql/zz.log",
-		// … and the `files:` fallback globs add the fixture logs.
+		"/var/log/mysql/zz-hyphen.log",
+		// … then the `files:` fallback globs add the fixture logs.
 		filepath.Join(td, "mysql", "error.log"),
 		filepath.Join(td, "mysql", "mysqld.log"),
 	}, got)
 
-	// KNOWN BUG (reported): the RHEL hyphen spelling `log-error=` is not
-	// matched by the template `log_error = <path>` — assert it is missing.
-	assert.NotContains(t, got, "/var/log/mysql/zz-hyphen.log")
+	// Keys that merely contain the words are not log paths.
+	for _, p := range got {
+		assert.NotContains(t, p, "slow_query")
+		assert.NotContains(t, p, "pid-file")
+	}
 }
 
 func TestFixtureResolvePhpFpm(t *testing.T) {
 	td := testdataDir(t)
 	d := rewriteDescriptor(t, "php-fpm", [][2]string{
+		{"/etc/php/*/fpm/php-fpm.conf", filepath.Join(td, "php-fpm", "debian", "php-fpm.conf")},
+		{"/etc/php-fpm.conf", filepath.Join(td, "php-fpm", "none", "php-fpm.conf")},
 		{"/etc/php/*/fpm/pool.d/*.conf", filepath.Join(td, "php-fpm", "debian", "pool.d", "*.conf")},
 		{"/etc/php-fpm.d/*.conf", filepath.Join(td, "php-fpm", "rhel", "*.conf")},
 	})
 
 	got := Resolve(d)
-	// KNOWN BUG (reported): each parse step only sees the output of the LAST
-	// configs step of its pair (the RHEL glob), so the Debian pool file is
-	// never extracted:
-	//   php_admin_value[error_log] = /var/log/php8.2-fpm.log
-	//   access.log = /var/log/php8.2-fpm.access.log
-	//   slowlog = /var/log/php8.2-fpm.slow.log
 	assert.Equal(t, []string{
+		// Global config (Debian php-fpm.conf) and the RHEL pool both spell
+		// the directive `error_log =` …
+		"/var/log/php8.2-fpm.log",
 		"/var/log/php-fpm/error.log",
+		// … the pools' access/slow logs follow, Debian and RHEL alike …
+		"/var/log/php8.2-fpm.access.log",
 		"/var/log/php-fpm/www.access.log",
+		"/var/log/php8.2-fpm.slow.log",
 		"/var/log/php-fpm/www.slow.log",
 	}, got)
 
-	// KNOWN BUG (reported): even when a pool file IS parsed, the bracketed
-	// `php_admin_value[error_log]` syntax is not matched by the template
-	// `error_log = <path>`.
-	assert.NotContains(t, got, "/var/log/php8.2-fpm.log")
+	// The bracketed php_admin_value[error_log] spelling (Debian pool) names
+	// the same file as the global error_log, so it is deduplicated — but it
+	// must be understood: assert the file is present exactly once.
+	count := 0
+	for _, p := range got {
+		if p == "/var/log/php8.2-fpm.log" {
+			count++
+		}
+	}
+	assert.Equal(t, 1, count, "php_admin_value[error_log] resolves and deduplicates")
 }
 
 func TestFixtureResolveSupervisord(t *testing.T) {
@@ -264,13 +280,12 @@ func TestFixtureResolveSupervisord(t *testing.T) {
 	})
 
 	got := Resolve(d)
-	// KNOWN BUG (reported): only the last configs glob (conf.d) feeds the
-	// parse steps — the [program:myapp] log files from the main
-	// supervisord.conf are read but never extracted:
-	//   /var/log/supervisor/myapp-stdout.log
-	//   /var/log/supervisor/myapp-stderr.log
+	// Both the main supervisord.conf [program:myapp] block and the conf.d
+	// [program:worker] block are extracted.
 	assert.Equal(t, []string{
+		"/var/log/supervisor/myapp-stdout.log",
 		"/var/log/supervisor/worker-stdout.log",
+		"/var/log/supervisor/myapp-stderr.log",
 		"/var/log/supervisor/worker-stderr.log",
 	}, got)
 
@@ -348,11 +363,9 @@ func TestFixtureParseApacheAccess(t *testing.T) {
 	assert.Equal(t, "401", pl.Fields["status"])
 	assert.Equal(t, "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", pl.Fields["http_user_agent"])
 
-	// KNOWN BUG (reported): apache.yaml sets `ts_field: time_local` without a
-	// ts_format, which bypasses the clf parser's built-in time_local handling
-	// ("02/Jan/2006:15:04:05 -0700"); the auto-detector cannot parse
-	// "11/Dec/2026:10:05:00 +0000" → the record carries no timestamp.
-	assert.False(t, pl.TsOK, "apache lines lose their timestamp to the ts_field/ts_format mismatch")
+	// ts_field time_local with its ts_format parses the CLF timestamp.
+	require.True(t, pl.TsOK, "apache lines keep their timestamp")
+	assert.True(t, pl.Ts.Equal(time.Date(2026, 12, 11, 10, 5, 0, 0, time.UTC)))
 
 	labs := NewLabeler(d.Map).Labels(pl.Fields)
 	assert.Equal(t, "apache", labs.Source)
@@ -378,20 +391,18 @@ func TestFixtureParseMongodb(t *testing.T) {
 	require.True(t, pl.TsOK, "t.$date must parse")
 	assert.True(t, pl.Ts.Equal(time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)))
 
-	// KNOWN BUG (reported): mapLevel lowercases the field value before the
-	// rule lookup, but the shipped mongodb map uses mongod's real uppercase
-	// severity keys (D/I/W/E/F) — no rule ever matches and every record
-	// falls through to the default "info".
+	// mongod's uppercase severity keys (D/I/W/E/F) map to levels — the rule
+	// keys fold to lowercase, so the config's spelling matches.
 	labs := NewLabeler(d.Map).Labels(pl.Fields)
 	assert.Equal(t, "mongodb", labs.Source)
 	assert.Equal(t, "listener", labs.Service)
-	assert.Equal(t, "info", labs.Level, "s=E should map to error, but uppercase rule keys never match")
+	assert.Equal(t, "error", labs.Level, "s=E → error")
 
 	labs2 := NewLabeler(d.Map).Labels(parseFixtureLine(t, d, lines[1]).Fields)
-	assert.Equal(t, "info", labs2.Level, "s=I → info (correct only by coincidence of the default)")
+	assert.Equal(t, "info", labs2.Level, "s=I → info")
 
 	labs3 := NewLabeler(d.Map).Labels(parseFixtureLine(t, d, lines[2]).Fields)
-	assert.Equal(t, "info", labs3.Level, "s=W should map to warning, but uppercase rule keys never match")
+	assert.Equal(t, "warning", labs3.Level, "s=W → warning")
 }
 
 func TestFixtureParseK8sCRI(t *testing.T) {
@@ -417,9 +428,8 @@ func TestFixtureParseK8sCRI(t *testing.T) {
 	labs := NewLabeler(d.Map).Labels(fields)
 	assert.Equal(t, "k8s", labs.Source)
 	assert.Equal(t, "default/web-6d8f7c5b49-x2v9z/web", labs.Service)
-	// KNOWN BUG (reported): the map expects a {level} field but the CRI
-	// parser never produces one (the JSON body is not parsed), so the level
-	// label is always empty for k8s lines.
+	// By design: CRI lines carry no level, and the JSON body is not parsed
+	// for labels — the level label stays empty.
 	assert.Equal(t, "", labs.Level)
 
 	// stderr partial line: stream and partial still parse.
@@ -491,11 +501,17 @@ func TestFixtureParseRsyslogAuth(t *testing.T) {
 	assert.Equal(t, "notice", pl2.Fields["severity_text"])
 	assert.Equal(t, "notice", NewLabeler(d.Map).Labels(pl2.Fields).Level)
 
-	// KNOWN BUG (reported): rsyslog's default file format carries no <PRI>
-	// prefix and the syslog parser refuses such lines — the typical
-	// /var/log/auth.log line parses to nothing.
+	// rsyslog's default TraditionalFileFormat carries no <PRI> prefix — the
+	// typical on-disk /var/log/auth.log line parses just like the rest.
 	pl3 := parseFixtureLine(t, d, lines[2])
-	assert.Nil(t, pl3.Fields, "PRI-less syslog line is unparseable — labels would be empty")
+	require.NotNil(t, pl3.Fields, "PRI-less syslog lines parse")
+	assert.Equal(t, "systemd-logind", pl3.Fields["tag"])
+	assert.Equal(t, "712", pl3.Fields["pid"])
+	assert.Equal(t, "web01", pl3.Fields["hostname"])
+	assert.Equal(t, "New session 42 of user deploy.", pl3.Content)
+	require.True(t, pl3.TsOK)
+	assert.NotContains(t, pl3.Fields, "priority", "no PRI means no priority fields")
+	assert.Equal(t, "", NewLabeler(d.Map).Labels(pl3.Fields).Level, "no severity without PRI")
 }
 
 func TestFixtureParseFail2ban(t *testing.T) {
@@ -503,24 +519,29 @@ func TestFixtureParseFail2ban(t *testing.T) {
 	lines := fixtureLines(t, "fail2ban/fail2ban.log")
 	require.Len(t, lines, 2)
 
-	// <85> = syslog(5).notice(5)
-	pl := parseFixtureLine(t, d, lines[0])
-	require.NotNil(t, pl.Fields)
+	// The native fail2ban file format (its own timestamp, space before
+	// [pid]) is what /var/log/fail2ban.log carries by default.
+	pl := parseFixtureLine(t, d, lines[1])
+	require.NotNil(t, pl.Fields, "native fail2ban.log line parses")
+	assert.Equal(t, "2026-12-11 10:03:00,123", pl.Fields["ts"])
 	assert.Equal(t, "fail2ban.actions", pl.Fields["tag"])
 	assert.Equal(t, "1234", pl.Fields["pid"])
-	assert.Equal(t, "notice", pl.Fields["severity_text"])
-	assert.Equal(t, "[sshd] Ban 203.0.113.9", pl.Content)
+	assert.Equal(t, "NOTICE", pl.Fields["level"])
+	assert.Equal(t, "sshd", pl.Fields["jail"])
+	assert.Equal(t, "Unban 203.0.113.9", pl.Fields["message"])
+
+	require.True(t, pl.TsOK)
+	assert.True(t, pl.Ts.Equal(time.Date(2026, 12, 11, 10, 3, 0, 123000000, time.Local)))
 
 	labs := NewLabeler(d.Map).Labels(pl.Fields)
 	assert.Equal(t, "fail2ban", labs.Source)
-	assert.Equal(t, "fail2ban.actions", labs.Service)
-	assert.Equal(t, "notice", labs.Level)
+	assert.Equal(t, "sshd", labs.Service, "the jail is the service")
+	assert.Equal(t, "info", labs.Level, "NOTICE → info")
 
-	// KNOWN BUG (reported): fail2ban's native file format (its own
-	// timestamp, space before [pid]) is not syslog at all and parses to
-	// nothing, yet /var/log/fail2ban.log usually carries exactly this.
-	pl2 := parseFixtureLine(t, d, lines[1])
-	assert.Nil(t, pl2.Fields, "native fail2ban.log line is unparseable")
+	// A syslog-wrapped fail2ban line is not this descriptor's shape — when
+	// fail2ban logs through rsyslog, the rsyslog source covers it.
+	pl2 := parseFixtureLine(t, d, lines[0])
+	assert.Nil(t, pl2.Fields, "syslog-wrapped lines belong to the rsyslog source")
 }
 
 func TestFixtureParseLaravel(t *testing.T) {
@@ -565,6 +586,7 @@ func TestFixtureDetectNginx(t *testing.T) {
 	assert.Equal(t, "nginx", det.Source)
 	assert.True(t, det.Matched, "the fixture config probe and the cmd probe hit")
 	assert.True(t, det.Readable)
+	assert.Equal(t, "tail", det.ReadType)
 	assert.Len(t, det.Hits, 2)
 	assert.True(t, det.Hits[0].Found)
 	assert.True(t, det.Hits[0].Readable)
@@ -574,9 +596,8 @@ func TestFixtureDetectNginx(t *testing.T) {
 	// (deduplicated: /var/log/nginx/access.log appears in both).
 	assert.Equal(t, []string{
 		"/var/log/nginx/access.log",
-		"/var/log/nginx/commented.log", // KNOWN BUG (reported), see above
 		"/var/log/nginx/shop.access.log",
-		"off", // KNOWN BUG (reported), see above
 		"/var/log/nginx/api.access.log",
+		"/var/log/nginx/api.json.log",
 	}, det.Candidates)
 }
