@@ -1,0 +1,30 @@
+# supervisord program logs: stdout_logfile / stderr_logfile per [program:x]
+# section. The program name comes from the log file name when supervisord's
+# %(program_name)s is used in the path.
+source: supervisord
+description: supervisord program logs (stdout_logfile/stderr_logfile per program)
+tier: P1
+detect:
+  - file: /etc/supervisor/supervisord.conf
+  - cmd: supervisord
+resolve:
+  - configs: /etc/supervisor/supervisord.conf
+  - configs: /etc/supervisor/conf.d/*.conf
+  - parse: stdout_logfile=<path>
+  - configs: /etc/supervisor/supervisord.conf
+  - configs: /etc/supervisor/conf.d/*.conf
+  - parse: stderr_logfile=<path>
+read:
+  type: tail
+  paths: ["/var/log/supervisor/*.log"]
+parse:
+  type: plain
+  file_pattern: '^(?P<app>.+?)[-_](?:stdout|stderr|out|err|combined)?(?:\.\d+)?\.log$'
+map:
+  source: supervisord
+  service: "{app}"
+  level:
+    from: stream
+    error: error
+    stderr: warn
+    default: info

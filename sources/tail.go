@@ -1,0 +1,479 @@
+package sources
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/sirupsen/logrus"
+
+	"github.com/logdyhq/logdy-core/utils"
+)
+
+// TailOptions configures the tailer.
+type TailOptions struct {
+	// FullRead reads files that already exist when TailFiles is called from the
+	// first byte instead of following them from EOF. Files discovered on later
+	// poll ticks are always read from offset 0: their content is new.
+	FullRead bool
+	// Poll is the stat/expansion interval. Zero means 300ms.
+	Poll time.Duration
+}
+
+const (
+	// defaultPoll is used when TailOptions.Poll is zero.
+	defaultPoll = 300 * time.Millisecond
+	// readBufSize is the size of the per-file read buffer.
+	readBufSize = 32 * 1024
+	// rotateQuietTicks is the number of consecutive poll ticks a rotated-out or
+	// deleted file must stay quiet before its descriptor is closed. The open
+	// descriptor keeps being drained during those ticks, so lines written to a
+	// renamed file right after logrotate renamed it are still collected.
+	rotateQuietTicks = 2
+)
+
+// tailFile is the tracked state of one followed file: the open descriptor, the
+// current read offset, the identity of the inode behind the descriptor (for
+// os.SameFile rotation checks) and the partial line buffered after the last
+// newline.
+type tailFile struct {
+	path   string      // the path the file is tracked under, reported to emit
+	f      *os.File    // open descriptor; it survives rename-based rotation
+	info   os.FileInfo // identity of the inode behind f
+	offset int64       // bytes consumed from f so far
+	// lastSize is the size the inode had when it was last observed. A size
+	// below it means the file was truncated even if new content already pushed
+	// the size back above offset.
+	lastSize int64
+	partial  []byte // bytes seen after the last '\n'
+	buf      []byte // scratch buffer for reads
+
+	stale         bool // the path no longer refers to f's inode (rotated out or gone)
+	quiet         int  // consecutive stale ticks that produced no new bytes
+	readErrLogged bool // read errors are logged once per file, not once per tick
+}
+
+// tailer holds the state of one running TailFiles call. Everything is used from
+// the single internal goroutine only; no locks are needed.
+type tailer struct {
+	paths []string
+	opts  TailOptions
+	poll  time.Duration
+	emit  func(line, path string)
+
+	files map[string]*tailFile
+	// openErrs remembers the last logged open error per path so that files
+	// re-tried on every poll tick do not flood the log.
+	openErrs map[string]string
+}
+
+// TailFiles follows files and glob patterns until ctx is cancelled, calling
+// emit for every complete line (without trailing newline) with the path the
+// line was read from. It returns when ctx is done.
+//
+// Entries in paths are literal paths or glob patterns (anything containing one
+// of "*?[" is expanded with filepath.Glob). Globs - and the existence of
+// literal paths - are re-checked on every poll tick, so files created while the
+// tailer runs are picked up. Files that already exist when TailFiles is called
+// are followed from EOF, unless opts.FullRead is set; files discovered on later
+// poll ticks are read from offset 0, because their content is new.
+//
+// Rotation and truncation are handled without losing or duplicating lines:
+//
+//   - rename + create (logrotate): the open descriptor still points at the
+//     renamed file, so it is drained to EOF first, then closed, then the path's
+//     new inode is opened and read from offset 0.
+//   - copytruncate / in-place truncation (pm2 truncates its logs on flush): the
+//     size shrinks below the current offset while the inode stays the same.
+//     This is expected behaviour, not an error; the file is seeked back to 0
+//     and read again from the start.
+//   - a file that disappears (ENOENT) is dropped once its descriptor is
+//     drained; if the path reappears it is treated as a new file, read from
+//     offset 0.
+//
+// Lines are emitted only when a newline is seen; trailing "\r\n" or "\n" is
+// stripped. On rotation or truncation an unterminated partial line is dropped.
+//
+// emit is always called from TailFiles' single internal goroutine, one line at
+// a time, never concurrently - it does not need to be safe for concurrent use.
+// It must not be nil. Per-file errors (a file that cannot be opened, a failed
+// read, ...) are logged through utils.Logger and never stop the tailer; the
+// function itself returns nil once ctx is cancelled and all file descriptors
+// are closed.
+func TailFiles(ctx context.Context, paths []string, opts TailOptions, emit func(line, path string)) error {
+	if emit == nil {
+		return fmt.Errorf("sources: TailFiles requires a non-nil emit callback")
+	}
+
+	poll := opts.Poll
+	if poll <= 0 {
+		poll = defaultPoll
+	}
+
+	t := &tailer{
+		paths:    paths,
+		opts:     opts,
+		poll:     poll,
+		emit:     emit,
+		files:    map[string]*tailFile{},
+		openErrs: map[string]string{},
+	}
+
+	// The initial expansion marks the files that already exist at start; they
+	// follow from EOF unless FullRead is set.
+	t.expand(true)
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t.run(ctx)
+	}()
+	<-done
+	return nil
+}
+
+// run is the single internal goroutine: one pass per poll tick, sleeping on a
+// timer between passes so a quiet file never busy-loops. All descriptors are
+// closed before it returns.
+func (t *tailer) run(ctx context.Context) {
+	defer t.closeAll()
+
+	timer := time.NewTimer(t.poll)
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		default:
+		}
+
+		t.processAll()
+
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+
+		timer.Reset(t.poll)
+	}
+}
+
+// processAll expands the path list once more and processes every tracked file
+// for this tick.
+func (t *tailer) processAll() {
+	t.expand(false)
+
+	for _, st := range t.files {
+		if !t.processFile(st) {
+			st.close()
+			delete(t.files, st.path)
+		}
+	}
+}
+
+// processFile handles one poll tick for one tracked file. It returns false when
+// the file's state must be dropped.
+func (t *tailer) processFile(st *tailFile) bool {
+	t.checkPath(st)
+
+	readAny := st.readAvail(t.emit)
+
+	if !st.stale {
+		return true
+	}
+	if readAny {
+		st.quiet = 0
+		return true
+	}
+	st.quiet++
+	if st.quiet < rotateQuietTicks {
+		// Keep the descriptor open for a little longer: the writer may still
+		// put a last line into the rotated-out file.
+		return true
+	}
+
+	// The rotated-out (or deleted) file has been drained to EOF. Switch to
+	// whatever now lives at the path - a logrotate rename+create leaves a new
+	// inode there, which is new content read from offset 0 - or drop the state
+	// entirely if the path is gone. A path that reappears later is then
+	// discovered as a new file, also read from offset 0.
+	st.close()
+	f, info, err := openTail(st.path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			utils.Logger.WithFields(logrus.Fields{
+				"path":  st.path,
+				"error": err.Error(),
+			}).Error("Tail: reopening file after rotation failed")
+		}
+		return false
+	}
+
+	st.f = f
+	st.info = info
+	st.offset = 0
+	st.lastSize = info.Size()
+	st.partial = nil
+	st.stale = false
+	st.quiet = 0
+	st.readErrLogged = false
+
+	// The new inode's content is new: read it right away instead of waiting
+	// for the next tick.
+	st.readAvail(t.emit)
+	return true
+}
+
+// checkPath re-stats the path and detects rotation (the path now refers to a
+// different inode) and in-place truncation (copytruncate, pm2 log flushing).
+func (t *tailer) checkPath(st *tailFile) {
+	if st.f == nil {
+		return
+	}
+
+	info, err := os.Stat(st.path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			// The file is gone. Keep draining the open descriptor (it may hold
+			// bytes that were written just before the file disappeared); the
+			// state is dropped when nothing more shows up.
+			st.markStale()
+			return
+		}
+		utils.Logger.WithFields(logrus.Fields{
+			"path":  st.path,
+			"error": err.Error(),
+		}).Error("Tail: checking file failed")
+		return
+	}
+
+	if os.SameFile(st.info, info) {
+		// Same inode we already have open. (This also resumes a file that
+		// briefly disappeared and came back as the very same inode.)
+		st.stale = false
+		st.quiet = 0
+
+		// In-place truncation: the size shrank below what was already consumed.
+		// This is expected for copytruncate rotation and pm2 log flushing and
+		// must not be treated as an error - the file is simply re-read from the
+		// start, where the (new) post-truncation content lives.
+		if info.Size() < st.offset || info.Size() < st.lastSize {
+			utils.Logger.WithFields(logrus.Fields{
+				"path": st.path,
+			}).Debug("Tail: file truncated, reading it again from the start")
+
+			if _, err := st.f.Seek(0, io.SeekStart); err != nil {
+				utils.Logger.WithFields(logrus.Fields{
+					"path":  st.path,
+					"error": err.Error(),
+				}).Error("Tail: seeking to start after truncation failed")
+			}
+			st.offset = 0
+			st.partial = nil
+		}
+		st.lastSize = info.Size()
+		return
+	}
+
+	// rename + create rotation (logrotate): the open descriptor still points at
+	// the renamed file, so keep draining it first - processFile swaps to the
+	// new inode only once the old one has gone quiet.
+	st.markStale()
+}
+
+// expand discovers files to follow. Every entry in t.paths is either a literal
+// path or a glob pattern, and both are re-evaluated on every poll tick so that
+// files created while the tailer runs are picked up. initial marks the very
+// first expansion: only the files found there follow from EOF (unless FullRead)
+// - everything discovered later is read from the start because its content is
+// new.
+func (t *tailer) expand(initial bool) {
+	for _, p := range t.paths {
+		if strings.ContainsAny(p, "*?[") {
+			matches, err := filepath.Glob(p)
+			if err != nil {
+				utils.Logger.WithFields(logrus.Fields{
+					"pattern": p,
+					"error":   err.Error(),
+				}).Error("Tail: invalid glob pattern")
+				continue
+			}
+			for _, match := range matches {
+				t.track(match, initial)
+			}
+			continue
+		}
+		t.track(p, initial)
+	}
+}
+
+// track starts following path unless it is already tracked. Files that cannot
+// be opened (yet) are simply re-tried on the next poll tick.
+func (t *tailer) track(path string, initial bool) {
+	clean := filepath.Clean(path)
+	if _, ok := t.files[clean]; ok {
+		return
+	}
+
+	f, info, err := openTail(clean)
+	if err != nil {
+		t.logOpenError(clean, err)
+		return
+	}
+	delete(t.openErrs, clean)
+
+	st := &tailFile{
+		path:     clean,
+		f:        f,
+		info:     info,
+		lastSize: info.Size(),
+		buf:      make([]byte, readBufSize),
+	}
+
+	if initial && !t.opts.FullRead {
+		// The file already existed when the tailer started: follow it from EOF,
+		// only new content is interesting. FullRead leaves the offset at 0.
+		off, err := f.Seek(0, io.SeekEnd)
+		if err != nil {
+			utils.Logger.WithFields(logrus.Fields{
+				"path":  clean,
+				"error": err.Error(),
+			}).Error("Tail: seeking to end of file failed")
+			off = info.Size()
+		}
+		st.offset = off
+	}
+	// Files discovered on later poll ticks keep offset 0 and are read from the
+	// start: their content is new.
+
+	utils.Logger.WithFields(logrus.Fields{
+		"path":   clean,
+		"offset": st.offset,
+	}).Info("Tail: following file")
+
+	t.files[clean] = st
+}
+
+// logOpenError logs a failed open once per distinct error per path: paths are
+// re-tried on every poll tick and must not flood the log.
+func (t *tailer) logOpenError(path string, err error) {
+	msg := err.Error()
+	if t.openErrs[path] == msg {
+		return
+	}
+	t.openErrs[path] = msg
+
+	fields := logrus.Fields{"path": path, "error": msg}
+	if os.IsNotExist(err) {
+		// A file that is not there (yet) is not a problem: it may appear later.
+		utils.Logger.WithFields(fields).Debug("Tail: file not present")
+		return
+	}
+	utils.Logger.WithFields(fields).Error("Tail: opening file failed")
+}
+
+// closeAll closes every tracked descriptor.
+func (t *tailer) closeAll() {
+	for _, st := range t.files {
+		st.close()
+	}
+	t.files = map[string]*tailFile{}
+}
+
+// openTail opens path for tailing. Only regular files are followed: opening a
+// FIFO would block the whole tailer and a directory cannot be read.
+func openTail(path string) (*os.File, os.FileInfo, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	info, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		f.Close()
+		return nil, nil, fmt.Errorf("sources: not a regular file: %s", path)
+	}
+	return f, info, nil
+}
+
+// markStale records that the path no longer refers to the open descriptor.
+func (st *tailFile) markStale() {
+	if !st.stale {
+		st.stale = true
+		st.quiet = 0
+	}
+}
+
+// readAvail drains everything the descriptor has right now and emits the
+// complete lines among it. It reports whether any new bytes were consumed.
+func (st *tailFile) readAvail(emit func(line, path string)) bool {
+	if st.f == nil {
+		return false
+	}
+
+	readAny := false
+	for {
+		n, err := st.f.Read(st.buf)
+		if n > 0 {
+			readAny = true
+			st.offset += int64(n)
+			st.partial = append(st.partial, st.buf[:n]...)
+			st.flushLines(emit)
+		}
+		if err != nil {
+			if err != io.EOF && !st.readErrLogged {
+				st.readErrLogged = true
+				utils.Logger.WithFields(logrus.Fields{
+					"path":  st.path,
+					"error": err.Error(),
+				}).Error("Tail: reading file failed")
+			}
+			return readAny
+		}
+		if n == 0 {
+			// Defensive: a read that yields nothing ends this pass. The next
+			// poll tick tries again - no busy loop.
+			return readAny
+		}
+	}
+}
+
+// flushLines emits every complete line in the partial buffer: everything up to
+// the next '\n', with a trailing "\r\n" or "\n" stripped. What follows the last
+// '\n' stays buffered until the rest of the line arrives.
+func (st *tailFile) flushLines(emit func(line, path string)) {
+	for {
+		i := bytes.IndexByte(st.partial, '\n')
+		if i < 0 {
+			return
+		}
+		line := st.partial[:i]
+		st.partial = st.partial[i+1:]
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		emit(string(line), st.path)
+	}
+}
+
+// close closes the descriptor, if open. It is safe to call more than once.
+func (st *tailFile) close() {
+	if st.f == nil {
+		return
+	}
+	if err := st.f.Close(); err != nil {
+		utils.Logger.WithFields(logrus.Fields{
+			"path":  st.path,
+			"error": err.Error(),
+		}).Error("Tail: closing file failed")
+	}
+	st.f = nil
+}

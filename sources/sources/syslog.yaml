@@ -1,0 +1,17 @@
+# Syslog receiver: appliances, routers, switches, NAS boxes and printers push
+# RFC 5424 / RFC 3164 syslog here (UDP + TCP). One protocol buys every device
+# that cannot run a Logdy agent. Default port 5514 (514 is privileged); point
+# devices at it or override with push_addr.
+source: syslog
+description: Syslog receiver (UDP+TCP, RFC 5424 / RFC 3164) for appliances and network devices
+tier: P0
+read:
+  type: push
+  push: syslog
+  push_addr: ":5514"
+parse:
+  type: syslog
+map:
+  source: syslog
+  service: "{hostname}/{tag}"
+  level: "{severity_text}"

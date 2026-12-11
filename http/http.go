@@ -114,6 +114,15 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		register(config.HttpPathPrefix+DOCKER_API_DETACH, handleDockerDetach(config.Docker, config.UiPass))
 	}
 
+	// The native sources API is registered in every mode but only serves a
+	// process started with `logdy service`; the same 503-with-explanation
+	// convention as the docker API applies.
+	registerSourcesApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
+		register(config.HttpPathPrefix+SOURCES_API_LIST, handleSourcesList(config.Sources, config.UiPass))
+		register(config.HttpPathPrefix+SOURCES_API_ATTACH, handleSourcesAttach(config.Sources, config.UiPass))
+		register(config.HttpPathPrefix+SOURCES_API_DETACH, handleSourcesDetach(config.Sources, config.UiPass))
+	}
+
 	v := reflect.ValueOf(serveMux)
 	if serveMux == nil || v.IsNil() {
 		utils.Logger.Debug("Using net/http")
@@ -129,6 +138,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 
 		registerReadApi(http.HandleFunc)
 		registerDockerApi(http.HandleFunc)
+		registerSourcesApi(http.HandleFunc)
 
 		http.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	} else {
@@ -145,6 +155,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 
 		registerReadApi(serveMux.HandleFunc)
 		registerDockerApi(serveMux.HandleFunc)
+		registerSourcesApi(serveMux.HandleFunc)
 
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
 	}
@@ -184,6 +195,9 @@ type Config struct {
 	// started with `logdy docker`. Nil means the docker API is disabled and the
 	// endpoints answer 503.
 	Docker DockerLogs
+	// Sources serves the native log-source API when the process was started
+	// with `logdy service`. Nil means the endpoints answer 503.
+	Sources SourcesLogs
 	// DefaultLayout is the layout a mode brings with it, used when the user has
 	// no logdy.config.json. `logdy docker` ships one so container logs arrive with
 	// columns and facets instead of raw JSON.

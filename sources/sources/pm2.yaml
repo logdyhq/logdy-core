@@ -1,0 +1,24 @@
+# pm2 application logs. pm2 truncates its log files in place on flush (same
+# inode, shrinking size) — the tail reader treats that as expected behaviour.
+# The app name comes from the file name: <app>-out.log / <app>-error.log.
+source: pm2
+description: pm2 application logs (~/.pm2/logs, app name from the file name)
+tier: P0
+detect:
+  - dir: ~/.pm2/logs
+  - cmd: pm2
+read:
+  type: tail
+  truncate: true
+  paths: ["~/.pm2/logs/*-out.log", "~/.pm2/logs/*-error.log"]
+parse:
+  type: plain
+  file_pattern: '^(?P<app>.+?)-(?P<stream>out|error)(?:\.\d+)?\.log$'
+map:
+  source: pm2
+  service: "{app}"
+  level:
+    from: stream
+    error: error
+    out: info
+    default: info

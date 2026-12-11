@@ -1,0 +1,20 @@
+# systemd-journald: the journal covers services, the kernel, cron and any
+# container using the docker journald log driver. Read via `journalctl -f -o
+# json` (the exec fallback); a native socket reader can replace it later.
+source: journald
+description: systemd journal entries (services, kernel, docker-journald driver)
+tier: P0
+platform: [linux]
+detect:
+  - file: /run/systemd/system
+    hint: "systemd is present but the journal may need the systemd-journal group"
+  - cmd: journalctl
+read:
+  type: journal
+parse:
+  type: plain
+map:
+  source: journald
+  unit: "{_SYSTEMD_UNIT}"
+  service: "{SYSLOG_IDENTIFIER}"
+  level: "{severity}"

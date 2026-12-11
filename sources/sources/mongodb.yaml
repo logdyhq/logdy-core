@@ -1,0 +1,29 @@
+# MongoDB server log. Path comes from systemLog.path in /etc/mongod.conf.
+# The log is JSON since 4.4 (t.$date carries the timestamp, s the severity).
+source: mongodb
+description: MongoDB server log (JSON since 4.4, path from /etc/mongod.conf)
+tier: P0
+detect:
+  - file: /etc/mongod.conf
+  - dir: /var/lib/mongodb
+resolve:
+  - config: /etc/mongod.conf
+  - parse: 'path: <path>'
+  - files: /var/log/mongodb/mongod.log
+read:
+  type: tail
+  paths: ["/var/log/mongodb/mongod.log", "/var/log/mongod.log"]
+parse:
+  type: json
+  ts_field: "t.$date"
+map:
+  source: mongodb
+  service: "{ctx}"
+  level:
+    from: s
+    D: debug
+    I: info
+    W: warning
+    E: error
+    F: fatal
+    default: info

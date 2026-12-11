@@ -42,8 +42,61 @@ WebUI started, visit http://localhost:8080
 # Read the logs of docker containers, picked from a list
 $ logdy docker
 WebUI started, visit http://localhost:8080
+
+# Run as a service that detects docker, pm2, nginx, apache, mongodb, custom files
+$ logdy service
+Detected log sources:
+  • nginx        (readable)   nginx access logs (combined format, paths from the running config)
+      /var/log/nginx/access.log
+  ...
+WebUI started, visit http://localhost:8080
 ```
 More use [modes in the docs.](https://logdy.dev/docs/explanation/command-modes)
+
+### Running as a service (native log sources)
+`logdy service` runs Logdy as a long-lived log service. On startup it **detects
+the log sources present on the host** — docker, systemd-journald, pm2, nginx,
+apache, mongodb, kubernetes node logs, rsyslog, and more — reports what it
+found (including sources that are present but *not readable*, with the group or
+permission to fix), and streams the attached ones into the web UI. Piping into
+Logdy keeps working unchanged.
+
+```bash
+$ logdy service                       # detect everything, attach from the web UI
+$ logdy service --auto                # detect and attach every readable source
+$ logdy service --attach nginx,pm2    # attach specific sources at startup
+$ logdy service --detect-only         # print the detection report and exit
+```
+
+Sources are described by small YAML descriptors (detect probes, path
+resolution, read mode, line parsing, labels). The built-in set ships in the
+binary; drop your own in `/etc/logdy/sources.d/` (or `--sources <dir>`) to add
+custom files or override a built-in — same `source` name wins:
+
+```yaml
+# /etc/logdy/sources.d/myapp.yaml
+source: myapp
+description: my app's log file
+detect:
+  - file: /srv/myapp/app.log
+read:
+  type: tail
+  paths: ["/srv/myapp/app.log"]
+parse:
+  type: regex
+  pattern: '^(?P<ts>\S+) (?P<level>\w+) (?P<message>.*)$'
+  ts_field: ts
+map:
+  source: myapp
+  service: myapp
+  level: "{level}"
+```
+
+Every record is labelled with `source`, `service`, `unit` and `level`
+(`origin.source == "nginx"` in the query bar), so a mixed buffer stays
+filterable and facets work per source. The tail engine follows log rotation
+(logrotate rename+create and copytruncate) and in-place truncation (pm2
+truncates its logs on flush); journald is read via `journalctl -o json -f`.
 
 ### Reading Docker containers
 `logdy docker` reads the container list straight from the Docker daemon, asks
@@ -197,7 +250,13 @@ sudo ./scripts/install_rpi_service.sh /usr/local/bin/logdy
 ```
 
 By default, service mode starts:
-- `logdy --ui-ip 0.0.0.0 --port 8080 stdin`
+- `logdy --ui-ip 0.0.0.0 --port 8080 service`
+
+which detects the host's log sources (docker, journald, pm2, nginx, apache,
+mongodb, …) and attaches them from the web UI. The install script adds the
+service user to the `docker`, `systemd-journal` and `adm` groups when they
+exist, so the sources are actually readable — detection reports any source it
+can see but not read.
 
 Then access the UI from your network:
 - `http://<raspberry-pi-ip>:8080`
@@ -238,6 +297,7 @@ Available Commands:
   follow      Follows lines added to files. Example `logdy follow foo.log /var/log/bar.log`
   forward     Forwards the STDIN to a specified port, example `tail -f file.log | logdy forward 8123`
   help        Help about any command
+  service     Runs Logdy as a log service: detects local log sources (docker, pm2, nginx, apache, mongodb, custom files) and streams the attached ones into the web UI
   socket      Sets up a port to listen on for incoming log messages. Example `logdy socket 8233`. You can setup multiple ports `logdy socket 8123 8124 8125`
   stdin       Listens to STDOUT/STDERR of a provided command. Example `logdy stdin "npm run dev"`
   utils       A set of utility commands that help working with large files
@@ -318,6 +378,30 @@ curl -X POST http://localhost:8080/api/docker/attach \
 `tail` is the number of historical lines (`-1` for the whole history, `0` for
 new lines only). Attaching an unknown container does not fail the request: the
 answer lists what started in `attached` and why the rest failed in `failed`.
+
+### Native log sources
+
+Available when Logdy runs in service mode (`logdy service`); in every other
+mode they answer `503`. The UI password is required as `?password=` when
+`--ui-pass` is set (a `Authorization: Bearer <password>` header works too).
+
+| Endpoint | Description |
+| --- | --- |
+| `GET api/sources` | detected sources on this host plus the currently attached ones |
+| `POST api/sources/attach` | start reading `{"sources":["nginx","pm2"]}` |
+| `POST api/sources/detach` | stop reading one source `{"source":"nginx"}` |
+
+```bash
+curl -X POST http://localhost:8080/api/sources/attach \
+  -H "Content-Type: application/json" \
+  -d '{"sources":["nginx","pm2"]}'
+```
+
+Detection reports permission problems explicitly (`found but not readable —
+check file permissions or group membership`), so a host where `/var/log/nginx`
+is `0640 root:adm` tells you what to fix instead of silently finding nothing.
+Attaching an unknown or already-attached source does not fail the request: the
+answer reports the outcome per source.
 
 ### Read API for agents
 

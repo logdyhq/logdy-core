@@ -1,0 +1,23 @@
+# nginx error logs. Separate descriptor from `nginx` because error lines have
+# their own format; attach both to follow an nginx install completely.
+source: nginx-error
+description: nginx error logs (paths from the running config)
+tier: P0
+detect:
+  - file: /etc/nginx/nginx.conf
+  - cmd: nginx
+resolve:
+  - run: nginx -T
+  - parse: error_log <path> [<level>]
+read:
+  type: tail
+  paths: ["/var/log/nginx/error.log"]
+parse:
+  type: regex
+  pattern: '^(?P<ts>\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}) \[(?P<level>\w+)\] (?P<pid>\d+)#(?P<tid>\d+):(?: \*(?P<conn>\d+))?(?: (?P<message>.*))?$'
+  ts_field: ts
+  ts_format: "2006/01/02 15:04:05"
+map:
+  source: nginx
+  service: "error"
+  level: "{level}"

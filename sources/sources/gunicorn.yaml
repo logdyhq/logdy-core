@@ -1,0 +1,25 @@
+# gunicorn: access and error logs from the gunicorn config (errorlog,
+# accesslog). With bind/no-daemon setups logs often go to stdout — that is
+# the stdin pipe path, not this descriptor.
+source: gunicorn
+description: gunicorn access and error logs (paths from gunicorn.conf.py)
+tier: P1
+detect:
+  - cmd: gunicorn
+  - file: gunicorn.conf.py
+resolve:
+  - config: gunicorn.conf.py
+  - parse: errorlog = <path>
+  - config: gunicorn.conf.py
+  - parse: accesslog = <path>
+read:
+  type: tail
+parse:
+  type: regex
+  pattern: '^(?P<ts>\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) \[(?P<pid>\d+)\] \[(?P<level>\w+)\] (?P<message>.*)$'
+  ts_field: ts
+  ts_format: "2006-01-02 15:04:05"
+map:
+  source: gunicorn
+  service: "gunicorn"
+  level: "{level}"

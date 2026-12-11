@@ -1,5 +1,6 @@
 [Unit]
-Description=Logdy log viewer service
+Description=Logdy log service (web UI for local log sources)
+Documentation=https://logdy.dev
 After=network-online.target
 Wants=network-online.target
 
@@ -7,14 +8,23 @@ Wants=network-online.target
 Type=simple
 User=logdy
 Group=logdy
+# Native log sources need read access to what they follow. Uncomment the
+# groups whose sources you attach (missing groups prevent startup, so list
+# only ones that exist on the host):
+#   docker           - container logs via the engine API
+#   systemd-journal  - journald entries
+#   adm              - /var/log/nginx, /var/log/syslog on Debian/Ubuntu
+#SupplementaryGroups=docker systemd-journal adm
 WorkingDirectory=/var/lib/logdy
-ExecStart=/usr/local/bin/logdy --ui-ip 0.0.0.0 --port 8080 stdin
+ExecStart=/usr/local/bin/logdy --ui-ip 0.0.0.0 --port 8080 service
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
-ProtectHome=true
+# read-only, not hidden: some sources live in home directories (pm2 writes
+# ~/.pm2/logs). Set back to true when no home-hosted source is attached.
+ProtectHome=read-only
 ReadWritePaths=/var/lib/logdy
 
 [Install]

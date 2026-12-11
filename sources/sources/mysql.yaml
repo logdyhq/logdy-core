@@ -1,0 +1,36 @@
+# MySQL / MariaDB error log. The path comes from log_error in the server
+# config; on systemd installs the error log often goes to journald instead
+# (the journald source covers that case).
+source: mysql
+description: MySQL/MariaDB error log (path from log_error in the server config)
+tier: P1
+detect:
+  - dir: /etc/mysql
+  - dir: /var/lib/mysql
+  - dir: /etc/my.cnf.d
+resolve:
+  - configs: /etc/mysql/my.cnf
+  - configs: /etc/mysql/conf.d/*.cnf
+  - configs: /etc/mysql/mysql.conf.d/*.cnf
+  - configs: /etc/my.cnf
+  - configs: /etc/my.cnf.d/*.cnf
+  - parse: log_error = <path>
+  - files: /var/log/mysql/error.log
+  - files: /var/log/mysqld.log
+read:
+  type: tail
+  paths: ["/var/log/mysql/error.log", "/var/log/mysqld.log", "/var/log/mysql/mysql.log"]
+parse:
+  type: regex
+  pattern: '^(?P<ts>\d{4}-\d{2}-\d{2}T[\d:.]+Z?)?\s*(?P<subsystem>\[\w+\])?\s*(?P<message>.*)$'
+  ts_field: ts
+  ts_format: "2006-01-02T15:04:05.000000Z"
+map:
+  source: mysql
+  service: "{subsystem}"
+  level:
+    from: level
+    "[ERROR]": error
+    "[Warning]": warn
+    "[Note]": info
+    default: info

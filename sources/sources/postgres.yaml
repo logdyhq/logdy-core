@@ -1,0 +1,37 @@
+# PostgreSQL: jsonlog (PG 15+, log_destination=jsonlog) writes one JSON
+# object per line into log_directory. The globs cover Debian and RHEL data
+# dir layouts; stderr-format text logs go to journald on systemd systems.
+source: postgres
+description: PostgreSQL jsonlog output (JSON per line in the cluster log directory)
+tier: P1
+detect:
+  - dir: /var/lib/postgresql
+  - dir: /var/lib/pgsql
+  - cmd: pg_config
+resolve:
+  - config: /etc/postgresql/*/main/postgresql.conf
+  - parse: log_directory = <path>
+  - files: /var/log/postgresql/*.json
+  - files: /var/lib/postgresql/*/main/log/*.json
+  - files: /var/lib/postgresql/*/log/*.json
+read:
+  type: tail
+  paths: ["/var/log/postgresql/*.log", "/var/log/postgresql/*.json"]
+parse:
+  type: json
+  ts_field: "timestamp"
+  ts_format: "2006-01-02 15:04:05.000 MST"
+map:
+  source: postgres
+  service: "{dbname}"
+  unit: "{user}"
+  level:
+    from: "error_severity"
+    PANIC: error
+    FATAL: error
+    ERROR: error
+    WARNING: warn
+    LOG: info
+    NOTICE: info
+    DEBUG: debug
+    default: info

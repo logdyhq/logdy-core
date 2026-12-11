@@ -1,0 +1,22 @@
+# Docker engine: container logs come through the engine API — never by tailing
+# /var/lib/docker/containers, which is silent on the default `local` log
+# driver (docker >= 20.10). Detected here so `logdy service` reports it;
+# attaching is done by the docker integration (`logdy docker` / the containers
+# picker in the UI), which also supplies container names and labels.
+source: docker
+description: Docker engine container logs (via the engine API, container names included)
+tier: P0
+detect:
+  - socket: /var/run/docker.sock
+    hint: "add the logdy user to the docker group, or mount the socket into the container"
+  - socket: /var/run/podman/podman.sock
+    hint: "add the logdy user to the podman group, or mount the socket into the container"
+read:
+  type: stream
+  stream: docker
+parse:
+  type: json
+map:
+  source: docker
+  service: "{container}"
+  level: "{level}"

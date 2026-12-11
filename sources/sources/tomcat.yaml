@@ -1,0 +1,29 @@
+# Tomcat: catalina.out carries the server log (catalina.YYYY-MM-DD.log on
+# rotation). CATALINA_HOME is honoured when set; the distro layout is the
+# fallback. Level comes from the log level prefix catalina lines carry.
+source: tomcat
+description: Tomcat catalina logs (catalina.out and dated catalina logs)
+tier: P1
+detect:
+  - dir: $CATALINA_HOME
+  - dir: /var/log/tomcat
+  - dir: /var/log/tomcat9
+  - dir: /var/log/tomcat10
+  - dir: /usr/local/tomcat
+resolve:
+  - files: $CATALINA_HOME/logs/catalina.out
+  - files: /var/log/tomcat*/catalina.out
+  - files: /var/log/tomcat*/catalina.*.log
+  - files: /usr/local/tomcat/logs/catalina.out
+read:
+  type: tail
+  paths: ["$CATALINA_HOME/logs/catalina.out", "/var/log/tomcat*/catalina.out"]
+parse:
+  type: regex
+  pattern: '^(?P<ts>\d{2}-\w{3}-\d{4} \d{2}:\d{2}:\d{2}\.\d{3})\s+(?P<level>\w+)\s+\[(?P<context>[^\]]*)\]\s+(?P<tag>\S+)\s+(?P<message>.*)$'
+  ts_field: ts
+  ts_format: "02-Jan-2006 15:04:05.000"
+map:
+  source: tomcat
+  service: "{tag}"
+  level: "{level}"

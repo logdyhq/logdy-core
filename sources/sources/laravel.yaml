@@ -1,0 +1,21 @@
+# Laravel application logs in storage/logs: laravel.log plus the dated
+# rotation files (laravel-YYYY-MM-DD.log). Run `logdy service` from the
+# project root (or override with absolute paths) — detection keys on artisan.
+source: laravel
+description: Laravel application logs (storage/logs, dated rotation files included)
+tier: P1
+detect:
+  - file: artisan
+  - dir: storage/logs
+read:
+  type: tail
+  paths: ["storage/logs/laravel.log", "storage/logs/laravel-*.log"]
+parse:
+  type: regex
+  pattern: '^\[(?P<ts>[^\]]+)\]\s+(?P<env>\w+)\.(?P<level>\w+):\s*(?P<message>.*)$'
+  ts_field: ts
+  ts_format: "2006-01-02 15:04:05"
+map:
+  source: laravel
+  service: "{env}"
+  level: "{level}"

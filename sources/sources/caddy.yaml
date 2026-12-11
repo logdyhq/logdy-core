@@ -1,0 +1,21 @@
+# Caddy access logs (JSON). Caddy logs to stdout by default (→ journald);
+# this descriptor covers file output configured via `log { output file <path> }`.
+source: caddy
+description: Caddy JSON access logs (file output configured in the Caddyfile)
+tier: P1
+detect:
+  - file: /etc/caddy/Caddyfile
+  - cmd: caddy
+resolve:
+  - run: caddy adapt --config /etc/caddy/Caddyfile 2>/dev/null || cat /etc/caddy/Caddyfile
+  - parse: output file <path>
+  - parse: 'filename: <path>'
+read:
+  type: tail
+parse:
+  type: json
+  ts_field: "ts"
+map:
+  source: caddy
+  service: "{request.host}"
+  level: "{level}"

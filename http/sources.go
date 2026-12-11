@@ -1,0 +1,158 @@
+package http
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/logdyhq/logdy-core/sources"
+)
+
+// SourcesLogs is the side of the source registry the web UI talks to. Like
+// DockerLogs it is an interface so the handlers can be tested without running
+// real readers.
+type SourcesLogs interface {
+	Detect() []sources.Detection
+	Attach(source string) (*sources.AttachmentInfo, error)
+	Detach(source string) bool
+	Attachments() []sources.AttachmentInfo
+}
+
+// Paths of the sources API, relative to the UI prefix.
+const (
+	SOURCES_API_LIST   = "api/sources"
+	SOURCES_API_ATTACH = "api/sources/attach"
+	SOURCES_API_DETACH = "api/sources/detach"
+)
+
+const sourcesDisabledMessage = "Native sources are not enabled: start Logdy with `logdy service` to detect and follow local log sources"
+
+// sourcesResponse is what GET api/sources returns: what was detected on this
+// host and what is currently attached.
+type sourcesResponse struct {
+	Detections  []sources.Detection      `json:"detections"`
+	Attachments []sources.AttachmentInfo `json:"attachments"`
+}
+
+// sourcesAttachRequest is the POST api/sources/attach body.
+type sourcesAttachRequest struct {
+	Sources []string `json:"sources"`
+}
+
+// sourcesDetachRequest is the POST api/sources/detach body.
+type sourcesDetachRequest struct {
+	Source string `json:"source"`
+}
+
+// handleSourcesList answers GET api/sources.
+func handleSourcesList(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
+		if src == nil {
+			jsonError(w, http.StatusServiceUnavailable, sourcesDisabledMessage)
+			return
+		}
+		if r.Method != http.MethodGet {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		writeJSON(w, http.StatusOK, sourcesResponse{
+			Detections:  src.Detect(),
+			Attachments: src.Attachments(),
+		})
+	}
+}
+
+// handleSourcesAttach answers POST api/sources/attach: it starts reading the
+// named sources. Missing or already-attached names are reported per name —
+// like the docker picker, one bad name must not fail the whole request.
+func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
+		if src == nil {
+			jsonError(w, http.StatusServiceUnavailable, sourcesDisabledMessage)
+			return
+		}
+		if r.Method != http.MethodPost {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req sourcesAttachRequest
+		if err := decodeJSONBody(r, &req, MAX_DOCKER_ATTACH_BODY); err != nil {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(req.Sources) == 0 {
+			jsonError(w, http.StatusBadRequest, "missing 'sources' field: nothing to attach")
+			return
+		}
+
+		type attachOutcome struct {
+			Source   string                  `json:"source"`
+			Attached *sources.AttachmentInfo `json:"attached,omitempty"`
+			Error    string                  `json:"error,omitempty"`
+		}
+		outcomes := make([]attachOutcome, 0, len(req.Sources))
+		for _, name := range req.Sources {
+			info, err := src.Attach(name)
+			out := attachOutcome{Source: name, Attached: info}
+			if err != nil {
+				out.Error = err.Error()
+			}
+			outcomes = append(outcomes, out)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"results":     outcomes,
+			"attachments": src.Attachments(),
+		})
+	}
+}
+
+// handleSourcesDetach answers POST api/sources/detach.
+func handleSourcesDetach(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
+		if src == nil {
+			jsonError(w, http.StatusServiceUnavailable, sourcesDisabledMessage)
+			return
+		}
+		if r.Method != http.MethodPost {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var req sourcesDetachRequest
+		if err := decodeJSONBody(r, &req, MAX_DOCKER_ATTACH_BODY); err != nil {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if req.Source == "" {
+			jsonError(w, http.StatusBadRequest, "missing 'source' field: nothing to detach")
+			return
+		}
+		detached := src.Detach(req.Source)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"detached":    detached,
+			"attachments": src.Attachments(),
+		})
+	}
+}
+
+// decodeJSONBody reads and decodes a bounded JSON request body.
+func decodeJSONBody(r *http.Request, out any, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(nil, r.Body, maxBytes)
+	if err := json.NewDecoder(r.Body).Decode(out); err != nil {
+		return errors.New("invalid JSON body: " + err.Error())
+	}
+	return nil
+}
+
+// jsonError writes a JSON error response.
+func jsonError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, map[string]string{"error": message})
+}

@@ -1,0 +1,27 @@
+# Traefik access logs (JSON when enabled: accesslog.filePath in the static
+# config). Router and service come from the entry's routers/services fields.
+source: traefik
+description: Traefik JSON access logs (accesslog.filePath in traefik.yml)
+tier: P1
+detect:
+  - file: /etc/traefik/traefik.yml
+  - file: /etc/traefik/traefik.yaml
+  - cmd: traefik
+resolve:
+  - config: /etc/traefik/traefik.yml
+  - parse: 'filePath: <path>'
+  - config: /etc/traefik/traefik.yaml
+  - parse: 'filePath: <path>'
+read:
+  type: tail
+parse:
+  type: json
+  ts_field: "time"
+map:
+  source: traefik
+  service: "{RouterName}"
+  level:
+    from: "OriginStatus"
+    "5xx": error
+    "4xx": warn
+    default: info

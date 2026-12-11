@@ -1,0 +1,28 @@
+# Apache httpd error logs (ErrorLog per vhost). Separate descriptor from
+# `apache` because error lines have their own format.
+source: apache-error
+description: Apache httpd error logs (paths from the config)
+tier: P0
+detect:
+  - file: /etc/apache2/apache2.conf
+  - file: /etc/httpd/conf/httpd.conf
+  - cmd: apache2
+  - cmd: httpd
+resolve:
+  - configs: /etc/apache2/apache2.conf
+  - configs: /etc/apache2/sites-enabled/*.conf
+  - configs: /etc/httpd/conf/httpd.conf
+  - configs: /etc/httpd/conf.d/*.conf
+  - parse: ErrorLog <path>
+read:
+  type: tail
+  paths: ["/var/log/apache2/error.log", "/var/log/httpd/error_log"]
+parse:
+  type: regex
+  pattern: '^\[(?P<ts>[^\]]+)\] \[(?P<module>[^\]:]+)(?::(?P<level>[^\]]+))?\](?: \[pid (?P<pid>\d+)[^\]]*\])?(?: \[client (?P<client>[^\]]+)\])? (?P<message>.*)$'
+  ts_field: ts
+  ts_format: "Mon Jan _2 15:04:05.000000 2006"
+map:
+  source: apache
+  service: "error"
+  level: "{level}"

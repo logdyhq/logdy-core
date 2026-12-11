@@ -1,0 +1,31 @@
+# Apache httpd access logs (combined format). Log paths come from the config
+# files: vhosts carry their own CustomLog directives, so distro defaults are
+# not enough. Pipe targets (|/usr/bin/rotatelogs …) are skipped automatically.
+source: apache
+description: Apache httpd access logs (combined format, paths from the config)
+tier: P0
+detect:
+  - file: /etc/apache2/apache2.conf
+  - file: /etc/httpd/conf/httpd.conf
+  - cmd: apache2
+  - cmd: httpd
+resolve:
+  - configs: /etc/apache2/apache2.conf
+  - configs: /etc/apache2/sites-enabled/*.conf
+  - configs: /etc/httpd/conf/httpd.conf
+  - configs: /etc/httpd/conf.d/*.conf
+  - parse: CustomLog <path> [<format>]
+read:
+  type: tail
+  paths: ["/var/log/apache2/access.log", "/var/log/httpd/access_log"]
+parse:
+  type: clf
+  ts_field: time_local
+map:
+  source: apache
+  service: "{host}"
+  level:
+    from: status
+    "5xx": error
+    "4xx": warn
+    default: info

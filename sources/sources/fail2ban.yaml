@@ -1,0 +1,18 @@
+# fail2ban: ban/unban events and jail state in /var/log/fail2ban.log
+# (syslog format). Ban state also lives in fail2ban.sqlite3 — a future
+# exec source could query `fail2ban-client status` for live ban counts.
+source: fail2ban
+description: fail2ban ban and jail events (/var/log/fail2ban.log)
+tier: P1
+detect:
+  - dir: /etc/fail2ban
+  - cmd: fail2ban-client
+read:
+  type: tail
+  paths: ["/var/log/fail2ban.log"]
+parse:
+  type: syslog
+map:
+  source: fail2ban
+  service: "{tag}"
+  level: "{severity_text}"

@@ -1,0 +1,448 @@
+package sources
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/logdyhq/logdy-core/models"
+	"github.com/logdyhq/logdy-core/modes"
+	"github.com/logdyhq/logdy-core/utils"
+	"github.com/sirupsen/logrus"
+)
+
+// AttachmentInfo is what the API and UI show about one attached source.
+type AttachmentInfo struct {
+	Source      string    `json:"source"`
+	Description string    `json:"description"`
+	ReadType    string    `json:"read_type"`
+	Paths       []string  `json:"paths,omitempty"`
+	StartedAt   time.Time `json:"started_at"`
+	Lines       uint64    `json:"lines"`
+}
+
+// Manager owns the detected sources and the running attachments of a `logdy
+// service` process: it resolves descriptors, runs readers and stamps every
+// record with the source's labels before it enters the message channel.
+type Manager struct {
+	ch   chan models.Message
+	reg  *Registry
+	mu   sync.Mutex
+	runs map[string]*run
+}
+
+// run is one attached source: its cancellation, the paths it follows, the
+// compiled parser and labeler, and a counter of lines produced.
+type run struct {
+	desc    *Descriptor
+	cancel  context.CancelFunc
+	paths   []string
+	started time.Time
+	lines   atomic.Uint64
+
+	parser  LineParser
+	labeler *Labeler
+	fileRe  *regexp.Regexp
+}
+
+// NewManager builds a manager over a registry. The channel is the same one
+// every other logdy mode feeds (http.Ch), so sources mix freely with piped
+// stdin and the docker integration.
+func NewManager(ch chan models.Message, reg *Registry) *Manager {
+	return &Manager{ch: ch, reg: reg, runs: map[string]*run{}}
+}
+
+// Registry exposes the loaded descriptors.
+func (m *Manager) Registry() *Registry { return m.reg }
+
+// Detect runs detection for every descriptor in the registry.
+func (m *Manager) Detect() []Detection {
+	return DetectAll(m.reg.Descriptors())
+}
+
+// Attach starts reading a source. Resolution runs once, at attach time —
+// config introspection forks processes and must never sit in a hot loop.
+func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
+	d, ok := m.reg.Get(source)
+	if !ok {
+		return nil, fmt.Errorf("unknown source %q", source)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r, exists := m.runs[source]; exists {
+		info := r.info()
+		return &info, fmt.Errorf("source %q is already attached", source)
+	}
+
+	paths := Resolve(d)
+	seen := map[string]bool{}
+	for _, p := range paths {
+		seen[p] = true
+	}
+	for _, p := range d.Read.Paths {
+		p = expandPath(p)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			paths = append(paths, p)
+		}
+	}
+	if d.Read.Type == ReadTail && len(paths) == 0 {
+		return nil, fmt.Errorf("source %q resolved no log paths (check permissions or override the descriptor)", source)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	r := &run{desc: d, cancel: cancel, paths: paths, started: time.Now()}
+
+	parser, perr := ParseWith(d.Parse)
+	if perr != nil {
+		// Validation catches this at load time; fall back to raw output.
+		utils.Logger.WithFields(logrus.Fields{"source": d.Source, "error": perr.Error()}).
+			Warn("Parser unavailable, producing raw lines")
+		parser = func(string) ParsedLine { return ParsedLine{} }
+	}
+	r.parser = parser
+	r.labeler = NewLabeler(d.Map)
+	if d.Parse.FilePattern != "" {
+		if re, reErr := regexp.Compile(d.Parse.FilePattern); reErr == nil {
+			r.fileRe = re
+		}
+	}
+	m.runs[source] = r
+
+	switch d.Read.Type {
+	case ReadTail:
+		go r.tailLoop(ctx, m)
+	case ReadJournal:
+		go r.journalLoop(ctx, m)
+	case ReadExec:
+		go r.execLoop(ctx, m)
+	case ReadStream:
+		// Stream sources are owned by their runtime integration (the docker
+		// source registers itself on the http config); the registry detects
+		// and reports them but does not duplicate the stream.
+		delete(m.runs, source)
+		cancel()
+		return nil, fmt.Errorf("source %q is a stream source; attach it through its runtime integration", source)
+	case ReadPush:
+		go r.pushLoop(ctx, m)
+	default:
+		delete(m.runs, source)
+		cancel()
+		return nil, fmt.Errorf("source %q has unsupported read type %q", source, d.Read.Type)
+	}
+
+	info := r.info()
+	return &info, nil
+}
+
+// Detach stops a running source. Lines already produced stay in the buffer.
+func (m *Manager) Detach(source string) bool {
+	m.mu.Lock()
+	r, ok := m.runs[source]
+	if ok {
+		delete(m.runs, source)
+	}
+	m.mu.Unlock()
+	if ok {
+		r.cancel()
+		utils.Logger.WithFields(logrus.Fields{"source": source}).Info("Stopped reading source")
+	}
+	return ok
+}
+
+// Attachments lists the running sources.
+func (m *Manager) Attachments() []AttachmentInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]AttachmentInfo, 0, len(m.runs))
+	for _, r := range m.runs {
+		out = append(out, r.info())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Source < out[j].Source })
+	return out
+}
+
+// Attached reports whether a source is currently attached.
+func (m *Manager) Attached(source string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.runs[source]
+	return ok
+}
+
+// Close detaches everything.
+func (m *Manager) Close() {
+	m.mu.Lock()
+	sources := make([]string, 0, len(m.runs))
+	for s := range m.runs {
+		sources = append(sources, s)
+	}
+	m.mu.Unlock()
+	for _, s := range sources {
+		m.Detach(s)
+	}
+}
+
+func (r *run) info() AttachmentInfo {
+	return AttachmentInfo{
+		Source:      r.desc.Source,
+		Description: r.desc.Description,
+		ReadType:    string(r.desc.Read.Type),
+		Paths:       r.paths,
+		StartedAt:   r.started,
+		Lines:       r.lines.Load(),
+	}
+}
+
+// lineEvent is what a reader hands to the manager: the raw line plus where and
+// when it was read, and any fields the reader itself extracted (journal
+// entries carry unit/priority metadata outside the message text). Parsing,
+// labelling and producing stay in one place.
+type lineEvent struct {
+	raw    string
+	path   string
+	ts     time.Time
+	tsOK   bool
+	fields map[string]string
+}
+
+// handleLine parses one raw line, stamps the source's labels and pushes the
+// record into the message channel. It is the single funnel every reader type
+// goes through — the plan's "same pipeline, new readers" rule.
+func (r *run) handleLine(m *Manager, ev lineEvent) {
+	parsed := r.parser(ev.raw)
+	content := parsed.Content
+	if content == "" {
+		content = ev.raw
+	}
+
+	// Reader-extracted fields (journal metadata) merge under the parsed ones.
+	if len(ev.fields) > 0 {
+		merged := map[string]string{}
+		for k, v := range ev.fields {
+			merged[k] = v
+		}
+		for k, v := range parsed.Fields {
+			merged[k] = v
+		}
+		parsed.Fields = merged
+	}
+
+	// Filename-derived fields (pm2 app names, k8s pod metadata) merge last;
+	// an explicit field from the line wins over the filename.
+	if ev.path != "" && r.fileRe != nil {
+		if m := r.fileRe.FindStringSubmatch(filepath.Base(ev.path)); m != nil {
+			if parsed.Fields == nil {
+				parsed.Fields = map[string]string{}
+			}
+			for i, name := range r.fileRe.SubexpNames() {
+				if i > 0 && name != "" && parsed.Fields[name] == "" {
+					parsed.Fields[name] = m[i]
+				}
+			}
+		}
+	}
+
+	ts := time.Now()
+	if ev.tsOK {
+		ts = ev.ts
+	}
+	if parsed.TsOK {
+		ts = parsed.Ts
+	}
+
+	labs := r.labeler.Labels(parsed.Fields)
+	origin := labs.Origin(ev.path)
+	// Journal lines carry container metadata when the docker journald log
+	// driver is in use; keep it so the container facet keeps working.
+	if v := parsed.Fields["CONTAINER_NAME"]; v != "" {
+		origin.Container = v
+	}
+	if v := parsed.Fields["CONTAINER_ID"]; v != "" {
+		origin.ContainerId = v
+	}
+
+	r.lines.Add(1)
+	modes.ProduceMessageStringTimestamped(m.ch, content, LogType(labs.Level), origin, ts)
+}
+
+// tailLoop follows the source's files with the hardened tailer.
+func (r *run) tailLoop(ctx context.Context, m *Manager) {
+	opts := TailOptions{FullRead: r.desc.Read.FullRead}
+	err := TailFiles(ctx, r.paths, opts, func(line, path string) {
+		r.handleLine(m, lineEvent{raw: line, path: path})
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
+		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).
+			Error("Tail reader stopped")
+	}
+}
+
+// journalLoop follows systemd-journald via `journalctl -f -o json`. The
+// decision record: exec first (ships fast, works everywhere journald exists),
+// the native /run/systemd/journal/socket reader can replace it later without
+// touching this manager.
+func (r *run) journalLoop(ctx context.Context, m *Manager) {
+	args := []string{"-f", "-o", "json", "--no-pager", "-n"}
+	if r.desc.Read.FullRead {
+		args = append(args, "all")
+	} else {
+		args = append(args, "0")
+	}
+	if u := r.desc.Read.Unit; u != "" {
+		args = append(args, "-u", u)
+	}
+	r.commandLoop(ctx, m, "journalctl", args, journalLine)
+}
+
+// execLoop forks the descriptor's command and reads its stdout.
+func (r *run) execLoop(ctx context.Context, m *Manager) {
+	var cmd *exec.Cmd
+	if isWindows() {
+		cmd = exec.CommandContext(ctx, "cmd", "/c", r.desc.Read.Cmd)
+	} else {
+		cmd = exec.CommandContext(ctx, "sh", "-c", r.desc.Read.Cmd)
+	}
+	r.commandStream(ctx, m, cmd, func(line string) lineEvent {
+		return lineEvent{raw: line}
+	})
+}
+
+// pushLoop starts the descriptor's push protocol (syslog, OTLP) and feeds
+// every received record into the manager until the source is detached.
+func (r *run) pushLoop(ctx context.Context, m *Manager) {
+	addr := r.desc.Read.PushAddr
+	if addr == "" {
+		switch r.desc.Read.Push {
+		case "syslog":
+			addr = DefaultSyslogAddr
+		case "otlp":
+			addr = DefaultOTLPAddr
+		}
+	}
+
+	bound, err := startPushListener(ctx, r.desc.Read.Push, addr, func(line string) {
+		r.handleLine(m, lineEvent{raw: line})
+	})
+	if err != nil {
+		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).
+			Error("Starting push listener failed")
+		m.Detach(r.desc.Source)
+		return
+	}
+	r.paths = []string{r.desc.Read.Push + " " + bound}
+	<-ctx.Done()
+}
+
+// commandLoop forks a command and converts each output line with adapt.
+func (r *run) commandLoop(ctx context.Context, m *Manager, name string, args []string, adapt func(string) lineEvent) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	r.commandStream(ctx, m, cmd, adapt)
+}
+
+// commandStream runs a command and feeds every stdout line through adapt into
+// the manager until the command exits or ctx is cancelled.
+func (r *run) commandStream(ctx context.Context, m *Manager, cmd *exec.Cmd, adapt func(string) lineEvent) {
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).
+			Error("Starting reader command failed")
+		return
+	}
+	cmd.Stderr = nil
+	if err := cmd.Start(); err != nil {
+		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "cmd": cmd.String(), "error": err.Error()}).
+			Error("Starting reader command failed")
+		return
+	}
+
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if line == "" {
+			continue
+		}
+		r.handleLine(m, adapt(line))
+	}
+	if err := scanner.Err(); err != nil {
+		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).
+			Warn("Reader command output error")
+	}
+	// A command that exits on its own (journalctl dying with journald, for
+	// example) is logged; reconnection policy belongs to the service layer.
+	if err := cmd.Wait(); err != nil && ctx.Err() == nil {
+		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "cmd": cmd.String(), "error": err.Error()}).
+			Warn("Reader command exited")
+	}
+}
+
+// journalLine converts one `journalctl -o json` line into a lineEvent whose
+// fields mirror the journal entry: MESSAGE becomes the content, the entry's
+// own keys become fields (so descriptors can map _SYSTEMD_UNIT and friends),
+// and PRIORITY is exposed as a severity name for the level mapping.
+func journalLine(raw string) lineEvent {
+	ev := lineEvent{raw: raw}
+	var entry map[string]any
+	if err := json.Unmarshal([]byte(raw), &entry); err != nil {
+		return ev
+	}
+
+	fields := map[string]string{}
+	for k, v := range entry {
+		if k == "MESSAGE" {
+			continue
+		}
+		switch t := v.(type) {
+		case string:
+			fields[k] = t
+		case float64:
+			fields[k] = strconv.FormatInt(int64(t), 10)
+		case bool:
+			fields[k] = strconv.FormatBool(t)
+		default:
+			b, _ := json.Marshal(t)
+			fields[k] = string(b)
+		}
+	}
+
+	if p, ok := fields["PRIORITY"]; ok {
+		if n, err := strconv.Atoi(p); err == nil && n >= 0 && n < len(syslogSeverities) {
+			fields["severity"] = syslogSeverities[n]
+		}
+	}
+	if tsMicros, ok := fields["__REALTIME_TIMESTAMP"]; ok {
+		if n, err := strconv.ParseInt(tsMicros, 10, 64); err == nil && n > 0 {
+			ev.ts = time.UnixMicro(n)
+			ev.tsOK = true
+		}
+	}
+	if msg, ok := entry["MESSAGE"].(string); ok {
+		ev.raw = msg
+	} else if m, exists := entry["MESSAGE"]; exists && m != nil {
+		b, _ := json.Marshal(m)
+		ev.raw = string(b)
+	}
+
+	// The JSON entry travels as the parse input for JSON descriptors; the
+	// common journal descriptor maps fields directly, so expose them via a
+	// synthetic parse: the manager's parser runs over ev.raw. To let journal
+	// fields reach the labeler, stash them on the event and merge below.
+	ev.fields = fields
+	return ev
+}
+
+// syslogSeverities maps PRIORITY values to severity names (RFC 5424).
+var syslogSeverities = []string{"emerg", "alert", "crit", "err", "warning", "notice", "info", "debug"}

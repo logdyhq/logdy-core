@@ -1,0 +1,21 @@
+# Kubernetes node logs: the kubelet writes CRI-format lines to
+# /var/log/containers/*.log (symlinks into /var/log/pods/…). The pod,
+# namespace and container come from the file name; the CRI prefix
+# (<ts> <stream> <F|P> <msg>) is stripped by the parser.
+source: k8s
+description: Kubernetes container logs on the node (CRI format under /var/log/containers)
+tier: P0
+platform: [linux]
+detect:
+  - dir: /var/log/containers
+  - dir: /var/log/pods
+read:
+  type: tail
+  paths: ["/var/log/containers/*.log"]
+parse:
+  type: cri
+  file_pattern: '^(?P<pod>.+)_(?P<namespace>[^_]+)_(?P<container>[^_]+)-[a-f0-9]+\.log$'
+map:
+  source: k8s
+  service: "{namespace}/{pod}/{container}"
+  level: "{level}"

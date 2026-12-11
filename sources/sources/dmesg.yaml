@@ -1,0 +1,32 @@
+# Kernel ring buffer: `dmesg -w` follows new kernel messages (OOM killer,
+# filesystem errors, hardware warnings). The journald source covers the same
+# lines on systemd hosts (SYSLOG_IDENTIFIER=kernel) — attach one of the two.
+source: dmesg
+description: Kernel ring buffer follow (dmesg -w) — OOM killer and hardware events
+tier: P1
+platform: [linux]
+detect:
+  - cmd: dmesg
+  - file: /dev/kmsg
+read:
+  type: exec
+  cmd: "dmesg --raw -w"
+parse:
+  type: regex
+  pattern: '^(?:<(?P<pri>\d+)>)?\s*\[\s*(?P<ts>[\d.]+)\]\s*(?P<message>.*)$'
+  ts_field: ts
+map:
+  source: dmesg
+  service: "kernel"
+  level:
+    from: pri
+    modulo: 8
+    "0xx": emerg
+    "1xx": alert
+    "2xx": crit
+    "3xx": error
+    "4xx": warn
+    "5xx": notice
+    "6xx": info
+    "7xx": debug
+    default: info

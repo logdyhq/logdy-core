@@ -23,6 +23,16 @@ type MessageOrigin struct {
 	// from, when Logdy follows containers natively (`logdy docker`).
 	Container   string `json:"container,omitempty"`
 	ContainerId string `json:"container_id,omitempty"`
+	// Source, Service, Unit and Level are the labels a native log source
+	// stamps on every record (`logdy service` + the source registry): which
+	// kind of source produced the line (nginx, pm2, journald…), which service
+	// within it (vhost, pm2 app, container…), which systemd unit, and the
+	// severity the source's parser derived. They are what facets and
+	// per-source ring limits key on.
+	Source  string `json:"source,omitempty"`
+	Service string `json:"service,omitempty"`
+	Unit    string `json:"unit,omitempty"`
+	Level   string `json:"level,omitempty"`
 }
 
 type Message struct {

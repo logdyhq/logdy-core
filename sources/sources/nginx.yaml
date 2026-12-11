@@ -1,0 +1,29 @@
+# nginx access logs. Paths come from the running config (`nginx -T`, includes
+# expanded) rather than from distro defaults. The parser assumes the combined
+# log format — for a custom log_format, override this descriptor in
+# /etc/logdy/sources.d/ with parse.format set to your format string.
+source: nginx
+description: nginx access logs (combined format, paths from the running config)
+tier: P0
+detect:
+  - file: /etc/nginx/nginx.conf
+  - cmd: nginx
+resolve:
+  - run: nginx -T
+  - parse: access_log <path> [<format>]
+read:
+  type: tail
+  paths: ["/var/log/nginx/access.log"]
+parse:
+  type: log_format
+  format: '$remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent "$http_referer" "$http_user_agent"'
+  ts_field: time_local
+  ts_format: "02/Jan/2006:15:04:05 -0700"
+map:
+  source: nginx
+  service: "{host}"
+  level:
+    from: status
+    "5xx": error
+    "4xx": warn
+    default: info

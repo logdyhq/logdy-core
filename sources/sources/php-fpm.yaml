@@ -1,0 +1,31 @@
+# PHP-FPM logs: the pool error log, per-pool access.log and slowlog. Paths
+# come from the pool configs (/etc/php/*/fpm/pool.d/*.conf, /etc/php-fpm.d).
+source: php-fpm
+description: PHP-FPM pool logs (error, access.log, slowlog from the pool configs)
+tier: P1
+detect:
+  - dir: /etc/php
+  - dir: /etc/php-fpm.d
+  - cmd: php-fpm
+resolve:
+  - configs: /etc/php/*/fpm/pool.d/*.conf
+  - configs: /etc/php-fpm.d/*.conf
+  - parse: error_log = <path>
+  - configs: /etc/php/*/fpm/pool.d/*.conf
+  - configs: /etc/php-fpm.d/*.conf
+  - parse: access.log = <path>
+  - configs: /etc/php/*/fpm/pool.d/*.conf
+  - configs: /etc/php-fpm.d/*.conf
+  - parse: slowlog = <path>
+read:
+  type: tail
+  paths: ["/var/log/php*-fpm.log", "/var/log/php-fpm/*.log"]
+parse:
+  type: regex
+  pattern: '^\[(?P<ts>\d{2}-\w{3}-\d{4} \d{2}:\d{2}:\d{2})\] (?P<pid>[^:]+): (?P<level>\w+):\s*(?P<message>.*)$'
+  ts_field: ts
+  ts_format: "02-Jan-2006 15:04:05"
+map:
+  source: php-fpm
+  service: "{pool}"
+  level: "{level}"

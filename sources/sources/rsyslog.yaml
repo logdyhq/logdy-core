@@ -1,0 +1,27 @@
+# rsyslog-written text logs: syslog/messages, auth, kern, mail. The paths are
+# the union of Debian and RHEL layouts; unreadable ones simply never open.
+# Note: the same lines may also arrive via journald — attach one or the other
+# per file, or dedupe happens at read time (same source, same inode).
+source: rsyslog
+description: rsyslog text logs (syslog, messages, auth, kern, mail)
+tier: P0
+detect:
+  - file: /etc/rsyslog.conf
+  - file: /etc/syslog.conf
+  - file: /etc/rsyslog.d
+read:
+  type: tail
+  paths: [
+    "/var/log/syslog",
+    "/var/log/messages",
+    "/var/log/auth.log",
+    "/var/log/secure",
+    "/var/log/kern.log",
+    "/var/log/mail.log",
+  ]
+parse:
+  type: syslog
+map:
+  source: rsyslog
+  service: "{tag}"
+  level: "{severity_text}"

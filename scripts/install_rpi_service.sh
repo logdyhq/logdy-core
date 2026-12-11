@@ -21,6 +21,16 @@ if ! getent group "${SERVICE_GROUP}" >/dev/null 2>&1; then
   groupadd --system "${SERVICE_GROUP}"
 fi
 
+# Give the service user read access to the log sources `logdy service` follows:
+# the docker socket (container logs), the systemd journal and adm (/var/log/*
+# on Debian/Ubuntu). Only groups that exist on this host are added — a missing
+# supplementary group would keep the unit from starting.
+for grp in docker systemd-journal adm; do
+  if getent group "${grp}" >/dev/null 2>&1; then
+    usermod -aG "${grp}" "${SERVICE_USER}"
+  fi
+done
+
 mkdir -p /var/lib/logdy
 chown "${SERVICE_USER}:${SERVICE_GROUP}" /var/lib/logdy
 
@@ -28,7 +38,7 @@ tmp_service="$(mktemp)"
 cp packaging/systemd/logdy.service "${tmp_service}"
 sed -i "s/^User=.*/User=${SERVICE_USER}/" "${tmp_service}"
 sed -i "s/^Group=.*/Group=${SERVICE_GROUP}/" "${tmp_service}"
-sed -i "s|^ExecStart=.*|ExecStart=${BIN_PATH} --ui-ip 0.0.0.0 --port 8080 stdin|" "${tmp_service}"
+sed -i "s|^ExecStart=.*|ExecStart=${BIN_PATH} --ui-ip 0.0.0.0 --port 8080 service|" "${tmp_service}"
 
 install -m 0644 "${tmp_service}" "${SERVICE_PATH}"
 rm -f "${tmp_service}"
