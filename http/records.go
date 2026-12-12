@@ -515,8 +515,8 @@ func newRecordItem(msg models.Message) recordItem {
 	// record used to make json.Encoder fail *after* the status line was written,
 	// which turned the whole page into an empty 200: one corrupt record must not
 	// hide every other one.
-	if len(msg.JsonContent) > 0 && json.Valid(msg.JsonContent) {
-		item.JSON = msg.JsonContent
+	if body := msg.JSONBody(); len(body) > 0 && json.Valid(body) {
+		item.JSON = body
 	}
 
 	return item
@@ -699,9 +699,9 @@ func buildQueryFilter(query string) (func(models.Message) (bool, error), error) 
 func queryObject(msg models.Message) (map[string]any, error) {
 	object := map[string]any{}
 
-	if len(msg.JsonContent) > 0 {
+	if msg.IsJson || len(msg.JsonContent) > 0 {
 		var parsed any
-		if err := json.Unmarshal(msg.JsonContent, &parsed); err != nil {
+		if err := msg.DecodeJSON(&parsed); err != nil {
 			return nil, fmt.Errorf("record %d has invalid json: %w", msg.Seq, err)
 		}
 

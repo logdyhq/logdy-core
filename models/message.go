@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 )
 
 type LogType int
@@ -42,9 +43,12 @@ type Message struct {
 	// buffer. Unlike Id, which is a timestamp and can repeat, it never goes
 	// backwards and never repeats, so it is safe to use as a cursor. It survives
 	// eviction: a reader can tell exactly how many messages it missed.
-	Seq         uint64          `json:"seq"`
-	Mtype       LogType         `json:"log_type"`
-	Content     string          `json:"content"`
+	Seq     uint64  `json:"seq"`
+	Mtype   LogType `json:"log_type"`
+	Content string  `json:"content"`
+	// JsonContent is the parsed payload when it differs from the content
+	// (a middleware rewrite, a wrapper). A JSON line that is its own payload
+	// carries no copy here — Dedup reclaims it and DecodeJSON derives it.
 	JsonContent json.RawMessage `json:"json_content"`
 	IsJson      bool            `json:"is_json"`
 	Ts          int64           `json:"ts"`
@@ -110,4 +114,39 @@ type InitMessage struct {
 	// DockerEnabled tells the UI that this process can read container logs, so
 	// it shows the container picker. Older backends do not send it.
 	DockerEnabled bool `json:"dockerEnabled"`
+}
+
+// Dedup reclaims the payload copy when the JSON payload is the content
+// itself. The buffer stores one copy of such a line; the body is derived on
+// demand. Records where the two differ (middlewares rewriting json_content,
+// wrapped payloads) keep both.
+func (m *Message) Dedup() {
+	if m.IsJson && len(m.JsonContent) > 0 && string(m.JsonContent) == m.Content {
+		m.JsonContent = nil
+	}
+}
+
+// DecodeJSON decodes the record's JSON payload, whether it is stored beside
+// the content or derived from it.
+func (m *Message) DecodeJSON(v any) error {
+	if len(m.JsonContent) > 0 {
+		return json.Unmarshal(m.JsonContent, v)
+	}
+	if m.IsJson {
+		return json.Unmarshal([]byte(m.Content), v)
+	}
+	return errors.New("record is not json")
+}
+
+// JSONBody returns the raw JSON payload bytes when a caller needs the body
+// itself (serialisation). Deriving from the content copies, so callers that
+// only parse should use DecodeJSON.
+func (m *Message) JSONBody() []byte {
+	if len(m.JsonContent) > 0 {
+		return m.JsonContent
+	}
+	if m.IsJson {
+		return []byte(m.Content)
+	}
+	return nil
 }

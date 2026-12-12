@@ -62,11 +62,11 @@ func (e *extractSpec) cell(msg models.Message) Cell {
 }
 
 func (e *extractSpec) resolve(msg models.Message) (any, bool) {
-	if len(msg.JsonContent) == 0 {
+	if !msg.IsJson && len(msg.JsonContent) == 0 {
 		return nil, false
 	}
-	parsed, err := decodeJSON(msg.JsonContent)
-	if err != nil {
+	var parsed any
+	if err := msg.DecodeJSON(&parsed); err != nil {
 		return nil, false
 	}
 	return walkSegments(parsed, e.segments)

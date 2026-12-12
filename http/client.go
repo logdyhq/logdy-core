@@ -337,6 +337,34 @@ func (c *ClientsStruct) currentSet() *columns.Set {
 	return loader.Current()
 }
 
+// internLabels shares one backing per distinct label value. The labelers
+// render strings per record — "pm2" arriving 100k times would otherwise be
+// 100k separate allocations — and the labels repeat across nearly every
+// record of a source.
+var internPool sync.Map
+
+func internLabel(value string) string {
+	if value == "" {
+		return value
+	}
+	if canonical, ok := internPool.Load(value); ok {
+		return canonical.(string)
+	}
+	internPool.Store(value, value)
+	return value
+}
+
+func internOrigin(origin *MessageOrigin) {
+	if origin == nil {
+		return
+	}
+	origin.Source = internLabel(origin.Source)
+	origin.Service = internLabel(origin.Service)
+	origin.Unit = internLabel(origin.Unit)
+	origin.Level = internLabel(origin.Level)
+	origin.Container = internLabel(origin.Container)
+}
+
 // scanProgress is the live state of a full-buffer scan. Searching outside
 // the column data means walking every record (and, later, the content
 // store); the walk takes long enough that the user must see it moving.
@@ -780,6 +808,11 @@ func (c *ClientsStruct) Start() {
 				msg.FacetEpoch = set.Epoch()
 			}
 		}
+
+		// Lean storage on the way in: one copy of a JSON line (the payload is
+		// derived from the content when needed) and shared label strings.
+		msg.Dedup()
+		internOrigin(msg.Origin)
 
 		c.ringMu.Lock()
 		if msg.Ts < c.lastBuffedTs {

@@ -611,9 +611,9 @@ func lineObject(vm *goja.Runtime, msg models.Message) (*goja.Object, error) {
 		"ts":       msg.Ts,
 	}
 
-	if len(msg.JsonContent) > 0 {
+	if msg.IsJson || len(msg.JsonContent) > 0 {
 		var parsed any
-		if err := json.Unmarshal(msg.JsonContent, &parsed); err != nil {
+		if err := msg.DecodeJSON(&parsed); err != nil {
 			return nil, fmt.Errorf("record %d has invalid json: %w", msg.Seq, err)
 		}
 		line["json_content"] = parsed
