@@ -169,7 +169,7 @@ func TestApplyReadFilterClampsScannedToTheScanCap(t *testing.T) {
 	result := ReadWindowResult{}
 	candidates := []Message{{Seq: 1}, {Seq: 2}, {Seq: 3}}
 
-	out, err := applyReadFilter(result, candidates, ReadWindowRequest{Scan: 2})
+	out, err := (&ClientsStruct{}).applyReadFilter(result, candidates, ReadWindowRequest{Scan: 2})
 	require.NoError(t, err)
 
 	assert.Equal(t, 2, out.Scanned)

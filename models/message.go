@@ -50,6 +50,10 @@ type Message struct {
 	// (a middleware rewrite, a wrapper). A JSON line that is its own payload
 	// carries no copy here — Dedup reclaims it and DecodeJSON derives it.
 	JsonContent json.RawMessage `json:"json_content"`
+	// ContentRef names the body when it lives in the content store instead
+	// of beside the record: the buffer keeps lean rows, and readers
+	// materialise bodies on demand.
+	ContentRef ContentRef `json:"-"`
 	IsJson      bool            `json:"is_json"`
 	Ts          int64           `json:"ts"`
 	Origin      *MessageOrigin  `json:"origin"`
@@ -150,3 +154,16 @@ func (m *Message) JSONBody() []byte {
 	}
 	return nil
 }
+
+
+// ContentRef names one body in the content store: either the store's own
+// spill segments or the original file (a loaded log file needs no copy).
+type ContentRef struct {
+	File string
+	Seg  int32
+	Off  int64
+	Len  int32
+}
+
+// HasRef reports whether the body lives in the content store.
+func (m *Message) HasRef() bool { return m.ContentRef.Len > 0 }

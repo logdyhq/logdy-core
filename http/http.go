@@ -223,6 +223,9 @@ type Config struct {
 	// MaxSourceAge drops source records older than this on the way in;
 	// 0 means DEFAULT_SOURCE_MAX_AGE.
 	MaxSourceAge time.Duration
+	// ContentDir is where record bodies live on disk (the content store).
+	// Empty means ./logdy-content.
+	ContentDir string
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor

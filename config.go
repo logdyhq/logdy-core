@@ -215,6 +215,7 @@ func parseConfig(cmd *cobra.Command) {
 	config.MaxSourceShare = getSourceShareCfgVal(cmd, prefix+"MAX_SOURCE_SHARE")
 	config.MaxSourceLines = getSourceMaxLinesCfgVal(cmd, prefix+"SOURCE_MAX_LINES")
 	config.MaxSourceAge = getSourceMaxAgeCfgVal(cmd, prefix+"SOURCE_MAX_AGE")
+	config.ContentDir = getStringCfgVal("content-dir", prefix+"CONTENT_DIR", cmd)
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)

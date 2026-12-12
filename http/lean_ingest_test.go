@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/logdyhq/logdy-core/contentstore"
 	. "github.com/logdyhq/logdy-core/models"
 
 	"github.com/stretchr/testify/assert"
@@ -81,4 +82,49 @@ func TestInternedLabelsShareBacking(t *testing.T) {
 		return false
 	})
 	assert.Len(t, seen, 1, "equal labels share one backing")
+}
+
+// With a content store the buffer keeps lean rows: the body lives on disk and
+// every reader — the page serialisation, the query filter, the byte budget —
+// sees it materialised at its own boundary.
+func TestLeanRowsWithContentStore(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	store, err := contentstore.Open(t.TempDir(), 0, 0)
+	require.NoError(t, err)
+	defer store.Close()
+	f.clients.SetContentStore(store)
+
+	body := `{"level":"error","msg":"boom"}`
+	f.ch <- Message{
+		Id:          "1",
+		Content:     body,
+		JsonContent: json.RawMessage(body),
+		IsJson:      true,
+		Mtype:       MessageTypeStdout,
+		Ts:          time.Now().UnixMilli(),
+		Origin:      &MessageOrigin{Source: "pm2"},
+	}
+	waitForTotal(t, f.clients, 1)
+
+	// the buffered row is lean: no body resident
+	f.clients.ringMu.RLock()
+	stored, ok := f.clients.ring.At(0)
+	f.clients.ringMu.RUnlock()
+	require.True(t, ok)
+	assert.Empty(t, stored.Content, "the body is not resident")
+	assert.True(t, stored.HasRef())
+
+	// the page still serialises the body and its json
+	_, page := f.records(t, "limit=5")
+	require.NotEmpty(t, page.Items)
+	assert.Equal(t, body, page.Items[0].Content)
+	assert.JSONEq(t, body, string(page.Items[0].JSON))
+
+	// queries match over the materialised body
+	_, hit := f.records(t, "q="+url.QueryEscape(`data.msg == "boom"`))
+	assert.Equal(t, 1, hit.Returned)
+
+	// and the budget bills the row plus its share of the ref, not the body
+	assert.Equal(t, RECORD_OVERHEAD_BYTES+ORIGIN_OVERHEAD_BYTES+int64(len(body))/8,
+		f.clients.Window().Bytes)
 }

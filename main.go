@@ -237,6 +237,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("buffer-size", "", "32M", "Max amount of memory used by the message buffer, in bytes or with a K/M/G suffix. On buffer overflow, oldest messages are removed. The item cap (--max-message-count) still applies. (env: LOGDY_BUFFER_SIZE)")
 	rootCmd.PersistentFlags().StringP("max-source-share", "", "0.5", "How much of the message buffer a single source may hold (0-1] before it starts rotating its own tail instead of evicting other sources' records (env: LOGDY_MAX_SOURCE_SHARE)")
 	rootCmd.PersistentFlags().StringP("source-max-lines", "", "0", "Optional cap on how many lines a single source keeps in the buffer (0 = unlimited) (env: LOGDY_SOURCE_MAX_LINES)")
+	rootCmd.PersistentFlags().StringP("content-dir", "", "logdy-content", "Directory for the on-disk content store: record bodies live here and the buffer keeps lean rows (env: LOGDY_CONTENT_DIR)")
 	rootCmd.PersistentFlags().StringP("source-max-age", "", "0", "Optional age limit for loading a source's lines, e.g. 30d or 720h (0 = unlimited) (env: LOGDY_SOURCE_MAX_AGE)")
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "Verbose logs")
 	rootCmd.PersistentFlags().BoolP("disable-ansi-code-stripping", "", false, "Use this flag to disable Logdy from stripping ANSI sequence codes")

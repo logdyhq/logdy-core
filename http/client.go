@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/logdyhq/logdy-core/columns"
+	"github.com/logdyhq/logdy-core/contentstore"
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/ring"
 	"github.com/logdyhq/logdy-core/utils"
@@ -202,6 +203,10 @@ type ClientsStruct struct {
 	// maxAgeMs drops source-labelled records older than this on the way in
 	// (0 = no limit).
 	maxAgeMs int64
+	// content keeps record bodies outside the message buffer; nil means
+	// bodies stay beside their records (tests, stdin without a store).
+	content *contentstore.Store
+
 	// scan tracks a full-buffer scan's progress for the UI.
 	scan scanProgress
 
@@ -303,11 +308,35 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 
 // weighMessage is how the buffer bills one message.
 func weighMessage(m Message) int64 {
-	size := int64(len(m.Content)) + int64(len(m.JsonContent)) + RECORD_OVERHEAD_BYTES
+	size := RECORD_OVERHEAD_BYTES
+	if m.HasRef() {
+		// the body lives in the content store: only the row is resident
+		size += int64(m.ContentRef.Len) / 8 // rough share of the ref bookkeeping
+	} else {
+		size += int64(len(m.Content)) + int64(len(m.JsonContent))
+	}
 	if m.Origin != nil {
 		size += ORIGIN_OVERHEAD_BYTES
 	}
 	return size
+}
+
+// SetContentStore attaches the body store; records buffered afterwards keep
+// lean rows and resolve their bodies on demand.
+func (c *ClientsStruct) SetContentStore(store *contentstore.Store) {
+	c.content = store
+}
+
+// materialise resolves a lean record's body from the content store. Readers
+// ask for it at their boundary (a page, a filter check, an export line)
+// instead of the buffer holding every body resident.
+func (c *ClientsStruct) materialize(m Message) Message {
+	if m.Content == "" && c.content != nil && m.HasRef() {
+		if body, err := c.content.Get(m.ContentRef); err == nil {
+			m.Content = string(body)
+		}
+	}
+	return m
 }
 
 // PurgeSource drops every buffered record of a source. Detaching a source
@@ -435,6 +464,7 @@ const facetCacheCap = 200_000
 // handlers, so records indexed by an older compilation are recomputed here
 // instead of reporting facets that no longer match the layout.
 func (c *ClientsStruct) FacetsFor(msg Message) []models.Facet {
+	msg = c.materialize(msg)
 	set := c.currentSet()
 	if set == nil {
 		// no layout attached: whatever the ingest indexed stands
@@ -481,6 +511,7 @@ func (c *ClientsStruct) withColumns(msg Message) Message {
 	if loader == nil {
 		return msg
 	}
+	msg = c.materialize(msg)
 
 	set := loader.Current()
 	if set == nil {
@@ -644,7 +675,12 @@ func (c *ClientsStruct) SnapshotTail(n int) []Message {
 		from = size - n
 	}
 
-	return c.ring.Slice(from, size)
+	msgs := c.ring.Slice(from, size)
+	// A snapshot is for reading: bodies come back with their rows.
+	for i := range msgs {
+		msgs[i] = c.materialize(msgs[i])
+	}
+	return msgs
 }
 
 // Messages returns a snapshot of the messages currently held in the buffer,
@@ -810,9 +846,17 @@ func (c *ClientsStruct) Start() {
 		}
 
 		// Lean storage on the way in: one copy of a JSON line (the payload is
-		// derived from the content when needed) and shared label strings.
+		// derived from the content when needed), shared label strings, and —
+		// with a content store — the body itself on disk. The buffer keeps a
+		// lean row; readers materialise the body at their boundary.
 		msg.Dedup()
 		internOrigin(msg.Origin)
+		if c.content != nil {
+			if ref, err := c.content.Put([]byte(msg.Content)); err == nil {
+				msg.ContentRef = ref
+				msg.Content = ""
+			}
+		}
 
 		c.ringMu.Lock()
 		if msg.Ts < c.lastBuffedTs {
@@ -944,6 +988,18 @@ func InitializeClients(config Config) *ClientsStruct {
 	loader := columns.NewLoader(config.ConfigFilePath)
 	loader.SetFallback(config.DefaultLayout)
 	Clients.SetColumnsLoader(loader)
+
+	// Bodies live on disk so the buffer keeps lean rows; the store sits next
+	// to the config file unless told otherwise.
+	contentDir := config.ContentDir
+	if contentDir == "" {
+		contentDir = "logdy-content"
+	}
+	if store, err := contentstore.Open(contentDir, contentstore.DefaultSegmentSize, contentstore.DefaultBudget); err == nil {
+		Clients.SetContentStore(store)
+	} else {
+		utils.Logger.WithField("error", err).Warn("content store unavailable, bodies stay in the buffer")
+	}
 
 	return Clients
 }

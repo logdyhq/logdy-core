@@ -221,12 +221,12 @@ func describe(msg models.Message) (level string, source string, message string) 
 	}
 
 	message = msg.Content
-	if len(msg.JsonContent) == 0 {
+	if !msg.IsJson && len(msg.JsonContent) == 0 {
 		return "", source, message
 	}
 
 	var parsed map[string]any
-	if err := json.Unmarshal(msg.JsonContent, &parsed); err != nil {
+	if err := msg.DecodeJSON(&parsed); err != nil {
 		return "", source, message
 	}
 

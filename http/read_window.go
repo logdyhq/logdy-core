@@ -146,7 +146,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 
 		result.Truncated = take < available
 
-		return applyReadFilter(result, candidates, req)
+		return c.applyReadFilter(result, candidates, req)
 
 	case req.Around != nil:
 		idx := c.indexOfNearest(*req.Around)
@@ -197,7 +197,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		c.ringMu.RUnlock()
 
 		result.Scanned = len(candidates)
-		return applyTailFilter(result, candidates, req)
+		return c.applyTailFilter(result, candidates, req)
 
 	default:
 		tail := req.Tail
@@ -218,7 +218,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 
 			// The byte cap applies to tail reads as well: a page of very large
 			// lines must not be able to ignore it just because no filter ran.
-			return applyReadFilter(result, items, req)
+			return c.applyReadFilter(result, items, req)
 		}
 
 		// A filtered tail read wants the newest matching records. Examine the
@@ -236,7 +236,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		items := c.ring.Slice(from, hi)
 		c.ringMu.RUnlock()
 
-		return applyTailFilter(result, items, req)
+		return c.applyTailFilter(result, items, req)
 	}
 }
 
@@ -269,7 +269,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 	for _, msg := range candidates {
 		matched := true
 		if req.Filter != nil {
-			ok, err := req.Filter(msg)
+			ok, err := req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
 			}
@@ -293,7 +293,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 
 // applyReadFilter walks candidates oldest-first, keeping matching records until
 // a limit, byte or scan cap is hit.
-func applyReadFilter(result ReadWindowResult, candidates []models.Message, req ReadWindowRequest) (ReadWindowResult, error) {
+func (c *ClientsStruct) applyReadFilter(result ReadWindowResult, candidates []models.Message, req ReadWindowRequest) (ReadWindowResult, error) {
 	items := make([]models.Message, 0, len(candidates))
 	bytes := 0
 	scanned := 0
@@ -307,7 +307,7 @@ func applyReadFilter(result ReadWindowResult, candidates []models.Message, req R
 
 		matched := true
 		if req.Filter != nil {
-			ok, err := req.Filter(msg)
+			ok, err := req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
 			}
@@ -386,7 +386,7 @@ func addFacetCounts(counts map[string]map[string]int, facets []models.Facet) map
 
 // applyTailFilter keeps the newest matching records of a candidate window,
 // bounded by the limit and byte caps, and returns them oldest first.
-func applyTailFilter(result ReadWindowResult, candidates []models.Message, req ReadWindowRequest) (ReadWindowResult, error) {
+func (c *ClientsStruct) applyTailFilter(result ReadWindowResult, candidates []models.Message, req ReadWindowRequest) (ReadWindowResult, error) {
 	matches := make([]models.Message, 0, len(candidates))
 	scanned := 0
 
@@ -394,7 +394,7 @@ func applyTailFilter(result ReadWindowResult, candidates []models.Message, req R
 		scanned++
 
 		if req.Filter != nil {
-			ok, err := req.Filter(msg)
+			ok, err := req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
 			}
@@ -491,6 +491,9 @@ func gapFor(after uint64, window WindowInfo) uint64 {
 }
 
 func messagePayloadSize(m models.Message) int {
+	if m.HasRef() {
+		return int(m.ContentRef.Len)
+	}
 	return len(m.Content) + len(m.JsonContent)
 }
 

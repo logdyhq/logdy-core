@@ -404,6 +404,11 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			response.NextCursor = encodeCursor(result.Window.Generation, result.NextSeq)
 		}
 
+		// Materialise bodies once, in place: the item serialisation and the
+		// column rendering both read them.
+		for i := range result.Items {
+			result.Items[i] = clients.materialize(result.Items[i])
+		}
 		for _, msg := range result.Items {
 			response.Items = append(response.Items, newRecordItem(msg))
 		}

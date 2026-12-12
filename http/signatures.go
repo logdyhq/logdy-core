@@ -121,7 +121,7 @@ func handleV1Signatures(config *Config, clients *ClientsStruct) http.HandlerFunc
 
 		collector := signatures.NewCollector(limit, context)
 		for _, msg := range result.Items {
-			collector.Add(msg)
+			collector.Add(clients.materialize(msg))
 		}
 		fromSeq, toSeq, scanned := collector.Window()
 
