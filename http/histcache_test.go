@@ -135,3 +135,32 @@ func TestWindowedReadSkipsEvaluationOutsideTheWindow(t *testing.T) {
 	assert.Equal(t, 5, result.Scanned)
 	assert.Equal(t, 5, len(result.Items))
 }
+
+// The scan budget counts WINDOW rows. On an unsorted buffer the newest
+// records can sit far away from the zoom window; spending the budget on them
+// made a zoom come back empty (the real-host report this fixes).
+func TestBudgetedWindowedReadKeepsTheWindowRows(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := time.Now().Add(-6 * time.Hour).UnixMilli()
+	// 30 old records in the window, then 100 newer ones outside it
+	for i := 0; i < 30; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: "old", Mtype: MessageTypeStdout, Ts: base + int64(i)*1000}
+	}
+	for i := 0; i < 100; i++ {
+		f.ch <- Message{Id: fmt.Sprint(100 + i), Content: "new", Mtype: MessageTypeStdout, Ts: base + int64(3600+i)*1000}
+	}
+	waitForTotal(t, f.clients, 130)
+
+	// a budget far smaller than the buffer, like the UI's default read
+	result, err := f.clients.ReadWindow(ReadWindowRequest{
+		Scan:   50,
+		Limit:  500,
+		FromTs: base,
+		ToTs:   base + 29*1000,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 30, len(result.Items), "the window rows come back, not the newest slice")
+	assert.Equal(t, 30, result.Scanned, "the budget spent on the window")
+}

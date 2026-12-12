@@ -185,15 +185,11 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if to > hi {
 			to = hi
 		}
-		examined := to - lo
-		if req.Scan > 0 && examined > req.Scan {
-			examined = req.Scan
+		budget := to - lo
+		if req.Scan > 0 && budget > req.Scan {
+			budget = req.Scan
 		}
-		from := to - examined
-		if from < lo {
-			from = lo
-		}
-		candidates := c.ring.Slice(from, to)
+		candidates := windowedTail(c.ring.Slice(lo, to), req, budget)
 		c.ringMu.RUnlock()
 
 		result.Scanned = len(candidates)
@@ -225,19 +221,43 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		// newest Scan records (not just the newest Limit ones, or a query for a
 		// rare line would come back empty while matches sit further back), then
 		// keep the newest matches and hand them back oldest first.
-		examined := hi - lo
-		if req.Scan > 0 && examined > req.Scan {
-			examined = req.Scan
+		budget := hi - lo
+		if req.Scan > 0 && budget > req.Scan {
+			budget = req.Scan
 		}
-		from := hi - examined
-		if from < lo {
-			from = lo
-		}
-		items := c.ring.Slice(from, hi)
+		items := windowedTail(c.ring.Slice(lo, hi), req, budget)
 		c.ringMu.RUnlock()
 
 		return c.applyTailFilter(result, items, req)
 	}
+}
+
+// windowedTail keeps the newest records within the time window, up to the
+// scan budget. The budget counts WINDOW rows: on an unsorted buffer the
+// newest records in the ring can sit far away from the window, and spending
+// the budget on them makes a zoom come back empty.
+func windowedTail(all []models.Message, req ReadWindowRequest, budget int) []models.Message {
+	if req.FromTs == 0 && req.ToTs == 0 {
+		if budget > 0 && len(all) > budget {
+			return all[len(all)-budget:]
+		}
+		return all
+	}
+
+	if budget <= 0 || budget > len(all) {
+		budget = len(all)
+	}
+	kept := make([]models.Message, 0, budget)
+	for i := len(all) - 1; i >= 0 && len(kept) < budget; i-- {
+		if outsideWindow(req, all[i].Ts) {
+			continue
+		}
+		kept = append(kept, all[i])
+	}
+	for i, j := 0, len(kept)-1; i < j; i, j = i+1, j-1 {
+		kept[i], kept[j] = kept[j], kept[i]
+	}
+	return kept
 }
 
 // outsideWindow reports whether a record falls outside the requested time
@@ -262,16 +282,12 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 
 	lo, hi := c.tsBoundsLocked(req)
 
-	examined := hi - lo
-	if req.Scan > 0 && examined > req.Scan {
-		examined = req.Scan
-	}
-	from := hi - examined
-	if from < lo {
-		from = lo
+	budget := hi - lo
+	if req.Scan > 0 && budget > req.Scan {
+		budget = req.Scan
 	}
 
-	candidates := c.ring.Slice(from, hi)
+	candidates := windowedTail(c.ring.Slice(lo, hi), req, budget)
 	c.ringMu.RUnlock()
 
 	items := make([]models.Message, 0, len(candidates))
