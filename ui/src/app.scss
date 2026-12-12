@@ -639,14 +639,33 @@
     }
   }
 
-  // the buckets the rows on screen cover stand out of the whole buffer: the
-  // rest of the bars stay as context, only while the chart is unzoomed
-  .timeline-bars.has-preview .timeline-bar {
-    opacity: .22;
+  // The rows on screen are marked two ways: the bars they cover stand out
+  // gently (the chart keeps its context instead of going dark), and the
+  // precise span they read is drawn as a band that slides with the scroll.
+  // No opacity transitions here: a per-bar fade during a scroll smears the
+  // whole chart.
+  .timeline-reading {
+    z-index: 1;
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    background: color-mix(in srgb, var(--info, #4c9aff) 10%, transparent);
+    border-left: 1px solid color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
+    border-right: 1px solid color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
+    pointer-events: none;
+  }
 
-    &.active,
-    &:hover {
-      opacity: 1;
+  .timeline-bars.has-preview {
+    position: relative;
+
+    .timeline-bar {
+      opacity: .55;
+      transition: none;
+
+      &.active,
+      &:hover {
+        opacity: 1;
+      }
     }
   }
 

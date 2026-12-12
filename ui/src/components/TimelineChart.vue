@@ -488,6 +488,29 @@ const groupOptions = computed(() => {
  */
 const previewing = computed(() => activeBars.value.size > 0)
 
+/**
+ * The exact time span the rows on screen cover, as a fraction of the axis.
+ * The bars are whole buckets (ten minutes wide, say) while the rows may span
+ * two minutes: the band is the precise mark, and it moves smoothly with the
+ * scroll instead of snapping between buckets.
+ */
+const readingBand = computed(() => {
+    const histogram = props.histogram
+    const visible = props.visible
+    if (!histogram || !visible || !previewing.value || histogram.lastTs <= histogram.firstTs) {
+        return null
+    }
+
+    const span = histogram.lastTs - histogram.firstTs
+    const from = Math.min(1, Math.max(0, (visible.from - histogram.firstTs) / span))
+    const to = Math.min(1, Math.max(0, (visible.to - histogram.firstTs) / span))
+
+    return {
+        left: `${(from * 100).toFixed(3)}%`,
+        width: `${(Math.max(0.002, to - from) * 100).toFixed(3)}%`,
+    }
+})
+
 const onGroupChoice = (value: string) => {
     emit("group", value.length > 0 ? value : null)
 }
@@ -499,6 +522,7 @@ const onGroupChoice = (value: string) => {
         :data-from-ts="histogram?.firstTs ?? 0" :data-to-ts="histogram?.lastTs ?? 0" @pointerdown="onPointerDown"
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
         <div class="timeline-bars" v-if="hasData" :class="{ 'has-preview': previewing }" :style="{ height: barHeight + 'px' }">
+            <div v-if="readingBand" class="timeline-reading" :style="readingBand"></div>
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
                 :class="{ active: activeBars.has(index), stacked: grouped }"
                 :style="{ height: height + 'px', width: `calc(${barWidthPercent}% - 1px)` }"
