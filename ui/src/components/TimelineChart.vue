@@ -482,11 +482,11 @@ const groupOptions = computed(() => {
 })
 
 /**
- * The chart marks the buckets the rows on screen cover — but only while it
- * shows the whole buffer: zoomed in, every bar is in view and the highlight
- * would say nothing.
+ * The chart marks the buckets the rows on screen cover, zoomed or not: a
+ * page is usually a slice of the window it sits in, and the highlight says
+ * where in the view the table is reading.
  */
-const previewing = computed(() => !props.zoomed && activeBars.value.size > 0)
+const previewing = computed(() => activeBars.value.size > 0)
 
 const onGroupChoice = (value: string) => {
     emit("group", value.length > 0 ? value : null)
