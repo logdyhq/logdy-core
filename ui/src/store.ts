@@ -829,6 +829,17 @@ export const useMainStore = defineStore("main", () => {
                 const seen = new Set((page.value?.items ?? []).map(item => item.seq ?? item.id))
                 const newer = result.items.filter(item => !seen.has(item.seq ?? item.id))
 
+                if (newer.length === 0) {
+                    // nothing arrived inside the window: the page keeps its
+                    // rows AND its counts, and only the edges learn where
+                    // the window ends. An empty answer is not a new page.
+                    page.value = {
+                        ...page.value!,
+                        hasMoreAfter: result.hasMoreAfter,
+                        hasMoreBefore: result.firstSeq < oldestSeq.value,
+                    }
+                } else {
+                
                 let items = [...newer, ...(page.value?.items ?? [])]
                 let droppedAt: "top" | "bottom" | null = null
                 let dropped = 0
@@ -848,6 +859,7 @@ export const useMainStore = defineStore("main", () => {
                 }
 
                 shift = { added: newer.length, addedAt: "top", dropped, droppedAt }
+                }
 
                 // back at the head means following the process again
                 if (!result.hasMoreAfter) {
@@ -859,6 +871,15 @@ export const useMainStore = defineStore("main", () => {
                 const seen = new Set((page.value?.items ?? []).map(item => item.seq ?? item.id))
                 const older = result.items.filter(item => !seen.has(item.seq ?? item.id))
 
+                if (older.length === 0) {
+                    // nothing older inside the window: keep the page whole
+                    page.value = {
+                        ...page.value!,
+                        hasMoreBefore: result.hasMoreBefore,
+                        hasMoreAfter: result.hasMoreAfter,
+                    }
+                } else {
+                
                 // the pages are newest first, so the older one goes last
                 let items = [...(page.value?.items ?? []), ...older]
                 let droppedAt: "top" | "bottom" | null = null
@@ -886,6 +907,8 @@ export const useMainStore = defineStore("main", () => {
                     newerAvailable.value = true
                 }
                 page.value = merged
+                }
+                // walking back stops following the process
                 following.value = false
             } else {
                 page.value = result

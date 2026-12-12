@@ -381,8 +381,11 @@ onMounted(async () => {
 
     const total = store.displayRows.length
     const desc = store.layout.settings.entriesOrder === "desc"
-    const nearTop = rowWindow.value.start <= PREFETCH
-    const nearBottom = rowWindow.value.end >= total - PREFETCH
+    // The RENDER window is block-quantised (smooth scrolling), so its edges
+    // lag the scroll; the visible range is the honest signal for "the user
+    // is at the edge".
+    const nearTop = rowWindow.value.visibleStart <= PREFETCH
+    const nearBottom = rowWindow.value.visibleEnd >= total - PREFETCH
 
     if (nearTop) {
       void (desc ? store.loadNewer() : store.loadOlder()).then(applyShift)
