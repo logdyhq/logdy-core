@@ -53,10 +53,10 @@ type Message struct {
 	// ContentRef names the body when it lives in the content store instead
 	// of beside the record: the buffer keeps lean rows, and readers
 	// materialise bodies on demand.
-	ContentRef ContentRef `json:"-"`
-	IsJson      bool            `json:"is_json"`
-	Ts          int64           `json:"ts"`
-	Origin      *MessageOrigin  `json:"origin"`
+	ContentRef ContentRef     `json:"-"`
+	IsJson     bool           `json:"is_json"`
+	Ts         int64          `json:"ts"`
+	Origin     *MessageOrigin `json:"origin"`
 	// Columns are the layout columns rendered for this message, keyed by column
 	// id. They are computed when the message is delivered to a client; the buffer
 	// keeps the raw message only, so rendering never inflates the memory budget.
@@ -154,7 +154,6 @@ func (m *Message) JSONBody() []byte {
 	}
 	return nil
 }
-
 
 // ContentRef names one body in the content store: either the store's own
 // spill segments or the original file (a loaded log file needs no copy).

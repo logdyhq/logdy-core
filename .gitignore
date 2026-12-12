@@ -1,3 +1,6 @@
 logdy-core
 bin/
 .dev/
+
+# the content store writes segments at runtime
+logdy-content/
