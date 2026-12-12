@@ -234,6 +234,9 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 			state.scannedUpTo = msg.Seq
+			if !inWindow(msg.Ts) {
+				continue
+			}
 			state.evaluated++
 
 			ok := true

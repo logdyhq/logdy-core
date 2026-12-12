@@ -262,47 +262,14 @@ export const useMainStore = defineStore("main", () => {
         return `${start} – ${until}`
     })
 
-    /** The selected timeframe as query terms: it filters the whole buffer, not the page. */
-    const timeframeQuery = computed(() => {
-        const terms: string[] = []
-
-        if (datepicker.value.from > 0) {
-            terms.push(`ts >= ${datepicker.value.from * 1000}`)
-        }
-        if (datepicker.value.to > 0) {
-            terms.push(`ts <= ${datepicker.value.to * 1000}`)
-        }
-
-        // The loaded window is a slice of the timeframe: a cursor says how far into
-        // it the page has been moved. Without it the page is the newest records.
-        if (loadCursor.value !== null && loadCursor.value > 0) {
-            terms.push(`ts <= ${Math.round(loadCursor.value)}`)
-        }
-
-        return terms
-    })
-
     /**
-     * The expression the backend evaluates: the user's query and the timeframe
-     * are one query, so a timeframe narrows the whole buffer instead of the rows
-     * on screen.
+     * The expression the backend evaluates. A timeframe is a time WINDOW, not
+     * a predicate: it travels as from/to bounds (which the engine applies
+     * with a comparison before any query evaluation) instead of ts terms
+     * inside the query. Keeping it out of the expression also keeps the
+     * chart's incremental answers reusable across zooms.
      */
-    const effectiveQuery = computed(() => {
-        const query = breserQuery.value.trim()
-        const timeframe = timeframeQuery.value
-
-        if (timeframe.length === 0) {
-            return query
-        }
-
-        const terms = [...timeframe]
-        if (query.length > 0) {
-            // the user expression keeps its own precedence
-            terms.unshift(`(${query})`)
-        }
-
-        return terms.join(' and ')
-    })
+    const effectiveQuery = computed(() => breserQuery.value.trim())
 
     /**
      * Applies a timeframe and zooms the chart into it.

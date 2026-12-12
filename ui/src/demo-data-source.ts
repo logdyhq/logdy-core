@@ -129,7 +129,7 @@ export class DemoDataSource implements DataSource {
 
     /** The records that match a query and facet selection. */
     private matching(query: RecordsQuery): Message[] {
-        let candidates = this.messages
+        let candidates = this.withinWindow(query)
 
         if (query.query && query.query.trim().length > 0) {
             const error = BreserSetQuery(query.query)
@@ -166,6 +166,13 @@ export class DemoDataSource implements DataSource {
     async fetchScanStatus(): Promise<ScanStatus> {
         // the demo's rows are local; there is never a scan in flight
         return { running: false, total: 0, scanned: 0, matched: 0, elapsed_ms: 0 }
+    }
+
+    /** The time window is a hard bound, like the server's from/to scan bounds. */
+    private withinWindow(query: RecordsQuery): Message[] {
+        return this.messages.filter(message =>
+            (!query.timeFrom || message.ts >= query.timeFrom) &&
+            (!query.timeTo || message.ts <= query.timeTo))
     }
 
     async fetchFacets(query: RecordsQuery): Promise<FacetsPage> {
@@ -275,7 +282,7 @@ export class DemoDataSource implements DataSource {
             this.initialised = true
         }
 
-        let candidates = this.messages
+        let candidates = this.withinWindow(query)
 
         if (query.query && query.query.trim().length > 0) {
             const error = BreserSetQuery(query.query)

@@ -120,17 +120,22 @@ describe("page based view", () => {
         expect(calls[0].limit).toBeGreaterThan(0)
     })
 
-    it("turns the timeframe into part of the query", async () => {
+    it("sends the timeframe as time bounds, not as query terms", async () => {
         const { source, calls } = fakeSource(async () => page())
         store.setDataSource(source)
 
         store.datepicker = { from: 1700000000, to: 1700000100 }
         await store.loadPage()
 
-        expect(calls[0].query).toBe("ts >= 1700000000000 and ts <= 1700000100000")
+        // a timeframe is a window: it rides as bounds the engine applies
+        // with a comparison, so a zoom never pays for query evaluation over
+        // records outside it
+        expect(calls[0].query).toBe("")
+        expect(calls[0].timeFrom).toBe(1700000000000)
+        expect(calls[0].timeTo).toBe(1700000100000)
     })
 
-    it("combines the user query with the timeframe", async () => {
+    it("keeps the user query pure while the timeframe rides as bounds", async () => {
         const { source, calls } = fakeSource(async () => page())
         store.setDataSource(source)
 
@@ -139,7 +144,9 @@ describe("page based view", () => {
         store.datepicker = { from: 1700000000, to: 0 }
         await store.loadPage()
 
-        expect(calls[0].query).toBe('(level == "error") and ts >= 1700000000000')
+        expect(calls[0].query).toBe('level == "error"')
+        expect(calls[0].timeFrom).toBe(1700000000000)
+        expect(calls[0].timeTo).toBeUndefined()
     })
 
     it("clears the timeframe back to the whole buffer", async () => {
@@ -449,8 +456,8 @@ describe("the visible window", () => {
         const after = queries(source).at(-1)!
 
         expect(store.loadCursor).toBe(1700000500000)
-        expect(after.query).toContain("ts <= 1700000500000")
-        expect(before.query).not.toContain("ts <= 1700000500000")
+        expect(after.timeTo).toBe(1700000500000)
+        expect(before.timeTo).toBe(1700001000000)
     })
 
     it("forgets the cursor when the timeframe changes", async () => {
@@ -558,7 +565,7 @@ describe("scrolling away from a clicked bar", () => {
         await store.loadWindow(1700000500000)
 
         const placed = queries(source).at(-1)!
-        expect(placed.query).toContain("ts <= 1700000500000")
+        expect(placed.timeTo).toBe(1700000500000)
         expect(store.loadCursor).toBe(1700000500000)
 
         await store.loadNewer()
@@ -568,8 +575,7 @@ describe("scrolling away from a clicked bar", () => {
         // the cursor placed the first page; going forward is bounded by the
         // timeframe only, or nothing newer could ever load
         expect(store.loadCursor).toBeNull()
-        expect(forward.query).not.toContain("ts <= 1700000500000")
-        expect(forward.query).toContain("ts <= 1700001000000")
+        expect(forward.timeTo).toBe(1700001000000)
         expect(forward.afterSeq).toBeGreaterThan(0)
     })
 

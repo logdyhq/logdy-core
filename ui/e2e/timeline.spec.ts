@@ -39,7 +39,8 @@ test.describe("log timeline", () => {
             }
             const params = new URLSearchParams(url.url().split("?")[1])
 
-            return (params.get("q") ?? "").includes("ts >=")
+            // the timeframe travels as from/to bounds, not as query terms
+            return params.get("from") !== null
         })
 
         const y = box!.y + box!.height / 2
@@ -50,10 +51,10 @@ test.describe("log timeline", () => {
 
         const filtered = await request
         const params = new URLSearchParams(filtered.url().split("?")[1])
-        const query = params.get("q") ?? ""
 
-        expect(query).toContain("ts >=")
-        expect(query).toContain("ts <=")
+        expect(params.get("from")).toBeTruthy()
+        expect(params.get("q") ?? "").not.toContain("ts >=")
+        expect(params.get("to")).toBeTruthy()
 
         // the selection is visible twice: on the chart and in the toolbar chip
         await expect(page.locator(".timeline-selection")).toHaveCount(1)

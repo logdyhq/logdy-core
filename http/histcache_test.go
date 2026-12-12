@@ -97,3 +97,41 @@ func TestHistogramCacheAgreesOnGroups(t *testing.T) {
 		assert.Equal(t, walk.Groups[i].Total, cached.Groups[i].Total)
 	}
 }
+
+// A zoomed read must not evaluate the query outside its window even when
+// out-of-order timestamps disabled the binary-search bounds: the window is a
+// hard, comparison-cheap skip before any evaluation.
+func TestWindowedReadSkipsEvaluationOutsideTheWindow(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	// out-of-order timestamps on purpose: loading several files does this,
+	// and it disables the sorted-buffer fast path
+	for i := 0; i < 20; i++ {
+		f.ch <- Message{
+			Id:      fmt.Sprint(i),
+			Content: "x",
+			Mtype:   MessageTypeStdout,
+			Ts:      base + int64((i*7)%20)*1000, // shuffled
+		}
+	}
+	waitForTotal(t, f.clients, 20)
+
+	calls := 0
+	filter := func(Message) (bool, error) {
+		calls++
+		return true, nil
+	}
+
+	window := ReadWindowRequest{
+		FromTs: base + 5*1000,
+		ToTs:   base + 9*1000,
+		Filter: filter,
+	}
+	result, err := f.clients.ReadWindow(window)
+	require.NoError(t, err)
+
+	assert.Equal(t, 5, calls, "only records inside the window were evaluated")
+	assert.Equal(t, 5, result.Scanned)
+	assert.Equal(t, 5, len(result.Items))
+}

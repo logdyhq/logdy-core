@@ -215,14 +215,15 @@ func TestReadWindowFallsBackWhenTimeIsNotSorted(t *testing.T) {
 		Scan:   200_000,
 		FromTs: from,
 		ToTs:   to,
-		// the caller's filter is what actually keeps a record; the time bounds
-		// only decide what gets examined
-		Filter: func(msg Message) (bool, error) { return msg.Ts >= from && msg.Ts <= to, nil },
+		// the time window is a hard bound now: records outside it are
+		// skipped with a comparison and never reach the filter
+		Filter: func(msg Message) (bool, error) { return true, nil },
 	})
 	require.NoError(t, err)
 
-	// the scan covered the buffer; the filter still returned only the matches
-	assert.Equal(t, 50, result.Scanned)
+	// the fallback walk covered the buffer but the window still excluded
+	// the backdated record before any evaluation
+	assert.Equal(t, 49, result.Scanned)
 	assert.Len(t, result.Items, 49, "the backdated record is outside the window")
 }
 

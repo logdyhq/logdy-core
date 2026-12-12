@@ -240,6 +240,15 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 	}
 }
 
+// outsideWindow reports whether a record falls outside the requested time
+// window. The window is a hard bound on what a read examines.
+func outsideWindow(req ReadWindowRequest, ts int64) bool {
+	if req.FromTs > 0 && ts < req.FromTs {
+		return true
+	}
+	return req.ToTs > 0 && ts > req.ToTs
+}
+
 // FacetCounts counts facet values over the whole scanned window, without
 // returning records.
 //
@@ -302,6 +311,15 @@ func (c *ClientsStruct) applyReadFilter(result ReadWindowResult, candidates []mo
 	full := false
 
 	for _, msg := range candidates {
+		if outsideWindow(req, msg.Ts) {
+			// The time window is a hard bound and a cheap one: rows outside
+			// it are skipped with a comparison, never with a query
+			// evaluation. (tsBounds narrows the candidate slice when the
+			// buffer is time-sorted; out-of-order records disable that
+			// shortcut, and this keeps a zoom cheap regardless.)
+			continue
+		}
+
 		scanned++
 		lastSeq = msg.Seq
 
@@ -391,6 +409,9 @@ func (c *ClientsStruct) applyTailFilter(result ReadWindowResult, candidates []mo
 	scanned := 0
 
 	for _, msg := range candidates {
+		if outsideWindow(req, msg.Ts) {
+			continue
+		}
 		scanned++
 
 		if req.Filter != nil {

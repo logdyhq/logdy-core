@@ -17,7 +17,7 @@ test.describe("toolbar", () => {
         await waitForRows(page, 0)
 
         const request = page.waitForRequest(url =>
-            url.url().includes("/api/v1/records") && url.url().includes("q="),
+            url.url().includes("/api/v1/records") && url.url().includes("from="),
         )
 
         await page.locator(".timeframe-chip").click()
@@ -25,7 +25,7 @@ test.describe("toolbar", () => {
 
         const filtered = await request
         const params = new URLSearchParams(filtered.url().split("?")[1])
-        expect(params.get("q")).toContain("ts >= ")
+        expect(params.get("from")).toBeTruthy()
 
         await expect(page.locator(".timeframe-chip")).toHaveClass(/active/)
         await expect(page.locator(".timeframe-chip")).toContainText("now")
