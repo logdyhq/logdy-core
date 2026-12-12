@@ -213,8 +213,9 @@ type ClientsStruct struct {
 	histStates map[string]*histState
 	histOrder  []string
 
-	// scan tracks a full-buffer scan's progress for the UI.
-	scan scanProgress
+	// scans tracks each heavy read's progress for the UI.
+	scanMu sync.Mutex
+	scans  map[string]*scanProgress
 
 	// facetCache memoises facets recomputed for records indexed by an older
 	// layout, keyed by sequence number and tagged with the epoch they were
@@ -420,38 +421,68 @@ type ScanStatus struct {
 	ElapsedMs float64 `json:"elapsed_ms"`
 }
 
-// beginScan opens a scan window; tickScan advances it; endScan closes it.
-func (c *ClientsStruct) beginScan(total int64) {
-	c.scan.total.Store(total)
-	c.scan.scanned.Store(0)
-	c.scan.matched.Store(0)
-	c.scan.started.Store(time.Now().UnixMilli())
-	c.scan.running.Store(true)
+// beginScan opens a scan window per operation kind ("records", "facets",
+// "histogram") so concurrent heavy reads each report their own progress.
+// tickScan advances it; endScan closes it.
+func (c *ClientsStruct) beginScan(op string, total int64) {
+	p := c.scanFor(op)
+	p.total.Store(total)
+	p.scanned.Store(0)
+	p.matched.Store(0)
+	p.started.Store(time.Now().UnixMilli())
+	p.running.Store(true)
 }
 
-func (c *ClientsStruct) tickScan(matched bool) {
-	c.scan.scanned.Add(1)
+func (c *ClientsStruct) tickScan(op string, matched bool) {
+	p := c.scanFor(op)
+	p.scanned.Add(1)
 	if matched {
-		c.scan.matched.Add(1)
+		p.matched.Add(1)
 	}
 }
 
-func (c *ClientsStruct) endScan() {
-	c.scan.running.Store(false)
+func (c *ClientsStruct) endScan(op string) {
+	c.scanFor(op).running.Store(false)
 }
 
-// ScanStatus reports how far the current scan has walked.
-func (c *ClientsStruct) ScanStatus() ScanStatus {
-	status := ScanStatus{
-		Running: c.scan.running.Load(),
-		Total:   c.scan.total.Load(),
-		Scanned: c.scan.scanned.Load(),
-		Matched: c.scan.matched.Load(),
+func (c *ClientsStruct) scanFor(op string) *scanProgress {
+	c.scanMu.Lock()
+	defer c.scanMu.Unlock()
+	if c.scans == nil {
+		c.scans = map[string]*scanProgress{}
 	}
-	if started := c.scan.started.Load(); started > 0 {
-		status.ElapsedMs = float64(time.Now().UnixMilli() - started)
+	p, ok := c.scans[op]
+	if !ok {
+		p = &scanProgress{}
+		c.scans[op] = p
 	}
-	return status
+	return p
+}
+
+// ScanStatus reports how far each kind of heavy read has walked.
+func (c *ClientsStruct) ScanStatus() map[string]ScanStatus {
+	c.scanMu.Lock()
+	ops := make([]string, 0, len(c.scans))
+	for op := range c.scans {
+		ops = append(ops, op)
+	}
+	c.scanMu.Unlock()
+
+	out := make(map[string]ScanStatus, len(ops))
+	for _, op := range ops {
+		p := c.scanFor(op)
+		status := ScanStatus{
+			Running: p.running.Load(),
+			Total:   p.total.Load(),
+			Scanned: p.scanned.Load(),
+			Matched: p.matched.Load(),
+		}
+		if started := p.started.Load(); started > 0 {
+			status.ElapsedMs = float64(time.Now().UnixMilli() - started)
+		}
+		out[op] = status
+	}
+	return out
 }
 
 // facetCacheEntry is one memoised recomputation.

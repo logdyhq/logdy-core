@@ -5,7 +5,7 @@ import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
 import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
-import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN, ScanStatus } from "./data";
+import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN, ScanStatus, BufferStats } from "./data";
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
 import { countOrigins, countRowStates, rowMatchesFilters, ORIGIN_GROUP } from "./origins";
@@ -779,6 +779,8 @@ export const useMainStore = defineStore("main", () => {
         }
 
         loading.value = true
+        startScanPolling()
+        startStatsPolling()
         viewError.value = ""
         breserQueryError.value = ""
 
@@ -974,6 +976,9 @@ export const useMainStore = defineStore("main", () => {
             return
         }
 
+        histogramLoading.value = true
+        startScanPolling()
+
         try {
             const wholeBuffer = viewRange.value === null
 
@@ -994,6 +999,8 @@ export const useMainStore = defineStore("main", () => {
             // A bad query already shows its error in the search bar; the chart is
             // not the place to report it twice.
             histogram.value = null
+        } finally {
+            histogramLoading.value = false
         }
     }
 
@@ -1144,9 +1151,10 @@ export const useMainStore = defineStore("main", () => {
      * replace the sidebar counts with the counts of the page that just arrived.
      */
     const FACETS_MIN_INTERVAL_MS = 1000
-    // The search case scans the whole buffer; while it walks, the status
-    // endpoint reports how far along it is so the user sees it happening.
-    const scanProgress = ref<ScanStatus | null>(null)
+    // Heavy backend walks (a full search, the facet count, the chart) report
+    // their progress per operation; the UI shows what is loading and how far
+    // along it is instead of a silent wait.
+    const opProgress = ref<Record<string, ScanStatus>>({})
     let scanPoll: ReturnType<typeof setInterval> | undefined
 
     const stopScanPolling = () => {
@@ -1165,23 +1173,49 @@ export const useMainStore = defineStore("main", () => {
                 return
             }
             try {
-                scanProgress.value = await dataSource.value.fetchScanStatus()
+                opProgress.value = await dataSource.value.fetchScanStatus()
             } catch {
-                // best effort: the scan itself still reports through the read
+                // best effort: the reads themselves still complete
             }
-            if (scanProgress.value && !scanProgress.value.running) {
+            const anyRunning = Object.values(opProgress.value).some(p => p.running)
+            if (!anyRunning && !loading.value && !facetsLoading.value && !histogramLoading.value) {
                 stopScanPolling()
             }
         }, 300)
     }
 
+    // Buffer statistics: what the process holds and what it may hold.
+    const bufferStats = ref<BufferStats | null>(null)
+    let statsPoll: ReturnType<typeof setInterval> | undefined
+
+    const refreshBufferStats = async () => {
+        if (!dataSource.value) {
+            return
+        }
+        try {
+            bufferStats.value = await dataSource.value.fetchBufferStats()
+        } catch {
+            // the stats line simply stays absent
+        }
+    }
+
+    const startStatsPolling = () => {
+        if (statsPoll !== undefined) {
+            return
+        }
+        void refreshBufferStats()
+        statsPoll = setInterval(refreshBufferStats, 3000)
+    }
+
     const facetsLoading = ref(false)
+    const histogramLoading = ref(false)
     let facetsLoadedAt = 0
 
     const loadFacets = async (force = false) => {
         if (!dataSource.value) {
             return
         }
+        startStatsPolling()
 
         // A live stream refreshes the window twice a second; counting the facets
         // over the whole buffer that often would be the most expensive thing the
@@ -1191,6 +1225,7 @@ export const useMainStore = defineStore("main", () => {
         }
 
         facetsLoading.value = true
+        startScanPolling()
 
         try {
             const result = await dataSource.value.fetchFacets({
@@ -1378,7 +1413,10 @@ export const useMainStore = defineStore("main", () => {
         scanLabel,
         windowRange,
         facetsLoading,
-        scanProgress,
+        opProgress,
+        bufferStats,
+        histogramLoading,
+        startScanPolling,
         droppedCount: computed(() => page.value?.dropped ?? 0),
         markNewData,
         following,

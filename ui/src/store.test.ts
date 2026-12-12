@@ -68,7 +68,8 @@ const fakeSource = (
             scanned: 3,
             elapsedMs: 1,
         })),
-        fetchScanStatus: vi.fn(async () => ({ running: false, total: 0, scanned: 0, matched: 0, elapsed_ms: 0 })),
+        fetchScanStatus: vi.fn(async () => ({})),
+        fetchBufferStats: vi.fn(async () => ({ records: 0, bytes: 0, records_limit: 0, bytes_limit: 0, dropped_total: 0 })),
         latestSeq: vi.fn(async () => 3),
     }
 
@@ -806,12 +807,12 @@ describe("browser-side filters and origins", () => {
         // while a scan walks, the status endpoint feeds the progress
         store.applySearchQuery('raw == "needle"')
         ;(source as any).fetchScanStatus.mockResolvedValueOnce({
-            running: true, total: 100, scanned: 42, matched: 7, elapsed_ms: 5,
+            records: { running: true, total: 100, scanned: 42, matched: 7, elapsed_ms: 5 },
         })
         await store.loadPage()
         await new Promise((resolve) => setTimeout(resolve, 400))
-        expect(store.scanProgress?.scanned).toBe(42)
-        expect(store.scanProgress?.matched).toBe(7)
+        expect(store.opProgress.records?.scanned).toBe(42)
+        expect(store.opProgress.records?.matched).toBe(7)
 
         // and the poller stops itself once the scan reports done
         await new Promise((resolve) => setTimeout(resolve, 400))

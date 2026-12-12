@@ -486,6 +486,39 @@
     line-height: 1.3;
   }
 
+  .buffer-stats {
+    margin: 2px 0 6px;
+    font-size: 11.5px;
+    color: var(--text-muted, #bbb);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .buffer-stats-bar {
+    margin-top: 3px;
+    height: 2px;
+  }
+
+  // A heavy backend operation says so on the panel it feeds: a thin moving
+  // line, not a spinner over the data.
+  .panel-progress {
+    height: 2px;
+    margin: -4px 0 6px;
+    border-radius: 2px;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--info, #4c9aff) 70%, transparent) 45%,
+      transparent 90%
+    );
+    background-size: 200% 100%;
+    animation: panel-progress 1.1s linear infinite;
+  }
+
+  @keyframes panel-progress {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+
   .scan-progress {
     margin: 2px 0 4px;
   }

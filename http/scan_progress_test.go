@@ -61,9 +61,46 @@ func TestScanAllWalksPastTheBudgetAndReportsProgress(t *testing.T) {
 	handleV1ScanStatus(f.clients)(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
 	require.Equal(t, http.StatusOK, rec2.Code)
 
-	var status ScanStatus
-	require.NoError(t, json.Unmarshal(rec2.Body.Bytes(), &status))
+	var ops map[string]ScanStatus
+	require.NoError(t, json.Unmarshal(rec2.Body.Bytes(), &ops))
+	status := ops["records"]
 	assert.False(t, status.Running, "the scan finished before the poll")
 	assert.GreaterOrEqual(t, status.Scanned, int64(total))
 	assert.GreaterOrEqual(t, status.Matched, int64(3))
+}
+
+// Every heavy walk reports its own progress slot: the facets count and the
+// chart walk are the operations the UI shows a loader for.
+func TestFacetsAndHistogramReportProgress(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	for i := 0; i < 20; i++ {
+		f.ch <- Message{
+			Id:      fmt.Sprint(i),
+			Content: "x",
+			Mtype:   MessageTypeStdout,
+			Ts:      base + int64(i)*1000,
+			Origin:  &MessageOrigin{Source: "pm2", Level: "info"},
+		}
+	}
+	waitForTotal(t, f.clients, 20)
+
+	_, err := f.clients.FacetCounts(ReadWindowRequest{})
+	require.NoError(t, err)
+	_, err = f.clients.Histogram(HistogramRequest{Buckets: 4})
+	require.NoError(t, err)
+
+	rec := httptest.NewRecorder()
+	handleV1ScanStatus(f.clients)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
+
+	var ops map[string]ScanStatus
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &ops))
+
+	for _, op := range []string{"facets", "histogram"} {
+		status, ok := ops[op]
+		require.True(t, ok, "the %s walk reported progress", op)
+		assert.False(t, status.Running, "%s finished", op)
+		assert.Equal(t, int64(20), status.Scanned, "%s walked every record", op)
+	}
 }

@@ -293,6 +293,9 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 	candidates := windowedTail(c.ring.Slice(lo, hi), req, budget)
 	c.ringMu.RUnlock()
 
+	c.beginScan("facets", int64(len(candidates)))
+	defer c.endScan("facets")
+
 	items := make([]models.Message, 0, len(candidates))
 	for _, msg := range candidates {
 		matched := true
@@ -303,6 +306,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 			}
 			matched = ok
 		}
+		c.tickScan("facets", matched)
 		if !matched {
 			continue
 		}

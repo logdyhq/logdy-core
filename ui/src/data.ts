@@ -8,13 +8,22 @@ import type { Message } from "./types"
  * query matched. Paging is explicit (before/after a sequence number), so a
  * window never grows without bound.
  */
-/** Progress of the current full-buffer scan (the search case). */
+/** Progress of one heavy backend walk (records / facets / histogram). */
 export type ScanStatus = {
     running: boolean
     total: number
     scanned: number
     matched: number
     elapsed_ms: number
+}
+
+/** Buffer statistics: what the process holds and what it may hold. */
+export type BufferStats = {
+    records: number
+    bytes: number
+    records_limit: number
+    bytes_limit: number
+    dropped_total: number
 }
 
 export type RecordsPage = {
@@ -118,7 +127,8 @@ export interface DataSource {
      * the sidebar numbers moving as the user scrolled.
      */
     fetchFacets(query: RecordsQuery): Promise<FacetsPage>
-    fetchScanStatus(): Promise<ScanStatus>
+    fetchScanStatus(): Promise<Record<string, ScanStatus>>
+    fetchBufferStats(): Promise<BufferStats>
     /** Sequence number to start following from. */
     latestSeq(): Promise<number>
 }
@@ -228,8 +238,16 @@ export class HttpDataSource implements DataSource {
         return toPage(body)
     }
 
-    async fetchScanStatus(): Promise<ScanStatus> {
+    async fetchScanStatus(): Promise<Record<string, ScanStatus>> {
         const response = await this.clientFetch("api/v1/scan-status")
+        if (!response.ok) {
+            throw new Error(errorMessage(await response.text(), response.status))
+        }
+        return await response.json()
+    }
+
+    async fetchBufferStats(): Promise<BufferStats> {
+        const response = await this.clientFetch("api/v1/meta")
         if (!response.ok) {
             throw new Error(errorMessage(await response.text(), response.status))
         }

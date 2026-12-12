@@ -229,7 +229,11 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		state := c.histStateFor(req.CacheKey)
 		c.histMu.Unlock()
 
+		c.beginScan("histogram", int64(len(candidates)))
+		defer c.endScan("histogram")
+
 		for _, msg := range candidates {
+			c.tickScan("histogram", true)
 			if msg.Seq <= state.scannedUpTo {
 				continue
 			}
@@ -314,7 +318,11 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		return finalizeHistogram(result, series, buckets), nil
 	}
 
+	c.beginScan("histogram", int64(len(candidates)))
+	defer c.endScan("histogram")
+
 	for _, msg := range candidates {
+		c.tickScan("histogram", true)
 		if !inWindow(msg.Ts) {
 			continue
 		}

@@ -326,8 +326,8 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 		// what the facet selections finally matched.
 		if req.Scan < 0 {
 			baseFilter := req.Filter
-			clients.beginScan(int64(clients.Window().Count))
-			defer clients.endScan()
+			clients.beginScan("records", int64(clients.Window().Count))
+			defer clients.endScan("records")
 			req.Filter = func(msg models.Message) (bool, error) {
 				ok := true
 				var err error
@@ -335,7 +335,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 					ok, err = baseFilter(msg)
 				}
 				if err == nil {
-					clients.tickScan(ok)
+					clients.tickScan("records", ok)
 				}
 				return ok, err
 			}

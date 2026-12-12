@@ -532,14 +532,61 @@ const applyShift = (shift: LoadShift | null) => {
   recalcWindow()
 }
 
-/** How far the full-buffer scan has walked, for the progress bar. */
-const scanPercent = computed(() => {
-  const p = store.scanProgress
-  if (!p || p.total <= 0) {
+const OP_LABELS: Record<string, { label: string, title: string }> = {
+  records: { label: "Searching…", title: "Reading rows across the buffer" },
+  facets: { label: "Counting facets…", title: "Counting facet values over the buffer" },
+  histogram: { label: "Drawing chart…", title: "Binning the buffer into the chart" },
+}
+
+/**
+ * Every heavy backend operation that is running right now, with its progress
+ * where the backend reports one: whatever is loading says so.
+ */
+const activeOps = computed(() => {
+  const want: Array<[string, boolean]> = [
+    ["records", store.loading],
+    ["facets", store.facetsLoading],
+    ["histogram", store.histogramLoading],
+  ]
+
+  return want
+    .filter(([name, busy]) => busy || store.opProgress[name]?.running)
+    .map(([name]) => {
+      const meta = OP_LABELS[name] ?? { label: name, title: "" }
+      const p = store.opProgress[name]
+      return {
+        name,
+        label: meta.label,
+        title: meta.title,
+        scanned: p?.scanned ?? 0,
+        total: p?.total ?? 0,
+        matched: p?.matched ?? 0,
+        percent: p && p.total > 0 ? Math.min(100, Math.round((p.scanned / p.total) * 100)) : 0,
+      }
+    })
+})
+
+/** How full the buffer's memory budget is. */
+const bufferPercent = computed(() => {
+  const stats = store.bufferStats
+  if (!stats || stats.bytes_limit <= 0) {
     return 0
   }
-  return Math.min(100, Math.round((p.scanned / p.total) * 100))
+  return Math.min(100, Math.round((stats.bytes / stats.bytes_limit) * 100))
 })
+
+const formatBytes = (bytes: number): string => {
+  if (bytes >= 1 << 30) {
+    return (bytes / (1 << 30)).toFixed(1) + " GB"
+  }
+  if (bytes >= 1 << 20) {
+    return (bytes / (1 << 20)).toFixed(1) + " MB"
+  }
+  if (bytes >= 1 << 10) {
+    return (bytes / (1 << 10)).toFixed(1) + " KB"
+  }
+  return bytes + " B"
+}
 
 const stickToBottom = () => {
   table.value!.scrollTop = table.value!.scrollHeight + 30
@@ -646,6 +693,7 @@ const updateSampleLine = () => {
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
+      :loading="store.histogramLoading"
       :window-count="store.facetRecords" :group-by="store.groupBy" :facet-names="Object.keys(store.facets)"
       :chart-height="store.chartHeight" @height="store.setChartHeight"
       @range="applyTimelineRange" @zoomout="store.zoomOut" @resetzoom="store.resetZoom" @bar="jumpToWindow"
@@ -660,16 +708,27 @@ const updateSampleLine = () => {
           </div>
           <template v-if="!leftColHidden">
             <div class="counter">
-              <div class="scan-progress" v-if="store.scanProgress && store.scanProgress.running"
-                :title="'Searching the whole buffer — matching outside the columns scans every record'">
-                <div class="scan-progress-track">
-                  <div class="scan-progress-fill" :style="{ width: scanPercent + '%' }"></div>
+              <div class="buffer-stats" v-if="store.bufferStats"
+                :title="'What the buffer holds in memory, and what it may hold'">
+                <span class="buffer-stats-line">
+                  {{ store.bufferStats.records.toLocaleString() }} records ·
+                  {{ formatBytes(store.bufferStats.bytes) }}<template
+                    v-if="store.bufferStats.bytes_limit > 0"> of {{ formatBytes(store.bufferStats.bytes_limit) }}</template>
+                </span>
+                <div class="scan-progress-track buffer-stats-bar" v-if="store.bufferStats.bytes_limit > 0">
+                  <div class="scan-progress-fill" :style="{ width: bufferPercent + '%' }"></div>
                 </div>
-                <span class="scan-status">Scanning {{ store.scanProgress.scanned.toLocaleString() }} of
-                  {{ store.scanProgress.total.toLocaleString() }} ·
-                  {{ store.scanProgress.matched.toLocaleString() }} matches</span>
               </div>
-              <span v-else class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
+              <div class="scan-progress" v-for="op in activeOps" :key="op.name" :title="op.title">
+                <div class="scan-progress-track">
+                  <div class="scan-progress-fill" :style="{ width: op.percent + '%' }"></div>
+                </div>
+                <span class="scan-status">{{ op.label }}<template v-if="op.total > 0">
+                    {{ op.scanned.toLocaleString() }} of {{ op.total.toLocaleString() }}</template><template
+                    v-if="op.matched > 0"> · {{ op.matched.toLocaleString() }} matches</template></span>
+              </div>
+              <span class="scan-status" v-if="activeOps.length === 0"
+                :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
               <div class="window-range" v-if="store.windowRange" :title="'The time range of the loaded window'">{{ store.windowRange }}</div>
               <div class="window-range dropped-note" v-if="store.droppedCount > 0"
                 :title="'The buffer dropped its oldest records to stay within --buffer-size / --max-message-count'">
