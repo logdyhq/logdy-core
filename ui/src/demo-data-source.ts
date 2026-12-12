@@ -1,7 +1,7 @@
 import { BreserFilterData, BreserSetQuery, buildFilterPayload, interpretFilterResult } from "./breser"
 import { applyMiddlewares, buildRowContent } from "./rows"
 import { generateData } from "./demo"
-import type { DataSource, FacetCount, FacetsPage, Histogram, RecordsPage, RecordsQuery } from "./data"
+import type { DataSource, FacetCount, FacetsPage, Histogram, RecordsPage, RecordsQuery, ScanStatus } from "./data"
 import type { Column, Middleware, Message } from "./types"
 
 /** The demo keeps an array, like a tiny process buffer, so paging works. */
@@ -163,6 +163,11 @@ export class DemoDataSource implements DataSource {
     }
 
     /** Facet counts over every message matching the query, independent of paging. */
+    async fetchScanStatus(): Promise<ScanStatus> {
+        // the demo's rows are local; there is never a scan in flight
+        return { running: false, total: 0, scanned: 0, matched: 0, elapsed_ms: 0 }
+    }
+
     async fetchFacets(query: RecordsQuery): Promise<FacetsPage> {
         const startedAt = performance.now()
 

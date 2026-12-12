@@ -183,6 +183,13 @@ type facetsResponse struct {
 	Truncated    bool                    `json:"truncated"`
 }
 
+// handleV1ScanStatus reports the progress of the current full-buffer scan.
+func handleV1ScanStatus(clients *ClientsStruct) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, clients.ScanStatus())
+	}
+}
+
 // handleV1Facets counts facet values over the whole scanned buffer.
 //
 // The counts answer "what is in the buffer for this query", so they must not
@@ -289,6 +296,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			return
 		}
 
+
 		if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
 			cursorGeneration, seq, err := decodeCursor(cursor)
 			if err != nil {
@@ -310,6 +318,26 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 		if err != nil {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return
+		}
+
+		// A full scan walks every record; publish its progress so the UI can
+		// show the search is moving. The wrapper sits outermost, so it counts
+		// what the facet selections finally matched.
+		if req.Scan < 0 {
+			baseFilter := req.Filter
+			clients.beginScan(int64(clients.Window().Count))
+			defer clients.endScan()
+			req.Filter = func(msg models.Message) (bool, error) {
+				ok := true
+				var err error
+				if baseFilter != nil {
+					ok, err = baseFilter(msg)
+				}
+				if err == nil {
+					clients.tickScan(ok)
+				}
+				return ok, err
+			}
 		}
 
 		if isTruthy(query.Get("facets")) {
@@ -551,14 +579,21 @@ func parseReadWindowRequest(query map[string][]string) (ReadWindowRequest, *uint
 	}
 
 	if raw := get("scan"); raw != "" {
-		scan, err := strconv.Atoi(raw)
-		if err != nil || scan <= 0 {
-			return req, nil, fmt.Errorf("invalid scan %q", raw)
+		if raw == "all" {
+			// a full scan: matching outside the column data must see every
+			// record. It takes long enough to warrant the progress the
+			// scan-status endpoint reports.
+			req.Scan = -1
+		} else {
+			scan, err := strconv.Atoi(raw)
+			if err != nil || scan <= 0 {
+				return req, nil, fmt.Errorf("invalid scan %q", raw)
+			}
+			if scan > MAX_SCAN_LIMIT {
+				scan = MAX_SCAN_LIMIT
+			}
+			req.Scan = scan
 		}
-		if scan > MAX_SCAN_LIMIT {
-			scan = MAX_SCAN_LIMIT
-		}
-		req.Scan = scan
 	}
 
 	hasAfterSeq := get("after_seq") != ""

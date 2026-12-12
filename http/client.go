@@ -202,6 +202,9 @@ type ClientsStruct struct {
 	// maxAgeMs drops source-labelled records older than this on the way in
 	// (0 = no limit).
 	maxAgeMs int64
+	// scan tracks a full-buffer scan's progress for the UI.
+	scan scanProgress
+
 	// facetCache memoises facets recomputed for records indexed by an older
 	// layout, keyed by sequence number and tagged with the epoch they were
 	// computed for. Without it every query re-runs the layout handlers for
@@ -332,6 +335,60 @@ func (c *ClientsStruct) currentSet() *columns.Set {
 	}
 
 	return loader.Current()
+}
+
+// scanProgress is the live state of a full-buffer scan. Searching outside
+// the column data means walking every record (and, later, the content
+// store); the walk takes long enough that the user must see it moving.
+type scanProgress struct {
+	running atomic.Bool
+	started atomic.Int64 // unix millis
+	total   atomic.Int64
+	scanned atomic.Int64
+	matched atomic.Int64
+}
+
+// ScanStatus is one snapshot of the current (or last) full-buffer scan.
+type ScanStatus struct {
+	Running   bool    `json:"running"`
+	Total     int64   `json:"total"`
+	Scanned   int64   `json:"scanned"`
+	Matched   int64   `json:"matched"`
+	ElapsedMs float64 `json:"elapsed_ms"`
+}
+
+// beginScan opens a scan window; tickScan advances it; endScan closes it.
+func (c *ClientsStruct) beginScan(total int64) {
+	c.scan.total.Store(total)
+	c.scan.scanned.Store(0)
+	c.scan.matched.Store(0)
+	c.scan.started.Store(time.Now().UnixMilli())
+	c.scan.running.Store(true)
+}
+
+func (c *ClientsStruct) tickScan(matched bool) {
+	c.scan.scanned.Add(1)
+	if matched {
+		c.scan.matched.Add(1)
+	}
+}
+
+func (c *ClientsStruct) endScan() {
+	c.scan.running.Store(false)
+}
+
+// ScanStatus reports how far the current scan has walked.
+func (c *ClientsStruct) ScanStatus() ScanStatus {
+	status := ScanStatus{
+		Running: c.scan.running.Load(),
+		Total:   c.scan.total.Load(),
+		Scanned: c.scan.scanned.Load(),
+		Matched: c.scan.matched.Load(),
+	}
+	if started := c.scan.started.Load(); started > 0 {
+		status.ElapsedMs = float64(time.Now().UnixMilli() - started)
+	}
+	return status
 }
 
 // facetCacheEntry is one memoised recomputation.

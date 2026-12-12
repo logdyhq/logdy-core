@@ -8,6 +8,15 @@ import type { Message } from "./types"
  * query matched. Paging is explicit (before/after a sequence number), so a
  * window never grows without bound.
  */
+/** Progress of the current full-buffer scan (the search case). */
+export type ScanStatus = {
+    running: boolean
+    total: number
+    scanned: number
+    matched: number
+    elapsed_ms: number
+}
+
 export type RecordsPage = {
     /** Records the buffer evicted to stay within its budgets. */
     dropped?: number,
@@ -62,6 +71,8 @@ export type Histogram = {
 export type FacetSelection = Record<string, string[]>
 
 export type RecordsQuery = {
+    /** Scan the whole buffer instead of the read budget (search). */
+    fullScan?: boolean,
     /** Breser expression, empty for "everything". */
     query?: string
     /** Facet selections, applied by the backend against its facet index. */
@@ -107,6 +118,7 @@ export interface DataSource {
      * the sidebar numbers moving as the user scrolled.
      */
     fetchFacets(query: RecordsQuery): Promise<FacetsPage>
+    fetchScanStatus(): Promise<ScanStatus>
     /** Sequence number to start following from. */
     latestSeq(): Promise<number>
 }
@@ -173,7 +185,11 @@ export class HttpDataSource implements DataSource {
         }
 
         params.set("limit", String(query.limit ?? DEFAULT_LIMIT))
+        if (query.fullScan) {
+            params.set("scan", "all")
+        } else {
         params.set("scan", String(query.scan ?? DEFAULT_SCAN))
+        }
         // The page never carries facets any more: they describe the buffer, and a
         // read that counted them per page is what made the sidebar move while
         // scrolling. They come from fetchFacets.
@@ -210,6 +226,14 @@ export class HttpDataSource implements DataSource {
         const body = await response.json()
 
         return toPage(body)
+    }
+
+    async fetchScanStatus(): Promise<ScanStatus> {
+        const response = await this.clientFetch("api/v1/scan-status")
+        if (!response.ok) {
+            throw new Error(errorMessage(await response.text(), response.status))
+        }
+        return await response.json()
     }
 
     async fetchFacets(query: RecordsQuery): Promise<FacetsPage> {

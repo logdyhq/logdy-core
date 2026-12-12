@@ -529,6 +529,15 @@ const applyShift = (shift: LoadShift | null) => {
   recalcWindow()
 }
 
+/** How far the full-buffer scan has walked, for the progress bar. */
+const scanPercent = computed(() => {
+  const p = store.scanProgress
+  if (!p || p.total <= 0) {
+    return 0
+  }
+  return Math.min(100, Math.round((p.scanned / p.total) * 100))
+})
+
 const stickToBottom = () => {
   table.value!.scrollTop = table.value!.scrollHeight + 30
 }
@@ -648,7 +657,16 @@ const updateSampleLine = () => {
           </div>
           <template v-if="!leftColHidden">
             <div class="counter">
-              <span class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
+              <div class="scan-progress" v-if="store.scanProgress && store.scanProgress.running"
+                :title="'Searching the whole buffer — matching outside the columns scans every record'">
+                <div class="scan-progress-track">
+                  <div class="scan-progress-fill" :style="{ width: scanPercent + '%' }"></div>
+                </div>
+                <span class="scan-status">Scanning {{ store.scanProgress.scanned.toLocaleString() }} of
+                  {{ store.scanProgress.total.toLocaleString() }} ·
+                  {{ store.scanProgress.matched.toLocaleString() }} matches</span>
+              </div>
+              <span v-else class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
               <div class="window-range" v-if="store.windowRange" :title="'The time range of the loaded window'">{{ store.windowRange }}</div>
               <div class="window-range dropped-note" v-if="store.droppedCount > 0"
                 :title="'The buffer dropped its oldest records to stay within --buffer-size / --max-message-count'">

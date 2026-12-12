@@ -68,6 +68,7 @@ const fakeSource = (
             scanned: 3,
             elapsedMs: 1,
         })),
+        fetchScanStatus: vi.fn(async () => ({ running: false, total: 0, scanned: 0, matched: 0, elapsed_ms: 0 })),
         latestSeq: vi.fn(async () => 3),
     }
 
@@ -780,6 +781,34 @@ describe("browser-side filters and origins", () => {
 
         expect(store.rows[1].starred).toBe(true)
         expect(store.filterCounts.starred).toBe(1)
+    })
+
+    it("searches the whole buffer and reports scan progress", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+
+        // a query read must see every record: scan=all, not the read budget
+        store.applySearchQuery('raw == "needle"')
+        await store.loadPage()
+        expect(calls[calls.length - 1].fullScan).toBe(true)
+
+        // an unqueryed window read keeps the budget
+        store.applySearchQuery("")
+        await store.loadPage()
+        expect(calls[calls.length - 1].fullScan).toBeFalsy()
+
+        // while a scan walks, the status endpoint feeds the progress
+        store.applySearchQuery('raw == "needle"')
+        ;(source as any).fetchScanStatus.mockResolvedValueOnce({
+            running: true, total: 100, scanned: 42, matched: 7, elapsed_ms: 5,
+        })
+        await store.loadPage()
+        await new Promise((resolve) => setTimeout(resolve, 400))
+        expect(store.scanProgress?.scanned).toBe(42)
+        expect(store.scanProgress?.matched).toBe(7)
+
+        // and the poller stops itself once the scan reports done
+        await new Promise((resolve) => setTimeout(resolve, 400))
     })
 
     it("asks the chart to split by origins and never drops that grouping", async () => {
