@@ -205,11 +205,14 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		}
 
 		if req.Filter == nil && req.Facets == nil {
-			from := hi - tail
-			if from < lo {
-				from = lo
+			// Even without a query the time window decides what the page
+			// holds: the newest rows OF THE WINDOW, not the newest rows of
+			// the buffer (which a zoom outside them would never see). A
+			// request with no limit still asks for nothing.
+			var items []models.Message
+			if tail > 0 {
+				items = windowedTail(c.ring.Slice(lo, hi), req, tail)
 			}
-			items := c.ring.Slice(from, hi)
 			c.ringMu.RUnlock()
 
 			// The byte cap applies to tail reads as well: a page of very large

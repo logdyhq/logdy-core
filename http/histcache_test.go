@@ -164,3 +164,34 @@ func TestBudgetedWindowedReadKeepsTheWindowRows(t *testing.T) {
 	assert.Equal(t, 30, len(result.Items), "the window rows come back, not the newest slice")
 	assert.Equal(t, 30, result.Scanned, "the budget spent on the window")
 }
+
+// A zoomed read with NO query — the common zoom — must show the window's
+// rows, not the buffer's newest rows minus whatever the window rejects.
+func TestUnfilteredWindowedReadShowsTheWindow(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := time.Now().Add(-6 * time.Hour).UnixMilli()
+	for i := 0; i < 30; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: "in window", Mtype: MessageTypeStdout, Ts: base + int64(i)*1000}
+	}
+	for i := 0; i < 200; i++ {
+		f.ch <- Message{Id: fmt.Sprint(100 + i), Content: "after", Mtype: MessageTypeStdout, Ts: base + int64(3600+i)*1000}
+	}
+	waitForTotal(t, f.clients, 230)
+
+	// no Filter, no Facets, a limit smaller than the window: the page holds
+	// the newest rows OF THE WINDOW
+	result, err := f.clients.ReadWindow(ReadWindowRequest{
+		Limit:  10,
+		FromTs: base,
+		ToTs:   base + 29*1000,
+	})
+	require.NoError(t, err)
+
+	require.NotEmpty(t, result.Items, "the zoom shows rows")
+	for _, msg := range result.Items {
+		assert.LessOrEqual(t, msg.Ts, base+29*1000, "only window rows")
+		assert.Equal(t, "in window", msg.Content)
+	}
+	assert.Equal(t, int64(20*1000), result.Items[0].Ts-base, "the newest rows of the window, oldest first")
+}
