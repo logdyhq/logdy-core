@@ -207,6 +207,12 @@ type ClientsStruct struct {
 	// bodies stay beside their records (tests, stdin without a store).
 	content *contentstore.Store
 
+	// histStates caches the answer to one chart question (query + selection
+	// + group) so refreshes evaluate only new records.
+	histMu     sync.Mutex
+	histStates map[string]*histState
+	histOrder  []string
+
 	// scan tracks a full-buffer scan's progress for the UI.
 	scan scanProgress
 

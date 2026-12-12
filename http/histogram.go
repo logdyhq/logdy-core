@@ -27,6 +27,11 @@ type HistogramRequest struct {
 	Filter func(models.Message) (bool, error)
 	// Buckets is how many bars the range is divided into.
 	Buckets int
+	// CacheKey names the question for incremental evaluation: the same key
+	// on later ticks evaluates only records that arrived since. The caller
+	// composes it from the query, the facet selection and the group.
+	CacheKey string
+
 	// Scan caps how many buffered records are examined (<=0: all of them).
 	Scan int
 	// FromTs and ToTs bound the charted window (milliseconds, 0 = open). Selecting
@@ -216,13 +221,103 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		series = map[string]*HistogramGroup{}
 	}
 
+	if req.CacheKey != "" {
+		// Incremental: the question was answered before, so only records
+		// that arrived since are evaluated. The remembered matches are then
+		// bucketed — no message touched, no filter run.
+		c.histMu.Lock()
+		state := c.histStateFor(req.CacheKey)
+		c.histMu.Unlock()
+
+		for _, msg := range candidates {
+			if msg.Seq <= state.scannedUpTo {
+				continue
+			}
+			state.scannedUpTo = msg.Seq
+			state.evaluated++
+
+			ok := true
+			if req.Filter != nil {
+				var err error
+				ok, err = req.Filter(c.materialize(msg))
+				if err != nil {
+					return result, err
+				}
+			}
+			if !ok {
+				continue
+			}
+
+			state.matched[msg.Seq] = histMatch{
+				ts:     msg.Ts,
+				groups: groupValues(c.FacetsFor(msg), msg, req.Group),
+			}
+		}
+
+		// records the ring dropped take their matches with them
+		if window.FirstSeq > 0 {
+			for seq := range state.matched {
+				if seq < window.FirstSeq {
+					delete(state.matched, seq)
+				}
+			}
+		}
+
+		matched := 0
+		for _, m := range state.matched {
+			if !inWindow(m.ts) {
+				continue
+			}
+			matched++
+
+			index := 0
+			if last > first {
+				index = int((m.ts - first) / bucketMs)
+			}
+			if index < 0 {
+				index = 0
+			}
+			if index >= buckets {
+				index = buckets - 1
+			}
+			result.Counts[index]++
+
+			if series != nil {
+				for _, value := range m.groups {
+					group, ok := series[value]
+					if !ok {
+						if len(series) >= MAX_GROUP_VALUES {
+							value = OTHER_GROUP_VALUE
+							group = series[value]
+							if group == nil {
+								group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
+								series[value] = group
+							}
+						} else {
+							group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
+							series[value] = group
+						}
+					}
+					group.Counts[index]++
+					group.Total++
+				}
+			}
+		}
+
+		result.Matched = matched
+		result.Scanned = int(state.evaluated)
+		result.Truncated = false
+
+		return finalizeHistogram(result, series, buckets), nil
+	}
+
 	for _, msg := range candidates {
 		if !inWindow(msg.Ts) {
 			continue
 		}
 
 		if req.Filter != nil {
-			ok, err := req.Filter(msg)
+			ok, err := req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
 			}
@@ -269,9 +364,14 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		}
 	}
 
-	result.Groups = topGroups(series, buckets)
+	return finalizeHistogram(result, series, buckets), nil
+}
 
-	return result, nil
+// finalizeHistogram folds the series into the result; the incremental and
+// the walking path share it.
+func finalizeHistogram(result HistogramResult, series map[string]*HistogramGroup, buckets int) HistogramResult {
+	result.Groups = topGroups(series, buckets)
+	return result
 }
 
 // groupValues returns the values one record holds for a facet. A record without
@@ -417,6 +517,19 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 		}
 
 		req.Filter = filter
+
+		// The chart asks this question every tick; the key lets the engine
+		// answer from what it already evaluated and only walk what is new.
+		// An explicit scan cap is a budgeted peek, not a question to
+		// remember — those keep the walking path.
+		if req.Scan <= 0 || req.Scan >= MAX_SCAN_LIMIT {
+			selection := parseFacetSelection(query["facet"])
+			epoch := uint64(0)
+			if set := clients.currentSet(); set != nil {
+				epoch = set.Epoch()
+			}
+			req.CacheKey = fmt.Sprintf("%s|%v|%s|%d", query.Get("q"), selection, req.Group, epoch)
+		}
 
 		result, err := clients.Histogram(req)
 		if err != nil {
