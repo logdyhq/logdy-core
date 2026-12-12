@@ -202,6 +202,13 @@ type ClientsStruct struct {
 	// maxAgeMs drops source-labelled records older than this on the way in
 	// (0 = no limit).
 	maxAgeMs int64
+	// facetCache memoises facets recomputed for records indexed by an older
+	// layout, keyed by sequence number and tagged with the epoch they were
+	// computed for. Without it every query re-runs the layout handlers for
+	// every stale record — 5.5s over a 50k buffer — while the recompute only
+	// ever needs to happen once per layout change.
+	facetCacheMu sync.Mutex
+	facetCache   map[uint64]facetCacheEntry
 	// columnsLoader renders layout columns for messages delivered to clients. It
 	// is an atomic pointer because the delivery loop starts before the loader is
 	// attached.
@@ -327,6 +334,16 @@ func (c *ClientsStruct) currentSet() *columns.Set {
 	return loader.Current()
 }
 
+// facetCacheEntry is one memoised recomputation.
+type facetCacheEntry struct {
+	epoch  uint64
+	facets []models.Facet
+}
+
+// facetCacheCap bounds the memo; past it the cache restarts rather than
+// growing with a buffer that recycles.
+const facetCacheCap = 200_000
+
 // FacetsFor returns the facet values for one message.
 //
 // The buffer stores them when a message arrives. A layout reload replaces the
@@ -335,17 +352,34 @@ func (c *ClientsStruct) currentSet() *columns.Set {
 func (c *ClientsStruct) FacetsFor(msg Message) []models.Facet {
 	set := c.currentSet()
 	if set == nil {
-		return nil
+		// no layout attached: whatever the ingest indexed stands
+		return msg.Facets
 	}
 
 	if msg.FacetEpoch == set.Epoch() {
 		return msg.Facets
 	}
 
+	epoch := set.Epoch()
+
+	c.facetCacheMu.Lock()
+	if entry, ok := c.facetCache[msg.Seq]; ok && entry.epoch == epoch {
+		c.facetCacheMu.Unlock()
+		return entry.facets
+	}
+	c.facetCacheMu.Unlock()
+
 	facets, err := set.EvaluateFacets(msg)
 	if err != nil {
 		return nil
 	}
+
+	c.facetCacheMu.Lock()
+	if c.facetCache == nil || len(c.facetCache) >= facetCacheCap {
+		c.facetCache = map[uint64]facetCacheEntry{}
+	}
+	c.facetCache[msg.Seq] = facetCacheEntry{epoch: epoch, facets: facets}
+	c.facetCacheMu.Unlock()
 
 	return facets
 }

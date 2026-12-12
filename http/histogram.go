@@ -251,7 +251,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 		// A record can carry several values of the same facet (a tag list): each
 		// one gets the record, so a stacked bar can total more than the plain one.
-		for _, value := range groupValues(msg, req.Group) {
+		for _, value := range groupValues(c.FacetsFor(msg), msg, req.Group) {
 			group, ok := series[value]
 			if !ok {
 				if len(series) >= MAX_GROUP_VALUES {
@@ -277,7 +277,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 // groupValues returns the values one record holds for a facet. A record without
 // the facet still belongs somewhere: it is counted as (none), so the stacked bars
 // add up to the chart's total.
-func groupValues(msg models.Message, name string) []string {
+func groupValues(facets []models.Facet, msg models.Message, name string) []string {
 	// The reserved origins group is not a facet: it splits by where the record
 	// came from, one label per record.
 	if name == ORIGIN_GROUP {
@@ -286,7 +286,7 @@ func groupValues(msg models.Message, name string) []string {
 
 	values := make([]string, 0, 2)
 
-	for _, facet := range msg.Facets {
+	for _, facet := range facets {
 		if facet.Name == name {
 			values = append(values, facet.Value)
 		}
