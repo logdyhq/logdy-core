@@ -139,11 +139,11 @@ func getSourceShareCfgVal(cmd *cobra.Command, env string) float64 {
 // 0 (the default) means unlimited.
 func getSourceMaxLinesCfgVal(cmd *cobra.Command, env string) int64 {
 	raw := getStringCfgVal("source-max-lines", env, cmd)
-	if raw == "" {
+	if raw == "" || raw == "0" {
 		return http.DEFAULT_SOURCE_MAX_LINES
 	}
 	v, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || v <= 0 {
+	if err != nil || v < 0 {
 		utils.Logger.WithFields(logrus.Fields{"value": raw}).
 			Warn("Invalid source-max-lines, using the default")
 		return http.DEFAULT_SOURCE_MAX_LINES
