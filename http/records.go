@@ -100,6 +100,7 @@ type metaResponse struct {
 	RecordsLimit int64  `json:"records_limit"`
 	BytesLimit   int64  `json:"bytes_limit"`
 	DroppedTotal uint64 `json:"dropped_total"`
+	TsSorted     bool   `json:"ts_sorted"` // diagnostic: timestamps in order
 	Engine       string `json:"engine"`
 	// Columns lists the layout columns the API can render, so a client knows
 	// what to expect in record items.
@@ -159,6 +160,7 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 			RecordsLimit: recordsLimit,
 			BytesLimit:   bytesLimit,
 			DroppedTotal: window.Dropped,
+			TsSorted:     clients.tsSorted,
 			Engine:       engineVersion(),
 			Columns:      cols.Current().Columns(),
 		}
