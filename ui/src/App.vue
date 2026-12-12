@@ -2,7 +2,7 @@
 import { StyleValue, computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Column, Settings } from "./types"
 import { Layout } from "./config"
-import { columnFromField } from "./rows"
+import { columnFromField, type ColumnType } from "./rows"
 import { storageLayout } from "./storage"
 import Drawer from "./components/Drawer.vue"
 import SettingsDrawer from "./components/SettingsDrawer.vue"
@@ -125,8 +125,8 @@ const addRawColumn = () => {
 
 // a JSON field picked in the row drawer becomes a real column: layout.add
 // compiles its handler, then the usual persist + re-render follow
-const addFieldColumn = (path: string) => {
-  columnEdited(columnFromField(path))
+const addFieldColumn = (path: string, kind?: string) => {
+  columnEdited(columnFromField(path, (kind || "string") as ColumnType))
 }
 
 const columnEdited = (col: Column) => {

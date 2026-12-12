@@ -296,7 +296,6 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			return
 		}
 
-
 		if cursor := strings.TrimSpace(query.Get("cursor")); cursor != "" {
 			cursorGeneration, seq, err := decodeCursor(cursor)
 			if err != nil {

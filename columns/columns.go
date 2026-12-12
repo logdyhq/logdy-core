@@ -46,7 +46,8 @@ type Column struct {
 type handler struct {
 	column  Column
 	faceted bool
-	fn      goja.Callable
+	fn      goja.Callable // nil for declarative columns
+	extract *extractSpec  // nil for JS columns
 }
 
 // middleware transforms a whole message (it can rewrite content, json_content
@@ -71,6 +72,10 @@ type Set struct {
 	// epoch identifies this compilation. Records keep the epoch of the layout
 	// that indexed their facets, so a reload can be detected.
 	epoch uint64
+	// hasJS reports whether any handler needs the JS runtime; a fully
+	// declarative set skips building line objects entirely.
+	hasJS bool
+
 	// faceted counts the columns that produce facets. Without any, a buffer has
 	// nothing to index and paying for a JS call per record would be waste.
 	faceted int
@@ -96,8 +101,14 @@ type layout struct {
 		} `json:"middlewares"`
 	} `json:"settings"`
 	Columns []struct {
-		ID            string `json:"id"`
-		Name          string `json:"name"`
+		ID   string `json:"id"`
+		Name string `json:"name"`
+		// From/Type/DateFormat are the declarative spec: a dotted path into
+		// the record with its type and optional date layout. A column with a
+		// spec needs no handlerTsCode — and never pays for JavaScript.
+		From          string `json:"from"`
+		Type          string `json:"type"`
+		DateFormat    string `json:"dateFormat"`
 		HandlerTsCode string `json:"handlerTsCode"`
 		Faceted       bool   `json:"faceted"`
 		Hidden        bool   `json:"hidden"`
@@ -124,13 +135,31 @@ func Compile(layoutJSON []byte) (*Set, error) {
 	}
 
 	for _, col := range parsed.Columns {
-		if strings.TrimSpace(col.HandlerTsCode) == "" {
-			continue
-		}
-
 		id := col.ID
 		if id == "" {
 			id = col.Name
+		}
+
+		if strings.TrimSpace(col.From) != "" {
+			// a declarative column: a path and a type, no JavaScript
+			extract, err := compileExtract(col.From, col.Type, col.DateFormat)
+			if err != nil {
+				return nil, fmt.Errorf("column %q: %w", col.Name, err)
+			}
+			if col.Faceted {
+				set.faceted++
+			}
+			set.columns = append(set.columns, Column{ID: id, Name: col.Name})
+			set.handlers = append(set.handlers, handler{
+				column:  Column{ID: id, Name: col.Name},
+				faceted: col.Faceted,
+				extract: extract,
+			})
+			continue
+		}
+
+		if strings.TrimSpace(col.HandlerTsCode) == "" {
+			continue
 		}
 
 		js, err := transpile(col.HandlerTsCode)
@@ -147,6 +176,7 @@ func Compile(layoutJSON []byte) (*Set, error) {
 			set.faceted++
 		}
 
+		set.hasJS = true
 		set.columns = append(set.columns, Column{ID: id, Name: col.Name})
 		set.handlers = append(set.handlers, handler{
 			column:  Column{ID: id, Name: col.Name},
@@ -445,9 +475,13 @@ func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	line, err := lineObject(s.vm, msg)
-	if err != nil {
-		return nil, err
+	var line *goja.Object
+	if s.hasJS {
+		var err error
+		line, err = lineObject(s.vm, msg)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	var facets []models.Facet
@@ -457,19 +491,24 @@ func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
 			continue
 		}
 
-		timeout := time.AfterFunc(s.timeout, func() {
-			s.vm.Interrupt("handler timed out")
-		})
+		var cell Cell
+		if h.extract != nil {
+			cell = h.extract.cell(msg)
+		} else {
+			timeout := time.AfterFunc(s.timeout, func() {
+				s.vm.Interrupt("handler timed out")
+			})
 
-		result, callErr := h.fn(goja.Undefined(), line)
-		timeout.Stop()
+			result, callErr := h.fn(goja.Undefined(), line)
+			timeout.Stop()
 
-		if callErr != nil {
-			s.vm.ClearInterrupt()
-			continue
+			if callErr != nil {
+				s.vm.ClearInterrupt()
+				continue
+			}
+			cell = parseCell(result)
 		}
 
-		cell := parseCell(result)
 		if cell.Error != "" || cell.Text == "" {
 			continue
 		}
@@ -514,29 +553,40 @@ func (s *Set) Evaluate(msg models.Message) (map[string]Cell, error) {
 }
 
 func (s *Set) evaluateLocked(msg models.Message) (map[string]Cell, error) {
-	line, err := lineObject(s.vm, msg)
-	if err != nil {
-		return nil, err
+	// The line object only exists for JavaScript handlers: a declarative set
+	// never pays for building one.
+	var line *goja.Object
+	if s.hasJS {
+		var err error
+		line, err = lineObject(s.vm, msg)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	cells := make(map[string]Cell, len(s.handlers))
 
 	for _, h := range s.handlers {
-		timeout := time.AfterFunc(s.timeout, func() {
-			s.vm.Interrupt("handler timed out")
-		})
+		var cell Cell
+		if h.extract != nil {
+			cell = h.extract.cell(msg)
+		} else {
+			timeout := time.AfterFunc(s.timeout, func() {
+				s.vm.Interrupt("handler timed out")
+			})
 
-		result, callErr := h.fn(goja.Undefined(), line)
-		timeout.Stop()
+			result, callErr := h.fn(goja.Undefined(), line)
+			timeout.Stop()
 
-		if callErr != nil {
-			s.vm.ClearInterrupt()
+			if callErr != nil {
+				s.vm.ClearInterrupt()
 
-			cells[h.column.ID] = Cell{Error: callErr.Error()}
-			continue
+				cells[h.column.ID] = Cell{Error: callErr.Error()}
+				continue
+			}
+			cell = parseCell(result)
 		}
 
-		cell := parseCell(result)
 		if h.faceted && cell.Error == "" {
 			if cell.Text != "" {
 				cell.Facets = append(cell.Facets, Facet{Name: h.column.Name, Value: cell.Text})

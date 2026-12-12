@@ -20,7 +20,7 @@ const showRaw = ref<boolean>(false)
 
 const emit = defineEmits<{
     (e: 'close'): void
-    (e: 'add-column', path: string): void
+    (e: 'add-column', path: string, kind?: string): void
 }>()
 
 const copyToClipboard = (value: string | undefined) => {
@@ -37,9 +37,25 @@ type JsonField = {
     path: string
     /** value preview for the row, truncated */
     preview: string
+    /** the value's type, offered as the new column's type */
+    kind: string
 }
 
 const PREVIEW_LIMIT = 60
+
+/** The type a field's values show: what the new column declares. */
+const kindOfValue = (value: unknown): string => {
+    if (typeof value === "number") {
+        return "number"
+    }
+    if (typeof value === "boolean") {
+        return "bool"
+    }
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}[T ]/.test(value)) {
+        return "timestamp"
+    }
+    return "string"
+}
 
 const previewValue = (value: unknown): string => {
     if (typeof value === "string") {
@@ -62,7 +78,7 @@ const flattenLeaves = (value: unknown, prefix = "", out: JsonField[] = []): Json
             : Object.entries(value)
 
         if (entries.length === 0) {
-            out.push({ path: prefix, preview: JSON.stringify(value) })
+            out.push({ path: prefix, preview: JSON.stringify(value), kind: "string" })
             return out
         }
         for (const [key, child] of entries) {
@@ -79,6 +95,7 @@ const flattenLeaves = (value: unknown, prefix = "", out: JsonField[] = []): Json
     out.push({
         path: prefix,
         preview: preview.length > PREVIEW_LIMIT ? preview.slice(0, PREVIEW_LIMIT - 1) + "…" : preview,
+        kind: kindOfValue(value),
     })
     return out
 }
@@ -106,7 +123,7 @@ const addColumnFromMenu = () => {
     const path = fieldMenu.value?.path
     fieldMenu.value = null
     if (path) {
-        emit("add-column", path)
+        emit("add-column", path, jsonFields.value.find(f => f.path === path)?.kind)
     }
 }
 
@@ -194,7 +211,7 @@ onBeforeUnmount(() => {
                 <div class="json-field" v-for="field in jsonFields" :key="field.path"
                     @contextmenu.prevent="openFieldMenu($event, field.path)">
                     <button v-if="!covered(field.path)" class="field-add" title="Add as column"
-                        @click.stop="emit('add-column', field.path)">+</button>
+                        @click.stop="emit('add-column', field.path, field.kind)">+</button>
                     <div class="field-body">
                         <span class="field-path" :title="field.path">{{ field.path }}</span>
                         <span class="field-preview" :title="field.preview">{{ field.preview }}</span>

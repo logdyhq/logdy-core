@@ -1,34 +1,97 @@
 import type { CellHandlerWithError, Column, Facet, Message, Middleware } from "./types"
 import { uniqueFacets } from "./facets"
+import moment from "moment"
+
+/** The declarative column types: what the extractor renders. */
+export type ColumnType = "string" | "number" | "bool" | "timestamp"
 
 /**
  * Builds a table column out of a JSON field path ("context.operationName").
  *
- * The generated handler reads the path from line.json_content with optional
- * bracket access — every segment is JSON.stringify'd, so keys with quotes or
- * spaces are safe — and renders what it finds: nothing for null/undefined,
- * compact JSON for objects and arrays, String() for the rest. The column is
- * returned in "new" shape so the layout's add() assigns the id, compiles the
- * handler and persists it like any column created in the settings drawer.
+ * The column is declarative — a path and a type, no generated JavaScript —
+ * so the process extracts it with a lookup instead of a JS call per record,
+ * and the drawer can emit it with the type the field's values show. It is
+ * returned in "new" shape so the layout's add() assigns the id and persists
+ * it like any column created in the settings drawer.
  */
-export const columnFromField = (path: string): Column => {
-    const segments = path.split(".").filter(segment => segment !== "")
-    const accessor = segments.map(segment => `?.[${JSON.stringify(segment)}]`).join("")
-
+export const columnFromField = (path: string, type: ColumnType = "string"): Column => {
     return {
         id: "new",
         name: path,
         width: 160,
-        handlerTsCode: `(line: Message): CellHandler => {
-    const value = (line.json_content as any)${accessor}
-    if (value === null || value === undefined) {
+        from: path,
+        type,
+    }
+}
+
+/** Resolves a dotted path against a decoded JSON value. */
+const resolvePath = (value: any, segments: string[]): { found: boolean, value: any } => {
+    let current = value
+    for (const segment of segments) {
+        if (current === null || current === undefined || typeof current !== "object") {
+            return { found: false, value: undefined }
+        }
+        if (Array.isArray(current)) {
+            const index = Number(segment)
+            if (!Number.isInteger(index) || index < 0 || index >= current.length) {
+                return { found: false, value: undefined }
+            }
+            current = current[index]
+        } else if (segment in current) {
+            current = current[segment]
+        } else {
+            return { found: false, value: undefined }
+        }
+    }
+    return { found: true, value: current }
+}
+
+/**
+ * Extracts one declarative column cell from a message: the JSON path walked
+ * with the declared type. The process does the same thing server-side; this
+ * mirror exists for the demo rows and for cells a running process did not
+ * render (an older binary, say).
+ */
+export const extractCell = (column: Column, msg: Message): CellHandlerWithError => {
+    const segments = (column.from || "").split(".").filter(segment => segment !== "")
+    const { found, value } = resolvePath(msg.json_content, segments)
+    if (!found || value === null || value === undefined) {
         return { text: "" }
     }
-    if (typeof value === "object") {
-        return { text: JSON.stringify(value) }
-    }
-    return { text: String(value) }
-}`,
+
+    try {
+        switch (column.type || "string") {
+            case "number": {
+                const n = typeof value === "number" ? value : Number(String(value).trim())
+                if (Number.isNaN(n)) {
+                    return { error: `not a number: ${value}`, text: "" }
+                }
+                return { text: String(n) }
+            }
+            case "bool": {
+                if (typeof value === "boolean") {
+                    return { text: String(value) }
+                }
+                const b = String(value).trim().toLowerCase()
+                if (b === "true" || b === "false") {
+                    return { text: b }
+                }
+                return { error: `not a bool: ${value}`, text: "" }
+            }
+            case "timestamp": {
+                const date = typeof value === "number"
+                    ? new Date(value > 1e12 ? value : value * 1000)
+                    : new Date(value)
+                if (Number.isNaN(date.getTime())) {
+                    return { error: `unrecognised date: ${value}`, text: "" }
+                }
+                return { text: moment(date).format("YYYY-MM-DD HH:mm:ss") }
+            }
+            default:
+                return { text: typeof value === "object" ? JSON.stringify(value) : String(value) }
+        }
+    } catch (e) {
+        return { error: String(e), text: "" }
     }
 }
 
@@ -44,6 +107,15 @@ export const runColumnHandler = (column: Column, msg: Message): CellHandlerWithE
     const rendered = msg.columns?.[column.id]
     if (rendered) {
         return rendered
+    }
+
+    // a declarative column needs no JavaScript at all
+    if (column.from) {
+        const cell = extractCell(column, msg)
+        if (cell.error === undefined && column.faceted && cell.text !== undefined) {
+            cell.facets = (cell.facets || []).concat({ name: column.name, value: cell.text })
+        }
+        return cell
     }
 
     try {

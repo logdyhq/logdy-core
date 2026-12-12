@@ -208,7 +208,13 @@ export type Column = {
     width?: number
     hidden?: boolean
     handler?: CellHandlerFn,
-    handlerTsCode?: string,
+    /** Declarative extraction: a dotted path into the record's JSON. */
+    from?: string,
+    /** What the extractor renders: string | number | bool | timestamp. */
+    type?: string,
+    /** Go layout for timestamp columns whose shape detection cannot guess. */
+    dateFormat?: string,
+handlerTsCode?: string,
     faceted?: boolean
 }
 

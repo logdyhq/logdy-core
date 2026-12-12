@@ -261,7 +261,7 @@ describe("Drawer", () => {
         await fieldRow(wrapper, "context.duration").trigger("contextmenu")
         await fieldMenuItems(wrapper).find(b => b.text() === "Add as column")!.trigger("click")
 
-        expect(wrapper.emitted("add-column")).toEqual([["context.duration"]])
+        expect(wrapper.emitted("add-column")).toEqual([["context.duration", "number"]])
     })
 
     it("emits add-column from the hover + button", async () => {
@@ -272,7 +272,7 @@ describe("Drawer", () => {
 
         await fieldRow(wrapper, "message").find("button.field-add").trigger("click")
 
-        expect(wrapper.emitted("add-column")).toEqual([["message"]])
+        expect(wrapper.emitted("add-column")).toEqual([["message", "string"]])
     })
 
     it("copies the field name from the field menu", async () => {
