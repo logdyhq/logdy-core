@@ -650,6 +650,10 @@ const updateSampleLine = () => {
             <div class="counter">
               <span class="scan-status" :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
               <div class="window-range" v-if="store.windowRange" :title="'The time range of the loaded window'">{{ store.windowRange }}</div>
+              <div class="window-range dropped-note" v-if="store.droppedCount > 0"
+                :title="'The buffer dropped its oldest records to stay within --buffer-size / --max-message-count'">
+                {{ store.droppedCount.toLocaleString() }} oldest dropped · buffer full
+              </div>
               <br />
               <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
                 messages</button>

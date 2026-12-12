@@ -9,6 +9,8 @@ import type { Message } from "./types"
  * window never grows without bound.
  */
 export type RecordsPage = {
+    /** Records the buffer evicted to stay within its budgets. */
+    dropped?: number,
     items: Message[]
     /** Facet values by facet name, already sorted by count. */
     facets: Record<string, FacetCount[]>
@@ -385,6 +387,7 @@ export const toPage = (body: any): RecordsPage => {
         facetRecords: Number(body?.facet_records ?? 0),
         firstSeq: Number(body?.first_seq ?? 0),
         lastSeq: Number(body?.last_seq ?? 0),
+        dropped: Number(body?.dropped ?? 0),
         hasMoreBefore: Boolean(body?.has_more_before),
         hasMoreAfter: Boolean(body?.has_more_after),
         scanned: Number(body?.scanned ?? 0),

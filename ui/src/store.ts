@@ -1350,6 +1350,7 @@ export const useMainStore = defineStore("main", () => {
         scanLabel,
         windowRange,
         facetsLoading,
+        droppedCount: computed(() => page.value?.dropped ?? 0),
         markNewData,
         following,
         facetSelectionSignature,

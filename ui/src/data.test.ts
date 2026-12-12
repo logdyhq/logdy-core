@@ -123,6 +123,11 @@ describe("toPage", () => {
         expect(page.firstSeq).toBe(0)
     })
 
+    it("carries the buffer's dropped count", () => {
+        const page = toPage({ items: [], dropped: 1234 })
+        expect(page.dropped).toBe(1234)
+    })
+
     it("normalises the wire's json payload to json_content", () => {
         const page = toPage({ items: [{ seq: 1, json: { message: "hi", nested: { a: 1 } } }] })
 
