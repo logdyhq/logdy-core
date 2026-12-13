@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"sort"
 	"bytes"
 	"context"
 	"fmt"
@@ -132,20 +133,8 @@ func TailFiles(ctx context.Context, paths []string, opts TailOptions, emit func(
 	t.expand(true)
 
 	if opts.NoFollow {
-		// a snapshot load: drain what the files hold and return. A pass
-		// reads what is available; keep going while lines still come.
-		count := 0
-		t.emit = func(line, path string) {
-			count++
-			emit(line, path)
-		}
-		for {
-			before := count
-			t.processAll()
-			if count == before {
-				break
-			}
-		}
+		// a snapshot load: drain what the files hold and return
+		t.drainAll()
 		t.closeAll()
 		return nil
 	}
@@ -159,6 +148,27 @@ func TailFiles(ctx context.Context, paths []string, opts TailOptions, emit func(
 	return nil
 }
 
+// drainAll reads the files one at a time, in path order, until each reaches
+// EOF. Interleaved chunked reads across files fight over the disk and the
+// CPU during a backfill; sequential reads win on a small machine.
+func (t *tailer) drainAll() {
+	paths := make([]string, 0, len(t.files))
+	for path := range t.files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+
+	for _, path := range paths {
+		st := t.files[path]
+		if st == nil {
+			continue
+		}
+		for st.readAvail(t.emit) {
+			// keep draining this file until it has nothing left
+		}
+	}
+}
+
 // run is the single internal goroutine: one pass per poll tick, sleeping on a
 // timer between passes so a quiet file never busy-loops. All descriptors are
 // closed before it returns.
@@ -167,6 +177,12 @@ func (t *tailer) run(ctx context.Context) {
 
 	timer := time.NewTimer(t.poll)
 	defer timer.Stop()
+
+	// a full read starts with the backfill: drain the files in sequence
+	// before entering the interleaved follow loop
+	if t.opts.FullRead {
+		t.drainAll()
+	}
 
 	for {
 		select {

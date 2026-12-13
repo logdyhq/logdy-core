@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"sync"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -22,6 +23,10 @@ type ParsedLine struct {
 	Fields  map[string]string
 	Ts      time.Time
 	TsOK    bool
+	// Free returns the Fields map to its pool once the caller is done
+	// reading it. The hot path (a file load) parses every line; without a
+	// pool each line allocates a fresh map that the GC carries.
+	Free func(map[string]string)
 }
 
 // LineParser parses one line. It never fails hard: an unparseable line comes
@@ -336,6 +341,18 @@ func parsePlain(string) ParsedLine {
 // walks the document directly (jsonparser) instead of decoding into an
 // intermediate tree: the tree was 45 allocations per line, and a file load
 // pays it per line.
+// fieldsPool recycles the per-line fields map: a file load parses
+// hundreds of thousands of lines and each fresh map is churn the GC pays
+// for twice (allocation + collection).
+var fieldsPool = sync.Pool{
+	New: func() any { return make(map[string]string, 24) },
+}
+
+// releaseFields is shared so assigning it costs nothing per line.
+func releaseFields(fields map[string]string) {
+	fieldsPool.Put(fields)
+}
+
 func parseJSON(spec ParseSpec) LineParser {
 	return func(line string) ParsedLine {
 		data := []byte(line)
@@ -345,12 +362,14 @@ func parseJSON(spec ParseSpec) LineParser {
 			return unparseable()
 		}
 
-		fields := map[string]string{}
+		fields := fieldsPool.Get().(map[string]string)
+		clear(fields)
 		if err := flattenJSONFast("", data, fields); err != nil {
+			fieldsPool.Put(fields)
 			return unparseable()
 		}
 
-		out := ParsedLine{Fields: fields}
+		out := ParsedLine{Fields: fields, Free: releaseFields}
 		if ts, ok := tsFromFields(fields, spec.TsField, spec.TsFormat); ok {
 			out.Ts, out.TsOK = ts, true
 		}

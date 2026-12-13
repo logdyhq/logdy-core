@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -112,6 +113,9 @@ type metaResponse struct {
 	// RSSBytes is the process footprint the stats line shows beside
 	// the buffer size (0 where /proc is not available).
 	RSSBytes int64 `json:"rss_bytes"`
+	// Mem breaks the footprint down so "148MB for 36MB of data" is
+	// explainable: live heap vs GC slack vs stack vs runtime.
+	Mem map[string]int64 `json:"mem,omitempty"`
 }
 
 // encodeCursor binds a seq to the process generation. A cursor from a previous
@@ -179,6 +183,18 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 			Engine:       engineVersion(),
 			Columns:      cols.Current().Columns(),
 			RSSBytes:     processRSS(),
+		}
+		{
+			var ms runtime.MemStats
+			runtime.ReadMemStats(&ms)
+			body.Mem = map[string]int64{
+				"heap_inuse":    int64(ms.HeapInuse),
+				"heap_idle":     int64(ms.HeapIdle),
+				"heap_released": int64(ms.HeapReleased),
+				"stack":         int64(ms.StackSys),
+				"sys_total":     int64(ms.Sys),
+				"gc_total":      int64(ms.TotalAlloc),
+			}
 		}
 
 		// A layout that exists but does not compile has to be visible, otherwise

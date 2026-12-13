@@ -25,7 +25,10 @@ func BenchmarkLoadStages(b *testing.B) {
 		parser, _ := sources.ParseWith(sources.ParseSpec{Type: sources.ParseJSON})
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			_ = parser(body)
+			out := parser(body)
+			if out.Free != nil {
+				out.Free(out.Fields)
+			}
 		}
 	})
 	b.Run("fastjson-validate", func(b *testing.B) {

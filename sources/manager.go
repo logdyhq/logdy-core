@@ -537,7 +537,18 @@ type lineEvent struct {
 // record into the message channel. It is the single funnel every reader type
 // goes through — the plan's "same pipeline, new readers" rule.
 func (r *run) handleLine(m *Manager, ev lineEvent) {
+	parsedReleased := false
+	releaseParsed := func() {}
 	parsed := r.parser(ev.raw)
+	if parsed.Free != nil {
+		releaseParsed = func() { parsed.Free(parsed.Fields) }
+		defer func() {
+			if !parsedReleased {
+				parsedReleased = true
+				releaseParsed()
+			}
+		}()
+	}
 	content := parsed.Content
 	if content == "" {
 		content = ev.raw
