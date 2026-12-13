@@ -14,6 +14,7 @@ package ring
 type Buffer[T any] struct {
 	items    []T
 	head     int
+	onEvict  func(T)
 	maxItems int
 	maxBytes int64
 	weigh    func(T) int64
@@ -94,6 +95,13 @@ func (b *Buffer[T]) groupQuota() int {
 }
 
 // Limits reports the buffer's current budgets (0 = unbounded).
+// SetOnEvict registers a callback invoked for every element the buffer
+// drops (capacity, quotas, removals). Owners use it to return per-element
+// side allocations — a facet slot, say — to their pools.
+func (b *Buffer[T]) SetOnEvict(fn func(T)) {
+	b.onEvict = fn
+}
+
 func (b *Buffer[T]) Limits() (int, int64) {
 	return b.maxItems, b.maxBytes
 }
@@ -144,6 +152,9 @@ func (b *Buffer[T]) RemoveGroup(key string) int {
 			b.bytes -= b.weight(elem)
 			b.uncountKey(key)
 			removed++
+			if b.onEvict != nil {
+				b.onEvict(elem)
+			}
 			continue
 		}
 		kept = append(kept, elem)
@@ -176,6 +187,9 @@ func (b *Buffer[T]) evictFront() {
 	b.head++
 	b.dropped++
 	b.uncount(elem)
+	if b.onEvict != nil {
+		b.onEvict(elem)
+	}
 }
 
 // evictGroupOldest drops the oldest element belonging to key, scanning from
@@ -189,10 +203,14 @@ func (b *Buffer[T]) evictGroupOldest(key string) bool {
 			continue
 		}
 		var zero T
-		b.bytes -= b.weight(b.items[i])
+		elem := b.items[i]
+		b.bytes -= b.weight(elem)
 		b.items[i] = zero
 		b.dropped++
 		b.uncountKey(key)
+		if b.onEvict != nil {
+			b.onEvict(elem)
+		}
 		if i == b.head {
 			b.head++
 		} else {

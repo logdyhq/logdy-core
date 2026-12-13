@@ -187,6 +187,9 @@ type ClientsStruct struct {
 	mainChan   <-chan Message
 	clients    map[string]*Client
 	ring       *ring.Buffer[models.Row]
+	// facets is the facet arena backing the rows' facet ranges; guarded by
+	// ringMu like the ring itself.
+	facets facetRuns
 	generation string
 	// tsSorted reports whether the buffered timestamps are non-decreasing, which
 	// lets a time-bounded read binary-search the window instead of walking it. A
@@ -306,6 +309,10 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 	}
 	// Must happen before Start() consumes the channel.
 	cls.ring.SetGroupLimit(messageSourceKey, sourceShare, int(maxSourceLines))
+	// a dropped row gives its facet range back to the arena
+	cls.ring.SetOnEvict(func(row models.Row) {
+		cls.facets.release(row.FacetBase, row.FacetCount)
+	})
 	cls.maxAgeMs = maxSourceAge.Milliseconds()
 
 	go cls.Start()
@@ -436,6 +443,8 @@ func internFacetValue(v string) string {
 	facetIntern[v] = v
 	return v
 }
+
+// (the ring's SetOnEvict is wired where the clients are constructed)
 
 // originIntern shares whole origin objects: hundreds of thousands of rows
 // carry a handful of distinct origins (a few files x a few levels), and one
@@ -727,7 +736,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 		}
 
 		sent++
-		cl.handleMessage(c.withColumns(row.Message()), true)
+		cl.handleMessage(c.withColumns(c.rowMessage(row)), true)
 		cl.cursorSeq.Store(row.Seq)
 
 		if count > 0 && sent >= count {
@@ -740,13 +749,21 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	cl.flushBuffer()
 }
 
+// rowMessage materialises the wire form of one row, copying its facet range
+// out of the arena so a later reuse of the slot cannot rewrite it.
+func (c *ClientsStruct) rowMessage(row models.Row) Message {
+	msg := row.Message()
+	msg.Facets = c.facets.slice(row.FacetBase, row.FacetCount)
+	return msg
+}
+
 // rowsToMessages materialises the wire form of buffered rows at a read
 // boundary. Bodies are not fetched here: callers pull them from the content
 // store exactly where they need them (materialize and friends).
-func rowsToMessages(rows []models.Row) []Message {
+func (c *ClientsStruct) rowsToMessages(rows []models.Row) []Message {
 	out := make([]Message, len(rows))
 	for i := range rows {
-		out[i] = rows[i].Message()
+		out[i] = c.rowMessage(rows[i])
 	}
 	return out
 }
@@ -762,7 +779,7 @@ func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 		if !ok {
 			continue
 		}
-		msgs = append(msgs, row.Message())
+		msgs = append(msgs, c.rowMessage(row))
 	}
 
 	return msgs
@@ -775,7 +792,7 @@ func (c *ClientsStruct) Snapshot(from, to int) []Message {
 	c.ringMu.RLock()
 	defer c.ringMu.RUnlock()
 
-	return rowsToMessages(c.ring.Slice(from, to))
+	return c.rowsToMessages(c.ring.Slice(from, to))
 }
 
 // SnapshotTail copies at most the newest n messages (n <= 0 means "all"). It is
@@ -791,7 +808,7 @@ func (c *ClientsStruct) SnapshotTail(n int) []Message {
 		from = size - n
 	}
 
-	msgs := rowsToMessages(c.ring.Slice(from, size))
+	msgs := c.rowsToMessages(c.ring.Slice(from, size))
 	// A snapshot is for reading: bodies come back with their rows.
 	for i := range msgs {
 		msgs[i] = c.materialize(msgs[i])
@@ -878,7 +895,7 @@ func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
 				return false
 			}
 
-			cl.handleMessage(c.withColumns(row.Message()), true)
+			cl.handleMessage(c.withColumns(c.rowMessage(row)), true)
 			cl.cursorSeq.Store(row.Seq)
 			return false
 		})
@@ -984,11 +1001,16 @@ func (c *ClientsStruct) Start() {
 		}
 
 		c.ringMu.Lock()
+		row := msg.Row()
+		if len(msg.Facets) > 0 {
+			base, count := c.facets.put(msg.Facets)
+			row.FacetBase, row.FacetCount = base, count
+		}
 		if msg.Ts < c.lastBuffedTs {
 			c.tsSorted = false
 		}
 		c.lastBuffedTs = msg.Ts
-		c.ring.Push(msg.Row())
+		c.ring.Push(row)
 		buffered := c.ring.Len()
 		bufferedBytes := c.ring.Bytes()
 		dropped := c.ring.Dropped()
@@ -1041,7 +1063,7 @@ func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
 			from = 0
 		}
 	}
-	tail := rowsToMessages(c.ring.Slice(from, size))
+	tail := c.rowsToMessages(c.ring.Slice(from, size))
 	c.ringMu.RUnlock()
 
 	cl.bufferOpMu.Lock()

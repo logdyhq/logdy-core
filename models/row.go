@@ -57,7 +57,11 @@ type Row struct {
 	IsJson   bool
 	Ref      ContentRef
 	Origin   *MessageOrigin
-	Facets   []Facet
+	// Facets live in the owner's arena (one contiguous slab) — the row
+	// keeps only its range, and the wire gets a copy at materialisation so
+	// a reused slot can never rewrite a delivered message.
+	FacetBase  uint32
+	FacetCount uint16
 	// FacetEpoch is the layout generation that produced Facets (32 bits is
 	// plenty of layout reloads).
 	FacetEpoch uint32
@@ -70,7 +74,7 @@ type Row struct {
 func (m Message) Row() Row {
 	r := Row{
 		Seq: m.Seq, Ts: m.Ts, Mtype: logTypeCode(m.Mtype), IsJson: m.IsJson,
-		Ref: m.ContentRef, Origin: m.Origin, Facets: m.Facets, FacetEpoch: uint32(m.FacetEpoch),
+		Ref: m.ContentRef, Origin: m.Origin, FacetEpoch: uint32(m.FacetEpoch),
 	}
 	if idMicros, err := strconv.ParseInt(m.Id, 10, 64); err == nil {
 		r.IdMicros = idMicros
@@ -109,7 +113,6 @@ func (r Row) Message() Message {
 		IsJson:      r.IsJson,
 		ContentRef:  r.Ref,
 		Origin:      r.Origin,
-		Facets:      r.Facets,
 		FacetEpoch:  uint64(r.FacetEpoch),
 	}
 	if r.Inline != nil {

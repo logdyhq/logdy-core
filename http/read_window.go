@@ -141,7 +141,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if bound > 0 && take > bound {
 			take = bound
 		}
-		candidates := rowsToMessages(c.ring.Slice(from, from+take))
+		candidates := c.rowsToMessages(c.ring.Slice(from, from+take))
 		c.ringMu.RUnlock()
 
 		result.Truncated = take < available
@@ -168,7 +168,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			to = hi
 		}
 
-		items := rowsToMessages(c.ring.Slice(from, to))
+		items := c.rowsToMessages(c.ring.Slice(from, to))
 		c.ringMu.RUnlock()
 
 		result.Dropped = gapFor(*req.Around, window)
@@ -189,7 +189,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		candidates := windowedTail(rowsToMessages(c.ring.Slice(lo, to)), req, budget)
+		candidates := windowedTail(c.rowsToMessages(c.ring.Slice(lo, to)), req, budget)
 		c.ringMu.RUnlock()
 
 		result.Scanned = len(candidates)
@@ -211,7 +211,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			// request with no limit still asks for nothing.
 			var items []models.Message
 			if tail > 0 {
-				items = windowedTail(rowsToMessages(c.ring.Slice(lo, hi)), req, tail)
+				items = windowedTail(c.rowsToMessages(c.ring.Slice(lo, hi)), req, tail)
 			}
 			c.ringMu.RUnlock()
 
@@ -228,7 +228,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		items := windowedTail(rowsToMessages(c.ring.Slice(lo, hi)), req, budget)
+		items := windowedTail(c.rowsToMessages(c.ring.Slice(lo, hi)), req, budget)
 		c.ringMu.RUnlock()
 
 		return c.applyTailFilter(result, items, req)
@@ -290,7 +290,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		budget = req.Scan
 	}
 
-	candidates := windowedTail(rowsToMessages(c.ring.Slice(lo, hi)), req, budget)
+	candidates := windowedTail(c.rowsToMessages(c.ring.Slice(lo, hi)), req, budget)
 	c.ringMu.RUnlock()
 
 	c.beginScan("facets", int64(len(candidates)))
