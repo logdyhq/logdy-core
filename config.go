@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"runtime/debug"
 	"strconv"
 	"time"
 
@@ -211,6 +212,12 @@ func parseConfig(cmd *cobra.Command) {
 
 	config.BulkWindowMs = getIntCfgVal("bulk-window", cmd)
 	config.MaxMessageCount = getIntCfgVal("max-message-count", cmd)
+	config.GoGC = int(getIntCfgVal("gogc", cmd))
+	if config.GoGC > 0 {
+		// the buffer is long-lived memory; a lower target trades GC CPU
+		// during loads for much less idle heap slack
+		debug.SetGCPercent(config.GoGC)
+	}
 	config.BufferBytes = getSizeCfgVal("buffer-size", prefix+"BUFFER_SIZE", cmd, http.DEFAULT_BUFFER_BYTES)
 	config.MaxSourceShare = getSourceShareCfgVal(cmd, prefix+"MAX_SOURCE_SHARE")
 	config.MaxSourceLines = getSourceMaxLinesCfgVal(cmd, prefix+"SOURCE_MAX_LINES")

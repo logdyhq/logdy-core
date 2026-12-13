@@ -437,15 +437,36 @@ func internFacetValue(v string) string {
 	return v
 }
 
-func internOrigin(origin *MessageOrigin) {
+// originIntern shares whole origin objects: hundreds of thousands of rows
+// carry a handful of distinct origins (a few files x a few levels), and one
+// struct per row was the heap profile's second-largest item. Bounded so a
+// pathological stream cannot grow it forever.
+var originIntern = map[[5]string]*MessageOrigin{}
+
+const originInternMax = 100_000
+
+// shareOrigin interns the strings and then the object itself, returning the
+// shared pointer. Origins are immutable once built, so one object can serve
+// every row that carries it.
+func shareOrigin(origin *MessageOrigin) *MessageOrigin {
 	if origin == nil {
-		return
+		return nil
 	}
 	origin.Source = internLabel(origin.Source)
 	origin.Service = internLabel(origin.Service)
 	origin.Unit = internLabel(origin.Unit)
 	origin.Level = internLabel(origin.Level)
 	origin.Container = internLabel(origin.Container)
+
+	key := [5]string{origin.File, origin.Source, origin.Service, origin.Unit, origin.Level}
+	if shared, ok := originIntern[key]; ok {
+		return shared
+	}
+	if len(originIntern) >= originInternMax {
+		return origin
+	}
+	originIntern[key] = origin
+	return origin
 }
 
 // scanProgress is the live state of a full-buffer scan. Searching outside
@@ -943,7 +964,7 @@ func (c *ClientsStruct) Start() {
 		// with a content store — the body itself on disk. The buffer keeps a
 		// lean row; readers materialise the body at their boundary.
 		msg.Dedup()
-		internOrigin(msg.Origin)
+		msg.Origin = shareOrigin(msg.Origin)
 		if c.content != nil {
 			if ref, err := c.content.Put([]byte(msg.Content)); err == nil {
 				msg.ContentRef = ref

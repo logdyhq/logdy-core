@@ -46,6 +46,9 @@ type Config struct {
 
 	// Key to be used when communicating with the REST API
 	ApiKey string
+	// GoGC is the Go GC target percentage (debug.SetGCPercent);
+	// lower keeps less heap slack at the cost of GC work during loads.
+	GoGC int
 }
 
 type LOG_LEVEL = utils.LOG_LEVEL

@@ -252,4 +252,6 @@ type Config struct {
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor
+	// GoGC is the Go GC target percentage (0 = runtime default).
+	GoGC int
 }

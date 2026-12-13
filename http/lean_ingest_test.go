@@ -163,3 +163,25 @@ func TestBufferLimitsAtRuntime(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &meta))
 	assert.Equal(t, int64(10), meta.RecordsLimit, "the live limit, not the boot flag")
 }
+
+// Rows that carry the same origin share one object instead of one struct
+// per record: the heap profile's second-largest item.
+func TestOriginsAreShared(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	for i := 0; i < 50; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: "x", Mtype: MessageTypeStdout, Ts: base + int64(i)*1000,
+			Origin: &MessageOrigin{File: "/a.log", Source: "pm2", Service: "app", Level: "info"}}
+	}
+	waitForTotal(t, f.clients, 50)
+
+	seen := map[*MessageOrigin]bool{}
+	f.clients.ringMu.Lock()
+	rows := f.clients.ring.Slice(0, f.clients.ring.Len())
+	f.clients.ringMu.Unlock()
+	for _, row := range rows {
+		seen[row.Origin] = true
+	}
+	assert.LessOrEqual(t, len(seen), 2, "one shared origin object for identical origins")
+}

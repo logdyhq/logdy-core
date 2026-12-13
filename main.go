@@ -233,6 +233,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("api-key", "", "", "API key (send as a header "+http.API_KEY_HEADER_NAME+") (env: LOGDY_API_KEY)")
 
 	rootCmd.PersistentFlags().Int64P("bulk-window", "", 100, "A time window during which log messages are gathered and send in a bulk to a client. Decreasing this window will improve the 'real-time' feeling of messages presented on the screen but could decrease UI performance")
+	rootCmd.PersistentFlags().Int("gogc", 100, "Go GC target percentage. Lower keeps less heap slack (a busy buffer at 100 keeps roughly 2x the live heap) at the cost of more GC work during loads. (env: LOGDY_GOGC)")
 	rootCmd.PersistentFlags().Int64P("max-message-count", "", 100_000, "Max number of messages that will be stored in a buffer for further retrieval. On buffer overflow, oldest messages will be removed.")
 	rootCmd.PersistentFlags().StringP("buffer-size", "", "32M", "Max amount of memory used by the message buffer, in bytes or with a K/M/G suffix. On buffer overflow, oldest messages are removed. The item cap (--max-message-count) still applies. (env: LOGDY_BUFFER_SIZE)")
 	rootCmd.PersistentFlags().StringP("max-source-share", "", "0.5", "How much of the message buffer a single source may hold (0-1] before it starts rotating its own tail instead of evicting other sources' records (env: LOGDY_MAX_SOURCE_SHARE)")
