@@ -183,13 +183,13 @@ type ClientsStruct struct {
 	ringMu sync.RWMutex
 	// statsMu guards the counters below; they are written by Start while HTTP
 	// handlers read them via Stats(). Always acquired after ringMu, never before.
-	statsMu    sync.Mutex
-	mainChan   <-chan Message
-	clients    map[string]*Client
-	ring       *ring.Buffer[models.Row]
+	statsMu  sync.Mutex
+	mainChan <-chan Message
+	clients  map[string]*Client
+	ring     *ring.Buffer[models.Row]
 	// facets is the facet arena backing the rows' facet ranges; guarded by
 	// ringMu like the ring itself.
-	facets facetRuns
+	facets     facetRuns
 	generation string
 	// tsSorted reports whether the buffered timestamps are non-decreasing, which
 	// lets a time-bounded read binary-search the window instead of walking it. A
