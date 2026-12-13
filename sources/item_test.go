@@ -200,3 +200,25 @@ parse: {type: plain}
 		return latest[0].TotalLines == 4
 	}, 5*time.Second, 10*time.Millisecond, "the total line count lands (info: %+v)", info)
 }
+
+// The wizard's raw material: a sample of the file plus the field paths a
+// column can be built from, typed by their values.
+func TestSampleFieldsInfersColumns(t *testing.T) {
+	lines := []string{
+		`{"timestamp":"2026-12-08T22:59:55.657Z","level":"debug","message":"updateOne","context":{"operationName":"insertMany","duration":4},"prefix":"main"}`,
+		`{"timestamp":"2026-12-08T23:00:01.000Z","level":"info","message":"Request","context":{"operationName":"find","duration":1},"prefix":"main"}`,
+		`not json at all`,
+	}
+
+	fields := SampleFields(lines)
+	byPath := map[string]FieldSample{}
+	for _, f := range fields {
+		byPath[f.Path] = f
+	}
+
+	assert.Equal(t, "timestamp", byPath["timestamp"].Kind)
+	assert.Equal(t, "debug", byPath["level"].Sample)
+	assert.Equal(t, "number", byPath["context.duration"].Kind)
+	assert.Equal(t, "insertMany", byPath["context.operationName"].Sample)
+	assert.NotContains(t, byPath, "not json at all", "non-json lines contribute nothing")
+}

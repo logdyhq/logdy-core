@@ -125,6 +125,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		register(config.HttpPathPrefix+SOURCES_API_ATTACH, handleSourcesAttach(config.Sources, config.UiPass))
 		register(config.HttpPathPrefix+SOURCES_API_DETACH, handleSourcesDetach(config.Sources, config.UiPass))
 		register(config.HttpPathPrefix+SOURCES_API_FIELDS, handleSourcesFields(config.Sources, config.UiPass))
+		register(config.HttpPathPrefix+"api/sources/sample", handleSourcesSample(config.Sources, config.UiPass))
 	}
 
 	v := reflect.ValueOf(serveMux)

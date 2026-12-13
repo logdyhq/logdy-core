@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/logdyhq/logdy-core/sources"
 )
@@ -158,6 +159,69 @@ func handleSourcesFields(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		}
 
 		writeJSON(w, http.StatusOK, src.FieldStats(source, r.URL.Query().Get("item")))
+	}
+}
+
+// handleSourcesSample answers GET api/sources/sample?source=…&item=…&lines=N:
+// the first lines of a picked file plus the field paths a column can be built
+// from — the wizard's raw material. Only items the detection offers are
+// readable here: this is not a general file reader.
+func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
+		if src == nil {
+			jsonError(w, http.StatusServiceUnavailable, sourcesDisabledMessage)
+			return
+		}
+		if r.Method != http.MethodGet {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+
+		source := r.URL.Query().Get("source")
+		item := r.URL.Query().Get("item")
+		if source == "" || item == "" {
+			jsonError(w, http.StatusBadRequest, "missing 'source' or 'item'")
+			return
+		}
+
+		known := false
+		for _, detection := range src.Detect() {
+			if detection.Source != source {
+				continue
+			}
+			for _, it := range detection.Items {
+				if it.Kind == "file" && it.ID == item {
+					known = true
+					break
+				}
+			}
+		}
+		if !known {
+			jsonError(w, http.StatusBadRequest, "item is not part of the detected sources")
+			return
+		}
+
+		lines := 20
+		if raw := r.URL.Query().Get("lines"); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
+				lines = n
+			}
+		}
+
+		sample, err := sources.ReadSample(item, lines)
+		if err != nil {
+			jsonError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+
+		writeJSON(w, http.StatusOK, map[string]any{
+			"item":   item,
+			"lines":  sample,
+			"fields": sources.SampleFields(sample),
+		})
 	}
 }
 

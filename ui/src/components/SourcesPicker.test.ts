@@ -15,6 +15,7 @@ const { mainStore, api } = vi.hoisted(() => ({
     api: {
         client: {
             sourcesList: vi.fn(),
+            sourcesSample: vi.fn(),
             sourcesAttach: vi.fn(),
             sourcesDetach: vi.fn(),
             bufferLimits: vi.fn(),
@@ -659,6 +660,103 @@ describe("SourcesPicker", () => {
 
         expect(wrapper.text()).toContain("already attached")
         expect(wrapper.text()).toContain("Stop the source first to change its files")
+    })
+})
+
+describe("the columns wizard", () => {
+    const D = [{
+        source: "pm2",
+        description: "pm2 application logs",
+        matched: true,
+        readable: true,
+        read_type: "tail",
+        hits: [],
+        candidates: [],
+        items: [{ id: "/a.log", kind: "file", label: "a.log" }],
+    } as SourceDetection]
+
+    const SAMPLE = {
+        lines: ['{"message":"hello","context":{"duration":3},"ts":"2026-12-08T22:59:55.657Z"}'],
+        fields: [
+            { path: "ts", kind: "timestamp", sample: "2026-12-08T22:59:55.657Z" },
+            { path: "message", kind: "text", sample: "hello" },
+            { path: "context.duration", kind: "number", sample: "3" },
+        ],
+    }
+
+    it("samples a file and emits the picked fields as declarations", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue({ status: 200, json: SAMPLE })
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
+        await flushPromises()
+        await wrapper.find("button.wizard-open").trigger("click")
+        await flushPromises()
+
+        expect(wrapper.find(".wizard-pane").exists()).toBe(true)
+        expect(wrapper.text()).toContain("context.duration")
+
+        const fields = wrapper.findAll(".wizard-field")
+        await fields[0].trigger("click")
+        await fields[2].trigger("click")
+
+        await buttonByText(wrapper, "Add 2 column(s)").trigger("click")
+        await flushPromises()
+
+        const emitted = (wrapper.emitted()["add-columns"] as any[])[0][0]
+        expect(emitted).toEqual([
+            { name: "ts", from: "ts", type: "timestamp" },
+            { name: "context.duration", from: "context.duration", type: "number" },
+        ])
+    })
+
+    it("writes a JSON mapping that outputs a set of columns", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue({ status: 200, json: SAMPLE })
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
+        await flushPromises()
+        await wrapper.find("button.wizard-open").trigger("click")
+        await flushPromises()
+        await buttonByText(wrapper, "JSON mapping").trigger("click")
+
+        const textarea = wrapper.find("textarea.wizard-mapping")
+        await textarea.setValue('{"op": "context.duration", "when": {"from": "ts", "type": "timestamp"}}')
+        await flushPromises()
+
+        // the preview runs the real extraction against the first sample line
+        expect(wrapper.find(".wizard-preview").text()).toContain("3")
+
+        await buttonByText(wrapper, "Add 2 column(s)").trigger("click")
+        await flushPromises()
+
+        const emitted = (wrapper.emitted()["add-columns"] as any[])[0][0]
+        expect(emitted).toEqual([
+            { name: "op", from: "context.duration", type: "string" },
+            { name: "when", from: "ts", type: "timestamp" },
+        ])
+    })
+
+    it("refuses a broken mapping instead of guessing", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue({ status: 200, json: SAMPLE })
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
+        await flushPromises()
+        await wrapper.find("button.wizard-open").trigger("click")
+        await flushPromises()
+        await buttonByText(wrapper, "JSON mapping").trigger("click")
+        await wrapper.find("textarea.wizard-mapping").setValue("{not json")
+        await flushPromises()
+
+        expect(wrapper.find(".wizard-error").text()).toBeTruthy()
+        expect(buttonByText(wrapper, "Add 0 column(s)").attributes("disabled")).toBeDefined()
     })
 })
 

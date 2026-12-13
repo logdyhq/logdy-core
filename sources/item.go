@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,77 @@ func Items(d *Descriptor) []Item {
 		// exec/stream/push sources attach whole: there is nothing to pick
 		return nil
 	}
+}
+
+// FieldSample is one detected field of a sampled file: its path, the kind of
+// value it carries and a sample value — the wizard's column suggestions.
+type FieldSample struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Sample string `json:"sample"`
+}
+
+// SampleFields flattens sample lines into the field paths a column can be
+// built from: one entry per leaf path, typed by its values.
+func SampleFields(lines []string) []FieldSample {
+	order := []string{}
+	byPath := map[string]*FieldSample{}
+
+	for _, line := range lines {
+		fields := map[string]string{}
+		if err := flattenJSONFast("", []byte(line), fields); err != nil {
+			// not a JSON line: nothing to suggest from it
+			continue
+		}
+		for path, value := range fields {
+			f, ok := byPath[path]
+			if !ok {
+				f = &FieldSample{Path: path, Kind: valueKind(value), Sample: value}
+				byPath[path] = f
+				order = append(order, path)
+				continue
+			}
+			if f.Kind != valueKind(value) {
+				f.Kind = "mixed"
+			}
+			if f.Sample == "" {
+				f.Sample = value
+			}
+		}
+	}
+
+	out := make([]FieldSample, 0, len(order))
+	for _, path := range order {
+		out = append(out, *byPath[path])
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if (out[i].Kind == "timestamp") != (out[j].Kind == "timestamp") {
+			return out[i].Kind == "timestamp"
+		}
+		return out[i].Path < out[j].Path
+	})
+	return out
+}
+
+// ReadSample returns the first n non-empty lines of a file, for the wizard.
+func ReadSample(path string, n int) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	lines := make([]string, 0, n)
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 0, 256*1024), 4<<20)
+	for scanner.Scan() && len(lines) < n {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		lines = append(lines, line)
+	}
+	return lines, scanner.Err()
 }
 
 // fileItems lists the loadable files: everything that exists among the

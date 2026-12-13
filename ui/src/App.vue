@@ -129,6 +129,13 @@ const addFieldColumn = (path: string, kind?: string) => {
   columnEdited(columnFromField(path, (kind || "string") as ColumnType))
 }
 
+/** The wizard's output: one declaration per picked field/mapping entry. */
+const addColumnsFromWizard = (specs: Array<{ name: string, from: string, type: string }>) => {
+  for (const spec of specs) {
+    columnEdited(columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name))
+  }
+}
+
 const columnEdited = (col: Column) => {
   if (col.id === 'new') {
     store.layout.add(col)
@@ -853,7 +860,7 @@ const updateSampleLine = () => {
       </div>
       <div class="drawer-col">
         <Drawer :row="store.drawer.row" :layout="(store.layout as Layout)" @close="store.closeLogDrawer"
-            @add-column="addFieldColumn" />
+            @add-column="addFieldColumn" @add-columns="addColumnsFromWizard" />
       </div>
     </div>
   </div>

@@ -14,10 +14,10 @@ export type ColumnType = "string" | "number" | "bool" | "timestamp"
  * returned in "new" shape so the layout's add() assigns the id and persists
  * it like any column created in the settings drawer.
  */
-export const columnFromField = (path: string, type: ColumnType = "string"): Column => {
+export const columnFromField = (path: string, type: ColumnType = "string", name?: string): Column => {
     return {
         id: "new",
-        name: path,
+        name: name || path,
         width: 160,
         from: path,
         type,

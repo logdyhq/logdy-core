@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -220,4 +223,44 @@ func TestScanStatusReportsSourceLoading(t *testing.T) {
 	assert.True(t, load.Running)
 	assert.Equal(t, int64(15_000), load.Scanned)
 	assert.Equal(t, int64(23_000), load.Total)
+}
+
+// The sample endpoint reads the first lines of a picked file and infers the
+// fields — but only for items the detection offers: it is not a file reader.
+func TestSourcesSample(t *testing.T) {
+	fake := newFakeSources()
+	file := filepath.Join(t.TempDir(), "app.log")
+	body := `{"message":"hello","context":{"duration":3}}
+{"message":"bye","context":{"duration":4}}
+`
+	require.NoError(t, os.WriteFile(file, []byte(body), 0644))
+	fake.detections = []sources.Detection{{
+		Source:  "pm2",
+		Matched: true,
+		Items:   []sources.Item{{ID: file, Kind: "file", Label: "app.log"}},
+	}}
+
+	rec := httptest.NewRecorder()
+	handleSourcesSample(fake, "")(rec, httptest.NewRequest(http.MethodGet,
+		"/api/sources/sample?source=pm2&item="+url.QueryEscape(file)+"&lines=5", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var out struct {
+		Lines  []string              `json:"lines"`
+		Fields []sources.FieldSample `json:"fields"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Len(t, out.Lines, 2)
+
+	byPath := map[string]sources.FieldSample{}
+	for _, f := range out.Fields {
+		byPath[f.Path] = f
+	}
+	assert.Equal(t, "number", byPath["context.duration"].Kind)
+
+	// an item the detection does not know is refused
+	rec = httptest.NewRecorder()
+	handleSourcesSample(fake, "")(rec, httptest.NewRequest(http.MethodGet,
+		"/api/sources/sample?source=pm2&item=/etc/passwd", nil))
+	assert.Equal(t, http.StatusBadRequest, rec.Code, "no reading outside the detected items")
 }

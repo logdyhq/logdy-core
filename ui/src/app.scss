@@ -486,7 +486,131 @@
     line-height: 1.3;
   }
 
-    .sources-loading {
+    .wizard-open {
+    margin-left: 8px;
+    font-size: 11px;
+  }
+
+  .wizard-pane {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    background: var(--bg, #141414);
+    border-radius: inherit;
+    padding: 20px;
+    overflow-y: auto;
+  }
+
+  .wizard-head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+  }
+
+  .wizard-head h4 {
+    margin: 0;
+  }
+
+  .wizard-modes {
+    display: flex;
+    gap: 8px;
+    margin: 14px 0 10px;
+  }
+
+  .wizard-modes .active {
+    background: var(--bg-btn, rgba(255, 255, 255, 0.12));
+  }
+
+  .wizard-fields {
+    max-height: 300px;
+    overflow-y: auto;
+    border: 1px solid var(--hl-bg2, rgba(255, 255, 255, 0.1));
+    border-radius: 10px;
+  }
+
+  .wizard-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 12px;
+    cursor: pointer;
+    font-size: 12px;
+    border-bottom: 1px solid var(--hl-bg3, rgba(255, 255, 255, 0.05));
+  }
+
+  .wizard-field:hover {
+    background: var(--hl-bg, rgba(255, 255, 255, 0.04));
+  }
+
+  .wizard-path {
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+  }
+
+  .wizard-sample {
+    margin-left: auto;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wizard-mapping {
+    width: 100%;
+    font-family: var(--font-mono, monospace);
+    font-size: 12px;
+  }
+
+  .wizard-mapping-hint {
+    margin: 6px 0;
+    font-size: 11.5px;
+  }
+
+  .wizard-error {
+    color: var(--danger, #e5484d);
+    font-size: 12px;
+    margin: 6px 0;
+  }
+
+  .wizard-preview {
+    margin: 12px 0;
+    border: 1px solid var(--hl-bg2, rgba(255, 255, 255, 0.1));
+    border-radius: 10px;
+    overflow: hidden;
+    font-size: 12px;
+  }
+
+  .wizard-preview-row {
+    display: grid;
+    grid-template-columns: 1.2fr 1.2fr 70px 1.4fr;
+    gap: 10px;
+    align-items: center;
+    padding: 5px 12px;
+    border-bottom: 1px solid var(--hl-bg3, rgba(255, 255, 255, 0.05));
+  }
+
+  .wizard-preview-row > span:last-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wizard-preview-head {
+    font-size: 10.5px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text-muted, #8b8b8b);
+  }
+
+  .wizard-foot {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+    font-size: 12px;
+  }
+
+  .sources-loading {
         margin: 10px 0 4px;
     }
 

@@ -120,6 +120,13 @@ class httpClient {
             { sources, follow, ...(items && Object.keys(items).length > 0 ? { items } : {}) })
     }
 
+    // The wizard's raw material: the first lines of a picked file plus the
+    // field paths a column can be built from.
+    async sourcesSample(password: string, source: string, item: string, lines = 20) {
+        return this.sendGet(`sources/sample?password=${encodeURIComponent(password)}` +
+            `&source=${encodeURIComponent(source)}&item=${encodeURIComponent(item)}&lines=${lines}`)
+    }
+
     async sourcesDetach(password: string, source: string) {
         return this.sendPost(`sources/detach?password=${encodeURIComponent(password)}`, { source })
     }

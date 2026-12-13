@@ -1,5 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { extractCell, type ColumnType } from '../rows'
+import type { Column } from '../types'
+
+const emit = defineEmits<{
+    (e: 'add-columns', specs: Array<{ name: string, from: string, type: string }>): void
+}>()
 import { client } from "../api"
 import { useMainStore } from '../store'
 import { SourceAttachment, SourceDetection, SourceItem } from '../types'
@@ -26,6 +32,118 @@ onUnmounted(() => {
         poll = undefined
     }
 })
+
+// ---- the columns wizard: sample a file, pick fields by path, or write a
+// JSON mapping that turns each line into a set of columns. No JavaScript.
+
+type WizardField = { path: string, kind: string, sample: string }
+
+const wizardItem = ref<{ source: string, item: string, label: string } | null>(null)
+const wizardLoading = ref(false)
+const wizardSample = ref<string[]>([])
+const wizardFields = ref<WizardField[]>([])
+const wizardSelected = ref<Record<string, boolean>>({})
+const wizardMode = ref<"fields" | "mapping">("fields")
+const wizardMapping = ref<string>(`{
+  "operation": "context.operationName",
+  "duration": { "from": "context.duration", "type": "number" }
+}`)
+
+const openWizard = async (source: string, item: SourceItem) => {
+    wizardItem.value = { source, item: item.id, label: item.label }
+    wizardLoading.value = true
+    wizardSample.value = []
+    wizardFields.value = []
+    wizardSelected.value = {}
+    wizardMode.value = "fields"
+
+    const res = await client.sourcesSample(store.getPassword(), source, item.id, 20)
+    wizardLoading.value = false
+    if (res.status !== 200 || !res.json) {
+        wizardError.value = readError(res, "could not read the file")
+        return
+    }
+    wizardSample.value = (res.json.lines as string[]) ?? []
+    wizardFields.value = (res.json.fields as WizardField[]) ?? []
+}
+
+const wizardError = ref("")
+
+const closeWizard = () => {
+    wizardItem.value = null
+    wizardError.value = ""
+}
+
+/** The column type a detected kind becomes. */
+const wizardType = (kind: string): ColumnType =>
+    kind === "timestamp" || kind === "number" || kind === "bool" ? kind : "string"
+
+/** The first sample line, decoded, for the mapping preview. */
+const wizardFirstLine = computed<Record<string, any>>(() => {
+    try {
+        return JSON.parse(wizardSample.value[0] ?? "{}")
+    } catch {
+        return {}
+    }
+})
+
+/** The mapping parsed live: the specs it produces, or why it does not parse. */
+const wizardMappingState = computed(() => {
+    if (wizardMode.value !== "mapping") {
+        return { specs: [] as Array<{ name: string, from: string, type: string }>, error: "" }
+    }
+    let parsed: unknown
+    try {
+        parsed = JSON.parse(wizardMapping.value)
+    } catch (e: any) {
+        return { specs: [], error: String(e?.message ?? e) }
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        return { specs: [], error: "the mapping must be a JSON object: name → path" }
+    }
+
+    const specs: Array<{ name: string, from: string, type: string }> = []
+    for (const [name, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (typeof value === "string") {
+            specs.push({ name, from: value, type: "string" })
+            continue
+        }
+        if (value && typeof value === "object") {
+            const v = value as Record<string, unknown>
+            if (typeof v.from !== "string") {
+                return { specs: [], error: `"${name}" needs a "from" path` }
+            }
+            specs.push({ name, from: v.from, type: String(v.type ?? "string") })
+            continue
+        }
+        return { specs: [], error: `"${name}" must be a path or { from, type }` }
+    }
+    return { specs, error: "" }
+})
+
+const wizardSpecs = computed(() =>
+    wizardMode.value === "fields"
+        ? wizardFields.value
+            .filter(f => wizardSelected.value[f.path])
+            .map(f => ({ name: f.path, from: f.path, type: wizardType(f.kind) }))
+        : wizardMappingState.value.specs)
+
+/** What each spec would read out of the first sample line. */
+const wizardPreview = (spec: { from: string, type: string }): string => {
+    const cell = extractCell({ from: spec.from, type: spec.type } as Column, {
+        json_content: wizardFirstLine.value,
+    } as any)
+    return cell.error ? "–" : (cell.text ?? "")
+}
+
+const applyWizard = () => {
+    const specs = wizardSpecs.value
+    if (specs.length === 0) {
+        return
+    }
+    emit("add-columns", specs)
+    closeWizard()
+}
 
 /** The aggregate of every attachment's backfill: the 'loading sources' state. */
 const loadProgress = computed(() => {
@@ -657,6 +775,9 @@ onMounted(() => {
                                     <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
                                         :title="itemTitle(item)">{{ item.label }}</label>
                                     <span v-if="item.kind === 'unit'" class="tag">service</span>
+                                    <button v-if="item.kind === 'file'" class="link wizard-open"
+                                        title="Set up columns from this file's JSON — no code needed"
+                                        @click="openWizard(detection.source, item)">columns…</button>
                                 </div>
                                 <div v-if="itemMeta(item) || itemDir(item)" class="muted item-dir"
                                     :title="itemTitle(item)">{{ itemDir(item) ? itemDir(item) + (itemMeta(item) ? ' · ' : '') : '' }}{{ itemMeta(item) }}</div>
@@ -679,6 +800,62 @@ onMounted(() => {
         </p>
         <p class="hint" v-else-if="loading">Detecting log sources…</p>
     </div>
+
+        <div class="wizard-pane" v-if="wizardItem">
+            <div class="wizard-head">
+                <button class="link" @click="closeWizard">← Back</button>
+                <h4>Columns from {{ wizardItem.label }}</h4>
+            </div>
+
+            <div class="wizard-modes">
+                <button :class="{ active: wizardMode === 'fields' }" @click="wizardMode = 'fields'">Pick fields</button>
+                <button :class="{ active: wizardMode === 'mapping' }" @click="wizardMode = 'mapping'">JSON mapping</button>
+            </div>
+
+            <div v-if="wizardLoading" class="muted">Reading a sample of the file…</div>
+            <div v-else-if="wizardError" class="wizard-error">{{ wizardError }}</div>
+
+            <template v-else-if="wizardMode === 'fields'">
+                <div class="wizard-fields">
+                    <div class="wizard-field" v-for="field in wizardFields" :key="field.path"
+                        @click="wizardSelected[field.path] = !wizardSelected[field.path]">
+                        <input type="checkbox" :checked="!!wizardSelected[field.path]" />
+                        <span class="wizard-path">{{ field.path }}</span>
+                        <span class="tag">{{ field.kind }}</span>
+                        <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
+                    </div>
+                    <div class="muted" v-if="wizardFields.length === 0">No JSON fields in the sampled lines.</div>
+                </div>
+            </template>
+
+            <template v-else>
+                <div class="wizard-mapping-hint muted">
+                    One object: column name → path, or { "from": path, "type": "string|number|bool|timestamp" }.
+                    It is applied to every line.
+                </div>
+                <textarea class="input wizard-mapping" v-model="wizardMapping" rows="8" spellcheck="false"></textarea>
+                <div class="wizard-error" v-if="wizardMappingState.error">{{ wizardMappingState.error }}</div>
+            </template>
+
+            <div class="wizard-preview" v-if="wizardSpecs.length > 0">
+                <div class="wizard-preview-row wizard-preview-head">
+                    <span>column</span><span>from</span><span>type</span><span>first line</span>
+                </div>
+                <div class="wizard-preview-row" v-for="spec in wizardSpecs" :key="spec.name">
+                    <span class="wizard-path">{{ spec.name }}</span>
+                    <span class="muted">{{ spec.from }}</span>
+                    <span class="tag">{{ spec.type }}</span>
+                    <span class="muted">{{ wizardPreview(spec) }}</span>
+                </div>
+            </div>
+
+            <div class="wizard-foot">
+                <button :disabled="wizardSpecs.length === 0" @click="applyWizard">
+                    Add {{ wizardSpecs.length }} column(s)
+                </button>
+                <span class="muted" v-if="wizardSpecs.length > 0">columns appear in the table and survive reloads</span>
+            </div>
+        </div>
 </template>
 
 <style lang="scss" scoped>

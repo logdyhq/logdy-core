@@ -151,6 +151,10 @@ func valueKind(value string) string {
 	if strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[") {
 		return "json"
 	}
+	if len(v) >= 11 && v[0] >= '0' && v[0] <= '9' && v[4] == '-' && v[7] == '-' &&
+		(v[10] == 'T' || v[10] == ' ') {
+		return "timestamp"
+	}
 	return "text"
 }
 
