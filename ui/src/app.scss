@@ -486,6 +486,17 @@
     line-height: 1.3;
   }
 
+  .follow-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--text-muted, #bbb);
+    cursor: pointer;
+    user-select: none;
+    white-space: nowrap;
+  }
+
   .buffer-row {
     display: flex;
     align-items: center;

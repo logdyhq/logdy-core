@@ -27,6 +27,10 @@ onUnmounted(() => {
     }
 })
 
+// "Load" can mean two things: read the files and keep following them, or
+// read them once and stop (a snapshot).
+const followNew = ref(true)
+
 // The buffer budget is a runtime setting: what the process may hold in
 // memory decides how much of a big file stays loaded.
 const bufferChoice = ref<string>("100000")
@@ -304,20 +308,28 @@ const readingLabel = (source: string): string => {
         return ""
     }
     const total = attachment.total_lines ?? 0
+    const lines = attachment.lines.toLocaleString()
+
+    if (attachment.done) {
+        // a snapshot that finished: the counts are final
+        return `loaded ${lines} lines`
+    }
     if (total > 0 && attachment.lines < total) {
-        return `loading, ${attachment.lines.toLocaleString()} of ${total.toLocaleString()} lines`
+        return `loading, ${lines} of ${total.toLocaleString()} lines`
     }
-    if (total > 0) {
-        return `loaded ${attachment.lines.toLocaleString()} of ${total.toLocaleString()} lines`
+    if (attachment.follow === false) {
+        // a snapshot still draining a file that grew while it loaded: no
+        // denominator is honest here
+        return `loading, ${lines} lines`
     }
-    return `reading, ${attachment.lines.toLocaleString()} lines`
+    return `reading, ${lines} lines`
 }
 
 /** How far along a load is (null when the total is unknown). */
 const loadingPercent = (source: string): number | null => {
     const attachment = attachmentFor(source)
     const total = attachment?.total_lines ?? 0
-    if (!attachment || total <= 0) {
+    if (!attachment || attachment.done || total <= 0 || attachment.lines >= total) {
         return null
     }
     return Math.min(100, Math.round((attachment.lines / total) * 100))
@@ -395,7 +407,7 @@ const attach = async (sources: string[], items?: Record<string, string[]>) => {
     notice.value = ""
     attachErrors.value = {}
 
-    const res = await client.sourcesAttach(store.getPassword(), sources, items)
+    const res = await client.sourcesAttach(store.getPassword(), sources, items, followNew.value)
 
     attaching.value = false
 
@@ -497,6 +509,10 @@ onMounted(() => {
             <button @click="attachSelected" :disabled="selectionCount === 0 || attaching">
                 {{ attaching ? "Starting…" : `Load logs (${selectionCount})` }}
             </button>
+            <label class="follow-toggle"
+                v-tooltip="'Uncheck to load the files once and stop — a snapshot without following new lines'">
+                <input type="checkbox" v-model="followNew" /> keep following
+            </label>
             <button @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
                 v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
         </div>

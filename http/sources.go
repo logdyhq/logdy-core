@@ -14,7 +14,7 @@ import (
 type SourcesLogs interface {
 	Detect() []sources.Detection
 	Attach(source string) (*sources.AttachmentInfo, error)
-	AttachItems(source string, ids []string) (*sources.AttachmentInfo, error)
+	AttachItems(source string, ids []string, follow bool) (*sources.AttachmentInfo, error)
 	Detach(source string) bool
 	Attachments() []sources.AttachmentInfo
 	// FieldStats is the field inventory of a source (or one of its items):
@@ -44,6 +44,9 @@ type sourcesResponse struct {
 type sourcesAttachRequest struct {
 	Sources []string            `json:"sources"`
 	Items   map[string][]string `json:"items,omitempty"`
+	// Follow keeps reading new lines after the load (default true); false
+	// loads what is there and stops — a snapshot.
+	Follow *bool `json:"follow,omitempty"`
 }
 
 // sourcesDetachRequest is the POST api/sources/detach body.
@@ -107,10 +110,13 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		for _, name := range req.Sources {
 			var info *sources.AttachmentInfo
 			var err error
+			follow := req.Follow == nil || *req.Follow
 			if ids := req.Items[name]; len(ids) > 0 {
-				info, err = src.AttachItems(name, ids)
-			} else {
+				info, err = src.AttachItems(name, ids, follow)
+			} else if follow {
 				info, err = src.Attach(name)
+			} else {
+				info, err = src.AttachItems(name, nil, follow)
 			}
 			out := attachOutcome{Source: name, Attached: info}
 			if err != nil {

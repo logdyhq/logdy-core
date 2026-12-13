@@ -354,7 +354,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] })
+            { nginx: ["/var/log/nginx/shop.access.log"] }, true)
     })
 
     it("posts a whole source without an items entry", async () => {
@@ -369,7 +369,7 @@ describe("SourcesPicker", () => {
         await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
 
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined)
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, true)
     })
 
     it("attaches the selected sources and starts receiving", async () => {
@@ -388,7 +388,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] })
+            { nginx: ["/var/log/nginx/shop.access.log"] }, true)
         expect(mainStore.changeReceiveStatus).toHaveBeenCalledWith("following")
         expect(wrapper.text()).toContain("Loading 1 item(s) into the buffer")
         expect(wrapper.text()).toContain("reading, 12 lines")
@@ -442,7 +442,7 @@ describe("SourcesPicker", () => {
         // no items map: everything loads whole, and "nothing to load" sources
         // stay out of the request
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret",
-            ["nginx", "pm2", "journald", "otlp"], undefined)
+            ["nginx", "pm2", "journald", "otlp"], undefined, true)
     })
 
     it("does nothing when the attach request fails wholesale", async () => {
@@ -659,6 +659,71 @@ describe("SourcesPicker", () => {
 
         expect(wrapper.text()).toContain("already attached")
         expect(wrapper.text()).toContain("Stop the source first to change its files")
+    })
+})
+
+describe("load modes and label states", () => {
+    const D = [{
+        source: "pm2",
+        description: "pm2 application logs",
+        matched: true,
+        readable: true,
+        hits: [],
+        candidates: [],
+        items: [],
+    } as SourceDetection]
+
+    it("loads without following when the toggle is off", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse([{
+            ...D[0],
+            items: [{ id: "/a.log", kind: "file", label: "a.log" }],
+        } as SourceDetection]))
+        api.client.sourcesAttach.mockResolvedValue({ status: 200, json: { attachments: [] } })
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await wrapper.find("input[type=checkbox]").setValue(false)
+        await rowCheckbox(wrapper, "pm2").setValue(true)
+        await buttonByText(wrapper, "Load logs").trigger("click")
+        await flushPromises()
+
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["pm2"],
+            { pm2: ["/a.log"] }, false)
+    })
+
+    it("says loading, loaded and reading in the right states", async () => {
+        api.client.sourcesList.mockResolvedValueOnce(listResponse([{
+            ...D[0],
+            items: [],
+        } as SourceDetection], [{
+            source: "pm2", read_type: "tail", lines: 5000, total_lines: 20000, follow: true,
+        } as SourceAttachment]))
+        let wrapper = mountPicker()
+        await flushPromises()
+        expect(wrapper.text()).toContain("loading, 5,000 of 20,000 lines")
+
+        // the count passes the total (the file grew while loading): no
+        // dishonest denominator
+        api.client.sourcesList.mockResolvedValueOnce(listResponse([{
+            ...D[0],
+            items: [],
+        } as SourceDetection], [{
+            source: "pm2", read_type: "tail", lines: 20056, total_lines: 20000, follow: true,
+        } as SourceAttachment]))
+        wrapper = mountPicker()
+        await flushPromises()
+        expect(wrapper.text()).toContain("reading, 20,056 lines")
+
+        // a finished snapshot says loaded
+        api.client.sourcesList.mockResolvedValueOnce(listResponse([{
+            ...D[0],
+            items: [],
+        } as SourceDetection], [{
+            source: "pm2", read_type: "tail", lines: 20056, total_lines: 20000, follow: false, done: true,
+        } as SourceAttachment]))
+        wrapper = mountPicker()
+        await flushPromises()
+        expect(wrapper.text()).toContain("loaded 20,056 lines")
     })
 })
 

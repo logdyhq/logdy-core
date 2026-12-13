@@ -23,6 +23,9 @@ type TailOptions struct {
 	FullRead bool
 	// Poll is the stat/expansion interval. Zero means 300ms.
 	Poll time.Duration
+	// NoFollow reads what the files already hold and returns instead of
+	// following them: a snapshot load ("load" without "and tail").
+	NoFollow bool
 }
 
 const (
@@ -127,6 +130,25 @@ func TailFiles(ctx context.Context, paths []string, opts TailOptions, emit func(
 	// The initial expansion marks the files that already exist at start; they
 	// follow from EOF unless FullRead is set.
 	t.expand(true)
+
+	if opts.NoFollow {
+		// a snapshot load: drain what the files hold and return. A pass
+		// reads what is available; keep going while lines still come.
+		count := 0
+		t.emit = func(line, path string) {
+			count++
+			emit(line, path)
+		}
+		for {
+			before := count
+			t.processAll()
+			if count == before {
+				break
+			}
+		}
+		t.closeAll()
+		return nil
+	}
 
 	done := make(chan struct{})
 	go func() {

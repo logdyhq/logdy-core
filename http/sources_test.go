@@ -44,7 +44,7 @@ func (f *fakeSources) FieldStats(source, item string) sources.FieldStats {
 	}
 }
 
-func (f *fakeSources) AttachItems(source string, ids []string) (*sources.AttachmentInfo, error) {
+func (f *fakeSources) AttachItems(source string, ids []string, follow bool) (*sources.AttachmentInfo, error) {
 	f.attachCalls = append(f.attachCalls, source+":"+strings.Join(ids, ","))
 	if msg, ok := f.attachErr[source]; ok {
 		return nil, errorsNew(msg)

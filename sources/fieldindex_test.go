@@ -88,7 +88,7 @@ parse: {type: json}
 	mgr := NewManager(ch, reg)
 	defer mgr.Close()
 
-	_, err = mgr.AttachItems("custom", []string{a, b})
+	_, err = mgr.AttachItems("custom", []string{a, b}, true)
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {

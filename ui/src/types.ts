@@ -349,6 +349,10 @@ export type SourceAttachment = {
     /** how many lines this source produced into the buffer */
     /** how many lines the loaded files hold in all (0 = unknown) */
     total_lines?: number,
+    /** false for a snapshot load ("load" without "and tail") */
+    follow?: boolean,
+    /** true when a snapshot load has finished reading */
+    done?: boolean,
     lines: number,
 }
 

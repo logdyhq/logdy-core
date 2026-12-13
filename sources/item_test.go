@@ -95,7 +95,7 @@ parse: {type: plain}
 	mgr := NewManager(ch, reg)
 	defer mgr.Close()
 
-	info, err := mgr.AttachItems("custom", []string{a})
+	info, err := mgr.AttachItems("custom", []string{a}, true)
 	require.NoError(t, err)
 	assert.Equal(t, []string{a}, info.Items)
 
@@ -131,7 +131,7 @@ parse: {type: plain}
 	mgr := NewManager(ch, reg)
 	defer mgr.Close()
 
-	_, err = mgr.AttachItems("custom", []string{a})
+	_, err = mgr.AttachItems("custom", []string{a}, true)
 	require.NoError(t, err)
 
 	select {
@@ -163,7 +163,7 @@ parse: {type: plain}
 	mgr := NewManager(make(chan models.Message, 4), reg)
 	defer mgr.Close()
 
-	_, err = mgr.AttachItems("custom", []string{filepath.Join(dir, "missing.log")})
+	_, err = mgr.AttachItems("custom", []string{filepath.Join(dir, "missing.log")}, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no such file")
 }
@@ -191,7 +191,7 @@ parse: {type: plain}
 	mgr := NewManager(make(chan models.Message, 8), reg)
 	defer mgr.Close()
 
-	info, err := mgr.AttachItems("custom", []string{a})
+	info, err := mgr.AttachItems("custom", []string{a}, true)
 	require.NoError(t, err)
 
 	require.Eventually(t, func() bool {

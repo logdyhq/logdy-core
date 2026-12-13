@@ -37,6 +37,10 @@ type AttachmentInfo struct {
 	// TotalLines is how many lines the loaded files hold in all (counted at
 	// attach): the panel shows "loaded N of M" against it.
 	TotalLines uint64 `json:"total_lines,omitempty"`
+	// Follow is false for a snapshot load ("load" without "and tail");
+	// Done marks such a load that has finished reading.
+	Follow bool `json:"follow"`
+	Done   bool `json:"done"`
 }
 
 // Manager owns the detected sources and the running attachments of a `logdy
@@ -74,6 +78,10 @@ type run struct {
 	// totalLines is the counted size of the loaded files, filled in beside
 	// the reader so the panel can say how much of a file has been loaded.
 	totalLines atomic.Uint64
+	// follow keeps reading new lines after the load; done marks a snapshot
+	// load that has finished.
+	follow bool
+	done   atomic.Bool
 
 	parser  LineParser
 	labeler *Labeler
@@ -198,17 +206,18 @@ func (m *Manager) Detect() []Detection {
 	return DetectAll(m.reg.Descriptors())
 }
 
-// Attach starts reading a whole source. AttachItems restricts the read to the
-// picked items (files, units).
+// Attach starts reading a whole source and keeps following it. AttachItems
+// restricts the read to the picked items (files, units); follow=false loads
+// what is there and stops — a snapshot.
 func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
-	return m.AttachItems(source, nil)
+	return m.AttachItems(source, nil, true)
 }
 
 // AttachItems starts reading a source restricted to the given item ids
 // (as listed by Items); an empty list loads the whole source. Resolution runs
 // once, at attach time — config introspection forks processes and must never
 // sit in a hot loop.
-func (m *Manager) AttachItems(source string, ids []string) (*AttachmentInfo, error) {
+func (m *Manager) AttachItems(source string, ids []string, follow bool) (*AttachmentInfo, error) {
 	d, ok := m.reg.Get(source)
 	if !ok {
 		return nil, fmt.Errorf("unknown source %q", source)
@@ -278,7 +287,8 @@ func (m *Manager) AttachItems(source string, ids []string) (*AttachmentInfo, err
 		paths:    paths,
 		units:    units,
 		items:    ids,
-		fullRead: d.Read.FullRead || len(ids) > 0,
+		fullRead: d.Read.FullRead || len(ids) > 0 || !follow,
+		follow:   follow,
 		started:  time.Now(),
 	}
 
@@ -394,6 +404,8 @@ func (r *run) info() AttachmentInfo {
 		StartedAt:   r.started,
 		Lines:       r.lines.Load(),
 		TotalLines:  r.totalLines.Load(),
+		Follow:      r.follow,
+		Done:        r.done.Load(),
 	}
 }
 
@@ -480,10 +492,13 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 
 // tailLoop follows the source's files with the hardened tailer.
 func (r *run) tailLoop(ctx context.Context, m *Manager) {
-	opts := TailOptions{FullRead: r.fullRead}
+	opts := TailOptions{FullRead: r.fullRead, NoFollow: !r.follow}
 	err := TailFiles(ctx, r.paths, opts, func(line, path string) {
 		r.handleLine(m, lineEvent{raw: line, path: path})
 	})
+	if !r.follow {
+		r.done.Store(true)
+	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).
 			Error("Tail reader stopped")
@@ -495,7 +510,10 @@ func (r *run) tailLoop(ctx context.Context, m *Manager) {
 // the native /run/systemd/journal/socket reader can replace it later without
 // touching this manager.
 func (r *run) journalLoop(ctx context.Context, m *Manager) {
-	args := []string{"-f", "-o", "json", "--no-pager", "-n"}
+	args := []string{"-o", "json", "--no-pager", "-n"}
+	if r.follow {
+		args = append(args, "-f")
+	}
 	if r.fullRead {
 		args = append(args, "all")
 	} else {

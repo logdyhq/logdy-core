@@ -115,9 +115,9 @@ class httpClient {
 
     // A source with an item list attaches restricted to those items (files,
     // units); a source without an entry in `items` attaches whole.
-    async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>) {
+    async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>, follow = true) {
         return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`,
-            items && Object.keys(items).length > 0 ? { sources, items } : { sources })
+            { sources, follow, ...(items && Object.keys(items).length > 0 ? { items } : {}) })
     }
 
     async sourcesDetach(password: string, source: string) {
