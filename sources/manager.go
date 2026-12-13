@@ -1,7 +1,6 @@
 package sources
 
 import (
-	"runtime/debug"
 	"bufio"
 	"context"
 	"encoding/json"
@@ -11,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"

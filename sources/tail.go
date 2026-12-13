@@ -1,13 +1,13 @@
 package sources
 
 import (
-	"sort"
 	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 

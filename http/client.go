@@ -414,6 +414,29 @@ func internLabel(value string) string {
 	return value
 }
 
+// facetIntern keeps one copy of repeated short facet values. It stops
+// growing past facetInternMax so unique values cannot turn it into a leak.
+var facetIntern = map[string]string{}
+
+const (
+	facetInternMax = 50_000
+	facetInternLen = 32
+)
+
+func internFacetValue(v string) string {
+	if v == "" || len(v) > facetInternLen {
+		return v
+	}
+	if shared, ok := facetIntern[v]; ok {
+		return shared
+	}
+	if len(facetIntern) >= facetInternMax {
+		return v
+	}
+	facetIntern[v] = v
+	return v
+}
+
 func internOrigin(origin *MessageOrigin) {
 	if origin == nil {
 		return
@@ -903,6 +926,15 @@ func (c *ClientsStruct) Start() {
 			} else {
 				msg.Facets = facets
 				msg.FacetEpoch = set.Epoch()
+			}
+		}
+
+		// Facet values repeat massively (levels, statuses, routes) while some
+		// are unique per record; interning the short ones keeps the repeated
+		// strings single-copy and bounds the table by entry count.
+		if msg.Facets != nil {
+			for i := range msg.Facets {
+				msg.Facets[i].Value = internFacetValue(msg.Facets[i].Value)
 			}
 		}
 
