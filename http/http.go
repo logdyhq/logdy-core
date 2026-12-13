@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/pprof"
 	"reflect"
 	"strings"
 	"time"
@@ -171,7 +172,27 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 // binding a port.
 var listenAndServe = http.ListenAndServe
 
+// startDebugListener serves pprof on localhost only — never on the public
+// address. A heap profile is how "117MB for 36MB of data" gets attributed
+// to allocation sites instead of estimates.
+func startDebugListener() {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/debug/pprof/", pprof.Index)
+	mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+	mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+	mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+	mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+
+	go func() {
+		utils.Logger.Info("debug listener on http://127.0.0.1:6060/debug/pprof/ (localhost only)")
+		if err := http.ListenAndServe("127.0.0.1:6060", mux); err != nil {
+			utils.Logger.WithField("error", err.Error()).Warn("debug listener stopped")
+		}
+	}()
+}
+
 func StartWebserver(config *Config) {
+	startDebugListener()
 	utils.Logger.Debug("Starting webserver")
 	utils.Logger.WithFields(logrus.Fields{
 		"port": config.ServerPort,
