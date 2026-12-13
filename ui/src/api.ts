@@ -124,6 +124,12 @@ class httpClient {
         return this.sendPost(`sources/detach?password=${encodeURIComponent(password)}`, { source })
     }
 
+    // The buffer budgets, changeable while the process runs: what it may
+    // hold in memory and in record count (0 fields stay unchanged).
+    async bufferLimits(password: string, records: number, bytes: number) {
+        return this.sendPost(`v1/buffer?password=${encodeURIComponent(password)}`, { records, bytes })
+    }
+
 }
 
 

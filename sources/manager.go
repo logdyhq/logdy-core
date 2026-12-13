@@ -34,6 +34,9 @@ type AttachmentInfo struct {
 	Items     []string  `json:"items,omitempty"`
 	StartedAt time.Time `json:"started_at"`
 	Lines     uint64    `json:"lines"`
+	// TotalLines is how many lines the loaded files hold in all (counted at
+	// attach): the panel shows "loaded N of M" against it.
+	TotalLines uint64 `json:"total_lines,omitempty"`
 }
 
 // Manager owns the detected sources and the running attachments of a `logdy
@@ -68,6 +71,9 @@ type run struct {
 	fullRead bool
 	started  time.Time
 	lines    atomic.Uint64
+	// totalLines is the counted size of the loaded files, filled in beside
+	// the reader so the panel can say how much of a file has been loaded.
+	totalLines atomic.Uint64
 
 	parser  LineParser
 	labeler *Labeler
@@ -79,6 +85,38 @@ type run struct {
 // stdin and the docker integration.
 func NewManager(ch chan models.Message, reg *Registry) *Manager {
 	return &Manager{ch: ch, reg: reg, runs: map[string]*run{}, fields: map[string]*fieldIndex{}}
+}
+
+// countFileLines counts the newline-terminated lines of a file: the total a
+// load's progress is measured against.
+func countFileLines(path string) uint64 {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+
+	buf := make([]byte, 64*1024)
+	var lines uint64
+	var tail bool
+	for {
+		n, err := f.Read(buf)
+		for _, b := range buf[:n] {
+			if b == '\n' {
+				lines++
+				tail = false
+			} else {
+				tail = true
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if tail {
+		lines++
+	}
+	return lines
 }
 
 // fieldKey identifies an inventory: source plus the concrete item (file path
@@ -258,6 +296,18 @@ func (m *Manager) AttachItems(source string, ids []string) (*AttachmentInfo, err
 			r.fileRe = re
 		}
 	}
+	if d.Read.Type == ReadTail && len(paths) > 0 {
+		// Counting the files' lines beside the reader is what lets the panel
+		// say "loaded 68,000 of 132,000 lines" while the load runs.
+		go func(counted []string, target *run) {
+			var total uint64
+			for _, path := range counted {
+				total += countFileLines(path)
+			}
+			target.totalLines.Store(total)
+		}(append([]string(nil), paths...), r)
+	}
+
 	m.runs[source] = r
 
 	switch d.Read.Type {
@@ -343,6 +393,7 @@ func (r *run) info() AttachmentInfo {
 		Items:       r.items,
 		StartedAt:   r.started,
 		Lines:       r.lines.Load(),
+		TotalLines:  r.totalLines.Load(),
 	}
 }
 

@@ -9,12 +9,15 @@ const { mainStore, api } = vi.hoisted(() => ({
         receiveStatus: "paused" as string,
         getPassword: vi.fn(() => "secret"),
         changeReceiveStatus: vi.fn(),
+        refreshBufferStats: vi.fn(),
+        bufferStats: { records: 10, bytes: 0, records_limit: 100000, bytes_limit: 0, dropped_total: 0 },
     },
     api: {
         client: {
             sourcesList: vi.fn(),
             sourcesAttach: vi.fn(),
             sourcesDetach: vi.fn(),
+            bufferLimits: vi.fn(),
         },
     },
 }))
@@ -656,5 +659,45 @@ describe("SourcesPicker", () => {
 
         expect(wrapper.text()).toContain("already attached")
         expect(wrapper.text()).toContain("Stop the source first to change its files")
+    })
+})
+
+describe("load progress and buffer size", () => {
+    const D = [{
+        source: "pm2",
+        description: "pm2 application logs",
+        matched: true,
+        readable: true,
+        hits: [],
+        candidates: [],
+        items: [],
+    } as SourceDetection]
+
+    it("shows how much of a file has been loaded", async () => {
+        api.client.sourcesList.mockResolvedValueOnce(listResponse(D, [{
+            source: "pm2",
+            read_type: "tail",
+            lines: 5_000,
+            total_lines: 20_000,
+        } as SourceAttachment]))
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        expect(wrapper.text()).toContain("loading, 5,000 of 20,000 lines")
+        expect(wrapper.find(".attach-progress").exists()).toBe(true)
+    })
+
+    it("sets the buffer size at runtime", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.bufferLimits.mockResolvedValue({ status: 200, json: { records_limit: 250000 } })
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await wrapper.find("select.buffer-select").setValue("250000")
+        await buttonByText(wrapper, "Apply").trigger("click")
+        await flushPromises()
+
+        expect(api.client.bufferLimits).toHaveBeenCalledWith(expect.anything(), 250000, 0)
+        expect(wrapper.text()).toContain("buffer set to 250,000 records")
     })
 })

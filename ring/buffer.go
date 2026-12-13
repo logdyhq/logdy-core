@@ -93,6 +93,36 @@ func (b *Buffer[T]) groupQuota() int {
 	return quota
 }
 
+// Limits reports the buffer's current budgets (0 = unbounded).
+func (b *Buffer[T]) Limits() (int, int64) {
+	return b.maxItems, b.maxBytes
+}
+
+// SetLimits changes the budgets at runtime. Lowering trims the buffer down to
+// the new budget immediately; raising only widens what future pushes use.
+func (b *Buffer[T]) SetLimits(maxItems int, maxBytes int64) {
+	if maxItems < 0 {
+		maxItems = 0
+	}
+	if maxBytes < 0 {
+		maxBytes = 0
+	}
+
+	b.maxItems = maxItems
+	b.maxBytes = maxBytes
+
+	// a smaller budget means the oldest records go now
+	for b.Len() > 1 {
+		overItems := b.maxItems > 0 && b.Len() > b.maxItems
+		overBytes := b.maxBytes > 0 && b.bytes > b.maxBytes
+		if !overItems && !overBytes {
+			break
+		}
+		b.evictFront()
+	}
+	b.compact()
+}
+
 // RemoveGroup drops every element of a group and reports how many went. It is
 // what "stop reading this source" means: the source's lines leave the buffer
 // instead of lingering around the ones still wanted. Order of the rest is

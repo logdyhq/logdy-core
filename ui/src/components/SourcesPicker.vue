@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { client } from "../api"
 import { useMainStore } from '../store'
 import { SourceAttachment, SourceDetection, SourceItem } from '../types'
@@ -16,6 +16,43 @@ const attachments = ref<SourceAttachment[]>([])
 const selectedItems = ref<Record<string, string[]>>({})
 const selectedWhole = ref<string[]>([])
 const filter = ref<string>("")
+
+// The panel tracks what is loading: a poll keeps the line counts (and the
+// load progress) moving while the modal is open.
+let poll: ReturnType<typeof setInterval> | undefined
+onUnmounted(() => {
+    if (poll !== undefined) {
+        clearInterval(poll)
+        poll = undefined
+    }
+})
+
+// The buffer budget is a runtime setting: what the process may hold in
+// memory decides how much of a big file stays loaded.
+const bufferChoice = ref<string>("100000")
+const bufferCustom = ref<string>("")
+const applyingBuffer = ref(false)
+const bufferNote = ref("")
+
+const bufferRecords = computed(() =>
+    bufferChoice.value === "custom" ? Number(bufferCustom.value || 0) : Number(bufferChoice.value))
+
+const applyBuffer = async () => {
+    const records = bufferRecords.value
+    if (!Number.isFinite(records) || records <= 0) {
+        return
+    }
+    applyingBuffer.value = true
+    bufferNote.value = ""
+    const res = await client.bufferLimits(store.getPassword(), records, 0)
+    applyingBuffer.value = false
+    if (res.status === 200) {
+        bufferNote.value = `buffer set to ${records.toLocaleString()} records`
+        await store.refreshBufferStats()
+    } else {
+        bufferNote.value = readError(res, "could not change the buffer")
+    }
+}
 const loading = ref<boolean>(false)
 const attaching = ref<boolean>(false)
 const error = ref<string>("")
@@ -266,7 +303,24 @@ const readingLabel = (source: string): string => {
     if (!attachment) {
         return ""
     }
-    return `reading, ${attachment.lines} lines`
+    const total = attachment.total_lines ?? 0
+    if (total > 0 && attachment.lines < total) {
+        return `loading, ${attachment.lines.toLocaleString()} of ${total.toLocaleString()} lines`
+    }
+    if (total > 0) {
+        return `loaded ${attachment.lines.toLocaleString()} of ${total.toLocaleString()} lines`
+    }
+    return `reading, ${attachment.lines.toLocaleString()} lines`
+}
+
+/** How far along a load is (null when the total is unknown). */
+const loadingPercent = (source: string): number | null => {
+    const attachment = attachmentFor(source)
+    const total = attachment?.total_lines ?? 0
+    if (!attachment || total <= 0) {
+        return null
+    }
+    return Math.min(100, Math.round((attachment.lines / total) * 100))
 }
 
 const loadedItemsLabel = (source: string): string => {
@@ -417,7 +471,10 @@ const detach = async (source: string) => {
     await refresh()
 }
 
-onMounted(refresh)
+onMounted(() => {
+    void refresh()
+    poll = setInterval(() => void refresh(), 1500)
+})
 </script>
 
 <template>
@@ -442,6 +499,29 @@ onMounted(refresh)
             </button>
             <button @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
                 v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
+        </div>
+
+        <div class="buffer-row">
+            <span class="buffer-row-label"
+                v-tooltip="'How many records the buffer may hold in memory — bigger files load further back into it'">Buffer
+                size</span>
+            <select class="input buffer-select" v-model="bufferChoice">
+                <option value="100000">100,000 records</option>
+                <option value="250000">250,000 records</option>
+                <option value="500000">500,000 records</option>
+                <option value="1000000">1,000,000 records</option>
+                <option value="custom">custom…</option>
+            </select>
+            <input v-if="bufferChoice === 'custom'" class="input buffer-custom" type="number" min="1000" step="1000"
+                v-model="bufferCustom" placeholder="records" />
+            <button class="btn-sm" @click="applyBuffer" :disabled="applyingBuffer || bufferRecords <= 0">
+                {{ applyingBuffer ? "Applying…" : "Apply" }}
+            </button>
+            <span class="buffer-note" v-if="bufferNote">{{ bufferNote }}</span>
+            <span class="buffer-note muted" v-else-if="store.bufferStats">
+                now: {{ store.bufferStats.records.toLocaleString() }} of
+                {{ store.bufferStats.records_limit.toLocaleString() }}
+            </span>
         </div>
 
         <div class="err" v-if="error">{{ error }}</div>
@@ -498,6 +578,10 @@ onMounted(refresh)
                             <td>
                                 <span v-if="isReading(detection.source)" class="reading">● {{ readingLabel(detection.source)
                                     }}</span>
+                                <div class="attach-progress" v-if="loadingPercent(detection.source) !== null">
+                                    <div class="attach-progress-fill"
+                                        :style="{ width: loadingPercent(detection.source) + '%' }"></div>
+                                </div>
                                 <div class="muted read-type" v-if="isReading(detection.source)">{{
                                     attachmentFor(detection.source)?.read_type }}
                                     <span v-if="loadedItemsLabel(detection.source)"> · {{

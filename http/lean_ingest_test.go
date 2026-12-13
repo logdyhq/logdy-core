@@ -3,8 +3,11 @@ package http
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -127,4 +130,36 @@ func TestLeanRowsWithContentStore(t *testing.T) {
 	// and the budget bills the row plus its share of the ref, not the body
 	assert.Equal(t, RECORD_OVERHEAD_BYTES+ORIGIN_OVERHEAD_BYTES+int64(len(body))/8,
 		f.clients.Window().Bytes)
+}
+
+// The buffer budgets can be changed at runtime and the meta reports what is
+// actually in force.
+func TestBufferLimitsAtRuntime(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	for i := 0; i < 30; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: "x", Mtype: MessageTypeStdout, Ts: base + int64(i)*1000}
+	}
+	waitForTotal(t, f.clients, 30)
+
+	rec := httptest.NewRecorder()
+	handleV1Buffer(f.clients, "")(rec, httptest.NewRequest(http.MethodPost, "/api/v1/buffer",
+		strings.NewReader(`{"records": 10}`)))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var out map[string]int64
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, int64(10), out["records_limit"])
+
+	assert.Equal(t, 10, f.clients.Window().Count, "the buffer trimmed to the new budget")
+
+	// meta shows the live limit
+	rec = httptest.NewRecorder()
+	handleV1Meta(&Config{MaxMessageCount: 1000}, f.clients, f.cols)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/meta", nil))
+	var meta struct {
+		RecordsLimit int64 `json:"records_limit"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &meta))
+	assert.Equal(t, int64(10), meta.RecordsLimit, "the live limit, not the boot flag")
 }

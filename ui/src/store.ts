@@ -1286,22 +1286,11 @@ export const useMainStore = defineStore("main", () => {
         return `${clock(min)} – ${clock(max)}`
     })
 
+    // What the last read cost — the counts live in the chart label and the
+    // buffer stats; the sidebar keeps the timing.
     const scanLabel = computed(() => {
-        const scanned = page.value?.scanned ?? 0
         const elapsed = page.value?.elapsedMs ?? 0
-        const matched = facetRecords.value
-
-        if (scanned <= 0) {
-            return "scanned nothing"
-        }
-
-        // the denominator matters: "scanned 500" next to "2,428 matching"
-        // reads like a bug, while it is just the cost of one read
-        if (matched > scanned) {
-            return `scanned ${scanned.toLocaleString()} of ${matched.toLocaleString()} in ${formatDuration(elapsed)}`
-        }
-
-        return `scanned ${scanned.toLocaleString()} in ${formatDuration(elapsed)}`
+        return `read in ${formatDuration(elapsed)}`
     })
 
     /** True while the window shows the newest records and follows new ones. */
@@ -1415,6 +1404,7 @@ export const useMainStore = defineStore("main", () => {
         facetsLoading,
         opProgress,
         bufferStats,
+        refreshBufferStats,
         histogramLoading,
         startScanPolling,
         droppedCount: computed(() => page.value?.dropped ?? 0),

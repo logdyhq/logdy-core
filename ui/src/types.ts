@@ -347,6 +347,8 @@ export type SourceAttachment = {
     items?: string[],
     started_at: string,
     /** how many lines this source produced into the buffer */
+    /** how many lines the loaded files hold in all (0 = unknown) */
+    total_lines?: number,
     lines: number,
 }
 

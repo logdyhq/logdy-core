@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test"
 
 import { QUERY_COUNTS, RECORDS } from "./fixture"
-import { clearSearch, rowCount, scannedCount, search, waitForRows } from "./helpers"
+import { clearSearch, rowCount, search, waitForRows } from "./helpers"
 
 test.describe("breser filtering", () => {
     test.beforeEach(async ({ page }) => {
@@ -11,7 +11,8 @@ test.describe("breser filtering", () => {
 
     test("shows every record without a query", async ({ page }) => {
         expect(await rowCount(page)).toBe(RECORDS)
-        expect(await scannedCount(page)).toBe(RECORDS)
+        // what the buffer holds is the buffer stats' job now
+        await expect(page.locator(".buffer-stats")).toContainText(`${RECORDS} records`)
     })
 
     for (const { query, count, label } of QUERY_COUNTS) {

@@ -346,6 +346,30 @@ func (c *ClientsStruct) materialize(m Message) Message {
 	return m
 }
 
+// LiveLimits reports the ring's current budgets (0 = unbounded).
+func (c *ClientsStruct) LiveLimits() (int, int64) {
+	c.ringMu.RLock()
+	defer c.ringMu.RUnlock()
+	return c.ring.Limits()
+}
+
+// SetBufferLimits changes the buffer's budgets at runtime: what the process
+// may hold in memory and in record count. Lowering trims immediately.
+func (c *ClientsStruct) SetBufferLimits(maxRecords int64, maxBytes int64) (int, int64) {
+	c.ringMu.Lock()
+	defer c.ringMu.Unlock()
+
+	items, bytes := c.ring.Limits()
+	if maxRecords > 0 {
+		items = int(maxRecords)
+	}
+	if maxBytes > 0 {
+		bytes = maxBytes
+	}
+	c.ring.SetLimits(items, bytes)
+	return c.ring.Limits()
+}
+
 // PurgeSource drops every buffered record of a source. Detaching a source
 // removes its lines from the buffer instead of leaving them behind; records
 // of other sources and unlabelled ones are untouched. Returns how many went.

@@ -167,3 +167,36 @@ parse: {type: plain}
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no such file")
 }
+
+// A picked load counts the files' lines so the panel can show how much of a
+// file has been loaded.
+func TestAttachmentCountsTotalLines(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.log")
+	body := "one\ntwo\nthree\nfour\n"
+	require.NoError(t, os.WriteFile(a, []byte(body), 0644))
+
+	d, err := ParseDescriptor([]byte(`
+source: custom
+detect: [{dir: ` + dir + `}]
+read:
+  type: tail
+  full_read: true
+  paths: ["` + a + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	reg := &Registry{byName: map[string]*Descriptor{"custom": d}, order: []string{"custom"}, overridden: map[string]string{}}
+	mgr := NewManager(make(chan models.Message, 8), reg)
+	defer mgr.Close()
+
+	info, err := mgr.AttachItems("custom", []string{a})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		latest := mgr.Attachments()
+		require.Len(t, latest, 1)
+		return latest[0].TotalLines == 4
+	}, 5*time.Second, 10*time.Millisecond, "the total line count lands (info: %+v)", info)
+}

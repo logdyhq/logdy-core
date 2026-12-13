@@ -141,6 +141,9 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 
 		window := clients.Window()
 
+		// The live limits win: they can be changed at runtime
+		// (POST api/v1/buffer), and the stats line must show what is
+		// actually in force.
 		recordsLimit := config.MaxMessageCount
 		if recordsLimit == 0 {
 			recordsLimit = 100_000
@@ -148,6 +151,14 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 		bytesLimit := config.BufferBytes
 		if bytesLimit == 0 {
 			bytesLimit = DEFAULT_BUFFER_BYTES
+		}
+		if liveItems, liveBytes := clients.LiveLimits(); liveItems > 0 || liveBytes > 0 {
+			if liveItems > 0 {
+				recordsLimit = int64(liveItems)
+			}
+			if liveBytes > 0 {
+				bytesLimit = liveBytes
+			}
 		}
 
 		body := metaResponse{
@@ -183,6 +194,36 @@ type facetsResponse struct {
 	Scanned      int                     `json:"scanned"`
 	ElapsedMs    float64                 `json:"elapsed_ms"`
 	Truncated    bool                    `json:"truncated"`
+}
+
+// handleV1Buffer answers POST api/v1/buffer {records, bytes}: the runtime
+// budgets of the message buffer (0 fields stay unchanged). The response is
+// the limits in force afterwards.
+func handleV1Buffer(clients *ClientsStruct, uiPass string) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+
+		var req struct {
+			Records int64 `json:"records"`
+			Bytes   int64 `json:"bytes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			jsonError(w, http.StatusBadRequest, "invalid body")
+			return
+		}
+
+		records, bytes := clients.SetBufferLimits(req.Records, req.Bytes)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"records_limit": records,
+			"bytes_limit":   bytes,
+		})
+	}
 }
 
 // handleV1ScanStatus reports the progress of the current full-buffer scan.

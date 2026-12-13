@@ -428,7 +428,7 @@ describe("paging the window", () => {
 
         await store.loadPage()
 
-        expect(store.scanLabel).toBe("scanned 103,344 in 120 ms")
+        expect(store.scanLabel).toBe("read in 120 ms")
     })
 
     it("reports a read too fast to time", async () => {
@@ -437,7 +437,7 @@ describe("paging the window", () => {
 
         await store.loadPage()
 
-        expect(store.scanLabel).toBe("scanned 34 in 0 ms")
+        expect(store.scanLabel).toBe("read in 0 ms")
     })
 })
 
