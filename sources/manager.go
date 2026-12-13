@@ -82,6 +82,10 @@ type run struct {
 	// load that has finished.
 	follow bool
 	done   atomic.Bool
+	// ingest tracks each file's read so the log can say which file was
+	// ingested, how many lines it brought and how long it took.
+	ingestMu sync.Mutex
+	ingest   map[string]*fileIngest
 
 	parser  LineParser
 	labeler *Labeler
@@ -125,6 +129,64 @@ func countFileLines(path string) uint64 {
 		lines++
 	}
 	return lines
+}
+
+// fileIngest is one file's read, for the ingestion log.
+type fileIngest struct {
+	lines    int
+	started  time.Time
+	lastLine time.Time
+	reported bool
+}
+
+// noteIngested records one line of a file and announces the file the first
+// time it is seen.
+func (r *run) noteIngested(path string) {
+	if path == "" {
+		return
+	}
+
+	r.ingestMu.Lock()
+	defer r.ingestMu.Unlock()
+
+	if r.ingest == nil {
+		r.ingest = map[string]*fileIngest{}
+	}
+	f, ok := r.ingest[path]
+	if !ok {
+		f = &fileIngest{started: time.Now()}
+		r.ingest[path] = f
+		utils.Logger.WithFields(logrus.Fields{
+			"file": path, "source": r.desc.Source,
+		}).Info("ingesting file")
+	}
+	f.lines++
+	f.lastLine = time.Now()
+}
+
+// reportIngested logs the files whose lines stopped arriving — their initial
+// read drained — with how much they brought and how long it took. force
+// reports everything left (a snapshot load that has finished).
+func (r *run) reportIngested(force bool) {
+	r.ingestMu.Lock()
+	defer r.ingestMu.Unlock()
+
+	now := time.Now()
+	for path, f := range r.ingest {
+		if f.reported || f.lines == 0 {
+			continue
+		}
+		if !force && now.Sub(f.lastLine) < time.Second {
+			continue
+		}
+		f.reported = true
+		utils.Logger.WithFields(logrus.Fields{
+			"file":   path,
+			"source": r.desc.Source,
+			"lines":  f.lines,
+			"took":   now.Sub(f.started).Round(time.Millisecond).String(),
+		}).Info("ingested file")
+	}
 }
 
 // LoadProgress is the aggregate of every attachment's backfill: how many
@@ -521,17 +583,33 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 	}
 
 	r.lines.Add(1)
+	r.noteIngested(ev.path)
 	modes.ProduceMessageStringTimestamped(m.ch, content, LogType(labs.Level), origin, ts)
 }
 
 // tailLoop follows the source's files with the hardened tailer.
 func (r *run) tailLoop(ctx context.Context, m *Manager) {
 	opts := TailOptions{FullRead: r.fullRead, NoFollow: !r.follow}
+	// the ingestion log: report each file as its initial read drains
+	reporter := time.NewTicker(500 * time.Millisecond)
+	go func() {
+		defer reporter.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-reporter.C:
+				r.reportIngested(false)
+			}
+		}
+	}()
+
 	err := TailFiles(ctx, r.paths, opts, func(line, path string) {
 		r.handleLine(m, lineEvent{raw: line, path: path})
 	})
 	if !r.follow {
 		r.done.Store(true)
+		r.reportIngested(true)
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).

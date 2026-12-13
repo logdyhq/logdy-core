@@ -1,14 +1,16 @@
 package sources
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/buger/jsonparser"
 )
 
 // ParsedLine is what a parser extracts from one raw line. Content is the
@@ -330,29 +332,98 @@ func parsePlain(string) ParsedLine {
 // parseJSON builds a parser for one JSON object per line. Nested objects
 // flatten with dot notation (a.b), arrays keep their compact JSON text.
 // Content stays empty so the raw line is shown.
+// parseJSON parses one JSON object per line into flat dotted fields. It
+// walks the document directly (jsonparser) instead of decoding into an
+// intermediate tree: the tree was 45 allocations per line, and a file load
+// pays it per line.
 func parseJSON(spec ParseSpec) LineParser {
 	return func(line string) ParsedLine {
-		dec := json.NewDecoder(strings.NewReader(line))
-		dec.UseNumber()
-		var raw map[string]interface{}
-		if err := dec.Decode(&raw); err != nil {
+		data := []byte(line)
+		if !json.Valid(data) {
+			// covers broken JSON, non-objects (null, arrays, scalars) and
+			// trailing garbage: one strict value per line
 			return unparseable()
-		}
-		if raw == nil { // a bare `null` is valid JSON but not an object
-			return unparseable()
-		}
-		if _, err := dec.Token(); err != io.EOF {
-			return unparseable() // "one JSON object per line" — no trailing garbage
 		}
 
 		fields := map[string]string{}
-		flattenJSON("", raw, fields)
+		if err := flattenJSONFast("", data, fields); err != nil {
+			return unparseable()
+		}
+
 		out := ParsedLine{Fields: fields}
 		if ts, ok := tsFromFields(fields, spec.TsField, spec.TsFormat); ok {
 			out.Ts, out.TsOK = ts, true
 		}
 		return out
 	}
+}
+
+// flattenJSONFast walks a JSON object into dotted fields without building a
+// tree. The value rendering matches flattenJSON: strings verbatim, numbers as
+// their literal text, booleans and null as in the tree path, empty objects as
+// "{}", and arrays as their minified JSON at the parent key.
+func flattenJSONFast(prefix string, data []byte, out map[string]string) error {
+	return jsonparser.ObjectEach(data, func(key []byte, value []byte, dataType jsonparser.ValueType, _ int) error {
+		name := string(key)
+		if prefix != "" {
+			name = prefix + "." + name
+		}
+
+		switch dataType {
+		case jsonparser.Object:
+			if len(bytes.TrimSpace(value)) <= 2 {
+				out[name] = "{}"
+				return nil
+			}
+			return flattenJSONFast(name, value, out)
+		case jsonparser.Array:
+			out[name] = minifyJSONRaw(value)
+		case jsonparser.String:
+			str, err := jsonparser.ParseString(value)
+			if err != nil {
+				return err
+			}
+			out[name] = str
+		case jsonparser.Number, jsonparser.Boolean:
+			out[name] = string(value)
+		case jsonparser.Null:
+			out[name] = ""
+		}
+		return nil
+	})
+}
+
+// minifyJSONRaw strips insignificant whitespace while respecting strings and
+// escapes, mirroring what a marshal of the parsed array would print.
+func minifyJSONRaw(data []byte) string {
+	var b strings.Builder
+	b.Grow(len(data))
+	inString := false
+	escaped := false
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		if inString {
+			b.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == '"' {
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case ' ', '\t', '\n', '\r':
+			continue
+		case '"':
+			inString = true
+			b.WriteByte(c)
+		default:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
 }
 
 // flattenJSON walks a decoded JSON value and writes leaf values into out.
