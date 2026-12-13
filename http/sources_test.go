@@ -225,42 +225,54 @@ func TestScanStatusReportsSourceLoading(t *testing.T) {
 	assert.Equal(t, int64(23_000), load.Total)
 }
 
-// The sample endpoint reads the first lines of a picked file and infers the
-// fields — but only for items the detection offers: it is not a file reader.
+// The sample endpoint reads the first lines of every picked file in one
+// call — the wizard merges the fields and shows their file presence — but
+// only for items the detection offers: it is not a file reader.
 func TestSourcesSample(t *testing.T) {
 	fake := newFakeSources()
-	file := filepath.Join(t.TempDir(), "app.log")
-	body := `{"message":"hello","context":{"duration":3}}
-{"message":"bye","context":{"duration":4}}
-`
-	require.NoError(t, os.WriteFile(file, []byte(body), 0644))
+	dir := t.TempDir()
+	file := filepath.Join(dir, "app.log")
+	other := filepath.Join(dir, "other.log")
+	require.NoError(t, os.WriteFile(file, []byte(`{"message":"hello","context":{"duration":3}}`+"\n"), 0644))
+	require.NoError(t, os.WriteFile(other, []byte("plain text, no json\n"), 0644))
 	fake.detections = []sources.Detection{{
 		Source:  "pm2",
 		Matched: true,
-		Items:   []sources.Item{{ID: file, Kind: "file", Label: "app.log"}},
+		Items: []sources.Item{
+			{ID: file, Kind: "file", Label: "app.log"},
+			{ID: other, Kind: "file", Label: "other.log"},
+		},
 	}}
 
 	rec := httptest.NewRecorder()
 	handleSourcesSample(fake, "")(rec, httptest.NewRequest(http.MethodGet,
-		"/api/sources/sample?source=pm2&item="+url.QueryEscape(file)+"&lines=5", nil))
+		"/api/sources/sample?source=pm2&item="+url.QueryEscape(file)+
+			"&item="+url.QueryEscape(other)+"&item="+url.QueryEscape("/etc/passwd")+"&lines=5", nil))
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var out struct {
-		Lines  []string              `json:"lines"`
-		Fields []sources.FieldSample `json:"fields"`
+		Samples []struct {
+			Item   string                `json:"item"`
+			Lines  []string              `json:"lines"`
+			Fields []sources.FieldSample `json:"fields"`
+			Error  string                `json:"error"`
+		} `json:"samples"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
-	assert.Len(t, out.Lines, 2)
+	require.Len(t, out.Samples, 3)
 
+	assert.Equal(t, file, out.Samples[0].Item)
+	assert.NotEmpty(t, out.Samples[0].Lines)
 	byPath := map[string]sources.FieldSample{}
-	for _, f := range out.Fields {
+	for _, f := range out.Samples[0].Fields {
 		byPath[f.Path] = f
 	}
 	assert.Equal(t, "number", byPath["context.duration"].Kind)
 
-	// an item the detection does not know is refused
-	rec = httptest.NewRecorder()
-	handleSourcesSample(fake, "")(rec, httptest.NewRequest(http.MethodGet,
-		"/api/sources/sample?source=pm2&item=/etc/passwd", nil))
-	assert.Equal(t, http.StatusBadRequest, rec.Code, "no reading outside the detected items")
+	// a plain-text file samples fine and simply has no fields
+	assert.Empty(t, out.Samples[1].Fields)
+	assert.Empty(t, out.Samples[1].Error)
+
+	// an item the detection does not know is refused, per item
+	assert.Contains(t, out.Samples[2].Error, "not part of the detected")
 }

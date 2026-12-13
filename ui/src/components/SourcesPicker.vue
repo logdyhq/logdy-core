@@ -33,44 +33,157 @@ onUnmounted(() => {
     }
 })
 
-// ---- the columns wizard: sample a file, pick fields by path, or write a
-// JSON mapping that turns each line into a set of columns. No JavaScript.
+// ---- the columns wizard: one flow for ALL picked files. Sample them
+// together, see in which files each field appears, and turn the fields into
+// declarative columns — no JavaScript per column.
 
 type WizardField = { path: string, kind: string, sample: string }
+type WizardSample = { item: string, label: string, lines: string[], fields: WizardField[], error?: string }
+type WizardMerged = WizardField & { files: string[] }
 
-const wizardItem = ref<{ source: string, item: string, label: string } | null>(null)
+const wizardOpen = ref(false)
 const wizardLoading = ref(false)
-const wizardSample = ref<string[]>([])
-const wizardFields = ref<WizardField[]>([])
-const wizardSelected = ref<Record<string, boolean>>({})
+const wizardError = ref("")
+const wizardSamples = ref<WizardSample[]>([])
 const wizardMode = ref<"fields" | "mapping">("fields")
+const wizardFilter = ref("")
+const wizardSelected = ref<Record<string, boolean>>({})
+const wizardTypes = ref<Record<string, string>>({})
 const wizardMapping = ref<string>(`{
   "operation": "context.operationName",
   "duration": { "from": "context.duration", "type": "number" }
 }`)
 
-const openWizard = async (source: string, item: SourceItem) => {
-    wizardItem.value = { source, item: item.id, label: item.label }
-    wizardLoading.value = true
-    wizardSample.value = []
-    wizardFields.value = []
-    wizardSelected.value = {}
-    wizardMode.value = "fields"
-
-    const res = await client.sourcesSample(store.getPassword(), source, item.id, 20)
-    wizardLoading.value = false
-    if (res.status !== 200 || !res.json) {
-        wizardError.value = readError(res, "could not read the file")
-        return
+/** The file items the wizard covers: the picked ones, else everything. */
+const wizardScope = (): Array<{ source: string, item: SourceItem }> => {
+    const out: Array<{ source: string, item: SourceItem }> = []
+    for (const detection of detections.value) {
+        const pickedWhole = selectedWhole.value.includes(detection.source)
+        for (const item of itemsFor(detection)) {
+            if (item.kind !== "file") {
+                continue
+            }
+            if (pickedWhole || itemChecked(detection.source, item.id)) {
+                out.push({ source: detection.source, item })
+            }
+        }
     }
-    wizardSample.value = (res.json.lines as string[]) ?? []
-    wizardFields.value = (res.json.fields as WizardField[]) ?? []
+    return out
 }
 
-const wizardError = ref("")
+/** A field is worth suggesting when it looks like a column people want. */
+const isSuggested = (path: string, kind: string): boolean =>
+    kind === "timestamp" ||
+    /^(level|severity|message|msg|text|log)$/i.test(path.split(".").pop() ?? "")
+
+/** The fields of every sampled file, merged: one row per path, with the
+ *  files it appears in. Suggested fields first, then the common ones. */
+const wizardMerged = computed<WizardMerged[]>(() => {
+    const byPath = new Map<string, WizardMerged>()
+    for (const sample of wizardSamples.value) {
+        for (const field of sample.fields) {
+            let merged = byPath.get(field.path)
+            if (!merged) {
+                merged = { path: field.path, kind: field.kind, sample: field.sample, files: [] }
+                byPath.set(field.path, merged)
+            }
+            if (!merged.files.includes(sample.label)) {
+                merged.files.push(sample.label)
+            }
+            if (merged.kind !== field.kind) {
+                merged.kind = "mixed"
+            }
+            if (!merged.sample) {
+                merged.sample = field.sample
+            }
+        }
+    }
+
+    return [...byPath.values()].sort((a, b) => {
+        const sa = isSuggested(a.path, a.kind) ? 0 : 1
+        const sb = isSuggested(b.path, b.kind) ? 0 : 1
+        if (sa !== sb) {
+            return sa - sb
+        }
+        if (a.files.length !== b.files.length) {
+            return b.files.length - a.files.length
+        }
+        return a.path.localeCompare(b.path)
+    })
+})
+
+const wizardVisibleFields = computed(() => {
+    const needle = wizardFilter.value.trim().toLowerCase()
+    return needle === ""
+        ? wizardMerged.value
+        : wizardMerged.value.filter(f => f.path.toLowerCase().includes(needle))
+})
+
+const openWizard = async () => {
+    const scope = wizardScope()
+    wizardOpen.value = true
+    wizardLoading.value = false
+    wizardError.value = ""
+    wizardSamples.value = []
+    wizardSelected.value = {}
+    wizardTypes.value = {}
+    wizardMode.value = "fields"
+    wizardFilter.value = ""
+
+    if (scope.length === 0) {
+        wizardError.value = "Pick some files first — the wizard reads their fields."
+        return
+    }
+
+    wizardLoading.value = true
+
+    // one sample call per source, all its files at once
+    const bySource = new Map<string, Array<{ source: string, item: SourceItem }>>()
+    for (const entry of scope) {
+        const list = bySource.get(entry.source) ?? []
+        list.push(entry)
+        bySource.set(entry.source, list)
+    }
+
+    const samples: WizardSample[] = []
+    for (const [source, entries] of bySource) {
+        const res = await client.sourcesSample(
+            store.getPassword(), source, entries.map(e => e.item.id), 20)
+        if (res.status !== 200 || !res.json) {
+            for (const entry of entries) {
+                samples.push({
+                    item: entry.item.id, label: entry.item.label,
+                    lines: [], fields: [], error: readError(res, "could not read the file"),
+                })
+            }
+            continue
+        }
+        for (const result of (res.json.samples as any[]) ?? []) {
+            const label = entries.find(e => e.item.id === result.item)?.item.label ?? result.item
+            samples.push({
+                item: result.item,
+                label,
+                lines: (result.lines as string[]) ?? [],
+                fields: (result.fields as WizardField[]) ?? [],
+                error: result.error,
+            })
+        }
+    }
+
+    wizardLoading.value = false
+    wizardSamples.value = samples
+
+    // good defaults: the fields people almost always want as columns
+    for (const field of wizardMerged.value) {
+        if (isSuggested(field.path, field.kind)) {
+            wizardSelected.value[field.path] = true
+            wizardTypes.value[field.path] = wizardType(field.kind)
+        }
+    }
+}
 
 const closeWizard = () => {
-    wizardItem.value = null
+    wizardOpen.value = false
     wizardError.value = ""
 }
 
@@ -78,13 +191,21 @@ const closeWizard = () => {
 const wizardType = (kind: string): ColumnType =>
     kind === "timestamp" || kind === "number" || kind === "bool" ? kind : "string"
 
-/** The first sample line, decoded, for the mapping preview. */
+/** The first sample line, decoded, for the mapping and field previews. */
 const wizardFirstLine = computed<Record<string, any>>(() => {
-    try {
-        return JSON.parse(wizardSample.value[0] ?? "{}")
-    } catch {
-        return {}
+    for (const sample of wizardSamples.value) {
+        for (const line of sample.lines) {
+            try {
+                const parsed = JSON.parse(line)
+                if (parsed && typeof parsed === "object") {
+                    return parsed
+                }
+            } catch {
+                // try the next line
+            }
+        }
     }
+    return {}
 })
 
 /** The mapping parsed live: the specs it produces, or why it does not parse. */
@@ -123,9 +244,13 @@ const wizardMappingState = computed(() => {
 
 const wizardSpecs = computed(() =>
     wizardMode.value === "fields"
-        ? wizardFields.value
+        ? wizardMerged.value
             .filter(f => wizardSelected.value[f.path])
-            .map(f => ({ name: f.path, from: f.path, type: wizardType(f.kind) }))
+            .map(f => ({
+                name: f.path,
+                from: f.path,
+                type: wizardTypes.value[f.path] || wizardType(f.kind),
+            }))
         : wizardMappingState.value.specs)
 
 /** What each spec would read out of the first sample line. */
@@ -145,7 +270,7 @@ const applyWizard = () => {
     closeWizard()
 }
 
-/** The aggregate of every attachment's backfill: the 'loading sources' state. */
+/** The aggregate of every attachmentate. */
 const loadProgress = computed(() => {
     let lines = 0
     let total = 0
@@ -658,6 +783,10 @@ onMounted(() => {
         </div>
 
         <div class="buffer-row">
+            <button class="btn-sm wizard-open" @click="openWizard"
+                title="Sample the picked files and turn their JSON fields into columns — no code needed">
+                Set up columns…
+            </button>
             <span class="buffer-row-label"
                 v-tooltip="'How many records the buffer may hold in memory — bigger files load further back into it'">Buffer
                 size</span>
@@ -775,9 +904,6 @@ onMounted(() => {
                                     <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
                                         :title="itemTitle(item)">{{ item.label }}</label>
                                     <span v-if="item.kind === 'unit'" class="tag">service</span>
-                                    <button v-if="item.kind === 'file'" class="link wizard-open"
-                                        title="Set up columns from this file's JSON — no code needed"
-                                        @click="openWizard(detection.source, item)">columns…</button>
                                 </div>
                                 <div v-if="itemMeta(item) || itemDir(item)" class="muted item-dir"
                                     :title="itemTitle(item)">{{ itemDir(item) ? itemDir(item) + (itemMeta(item) ? ' · ' : '') : '' }}{{ itemMeta(item) }}</div>
@@ -801,60 +927,86 @@ onMounted(() => {
         <p class="hint" v-else-if="loading">Detecting log sources…</p>
     </div>
 
-        <div class="wizard-pane" v-if="wizardItem">
+        <div class="wizard-pane" v-if="wizardOpen">
             <div class="wizard-head">
                 <button class="link" @click="closeWizard">← Back</button>
-                <h4>Columns from {{ wizardItem.label }}</h4>
+                <h4>Set up columns</h4>
+                <span class="muted" v-if="wizardSamples.length > 0">
+                    sampled {{ wizardSamples.length }} file(s) · {{ wizardMerged.length }} fields
+                </span>
             </div>
 
             <div class="wizard-modes">
-                <button :class="{ active: wizardMode === 'fields' }" @click="wizardMode = 'fields'">Pick fields</button>
+                <button :class="{ active: wizardMode === 'fields' }" @click="wizardMode = 'fields'">Fields</button>
                 <button :class="{ active: wizardMode === 'mapping' }" @click="wizardMode = 'mapping'">JSON mapping</button>
             </div>
 
-            <div v-if="wizardLoading" class="muted">Reading a sample of the file…</div>
+            <div v-if="wizardLoading" class="muted">Reading samples from the picked files…</div>
             <div v-else-if="wizardError" class="wizard-error">{{ wizardError }}</div>
 
-            <template v-else-if="wizardMode === 'fields'">
-                <div class="wizard-fields">
-                    <div class="wizard-field" v-for="field in wizardFields" :key="field.path"
-                        @click="wizardSelected[field.path] = !wizardSelected[field.path]">
-                        <input type="checkbox" :checked="!!wizardSelected[field.path]" />
-                        <span class="wizard-path">{{ field.path }}</span>
-                        <span class="tag">{{ field.kind }}</span>
-                        <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
-                    </div>
-                    <div class="muted" v-if="wizardFields.length === 0">No JSON fields in the sampled lines.</div>
-                </div>
-            </template>
-
             <template v-else>
-                <div class="wizard-mapping-hint muted">
-                    One object: column name → path, or { "from": path, "type": "string|number|bool|timestamp" }.
-                    It is applied to every line.
+                <div class="wizard-files">
+                    <span class="wizard-file" v-for="sample in wizardSamples" :key="sample.item"
+                        :class="{ error: !!sample.error }" :title="sample.error || sample.item">
+                        {{ sample.label }}<template v-if="!sample.error"> · {{ sample.lines.length }} lines</template>
+                    </span>
                 </div>
-                <textarea class="input wizard-mapping" v-model="wizardMapping" rows="8" spellcheck="false"></textarea>
-                <div class="wizard-error" v-if="wizardMappingState.error">{{ wizardMappingState.error }}</div>
+
+                <template v-if="wizardMode === 'fields'">
+                    <input class="input wizard-filter" v-model="wizardFilter" placeholder="Filter fields by name" />
+                    <div class="wizard-fields">
+                        <div class="wizard-field" v-for="field in wizardVisibleFields" :key="field.path"
+                            @click="wizardSelected[field.path] = !wizardSelected[field.path]">
+                            <input type="checkbox" :checked="!!wizardSelected[field.path]" />
+                            <span class="wizard-path">{{ field.path }}</span>
+                            <span class="tag" v-if="isSuggested(field.path, field.kind)">suggested</span>
+                            <span class="tag">{{ field.kind }}</span>
+                            <span class="wizard-files-in muted" :title="field.files.join(', ')">in
+                                {{ field.files.length }}/{{ wizardSamples.length }} files</span>
+                            <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
+                        </div>
+                        <div class="muted wizard-empty" v-if="wizardVisibleFields.length === 0">
+                            {{ wizardMerged.length === 0 ? "No JSON fields in the sampled lines." : "No fields match the filter." }}
+                        </div>
+                    </div>
+                </template>
+
+                <template v-else>
+                    <div class="wizard-mapping-hint muted">
+                        One object: column name → path, or { "from": path, "type": "string|number|bool|timestamp" }.
+                        It is applied to every line.
+                    </div>
+                    <textarea class="input wizard-mapping" v-model="wizardMapping" rows="8" spellcheck="false"></textarea>
+                    <div class="wizard-error" v-if="wizardMappingState.error">{{ wizardMappingState.error }}</div>
+                </template>
+
+                <div class="wizard-preview" v-if="wizardSpecs.length > 0">
+                    <div class="wizard-preview-row wizard-preview-head">
+                        <span>column</span><span>from</span><span>type</span><span>first line</span>
+                    </div>
+                    <div class="wizard-preview-row" v-for="spec in wizardSpecs" :key="spec.name">
+                        <span class="wizard-path">{{ spec.name }}</span>
+                        <span class="muted">{{ spec.from }}</span>
+                        <select v-if="wizardMode === 'fields'" class="input wizard-type"
+                            :value="wizardTypes[spec.from] || spec.type" @click.stop
+                            @change="wizardTypes[spec.from] = ($event.target as HTMLSelectElement).value">
+                            <option>string</option>
+                            <option>number</option>
+                            <option>bool</option>
+                            <option>timestamp</option>
+                        </select>
+                        <span v-else class="tag">{{ spec.type }}</span>
+                        <span class="muted">{{ wizardPreview(spec) }}</span>
+                    </div>
+                </div>
+
+                <div class="wizard-foot">
+                    <button :disabled="wizardSpecs.length === 0" @click="applyWizard">
+                        Add {{ wizardSpecs.length }} column(s)
+                    </button>
+                    <span class="muted">declarative columns — no code — and they survive reloads</span>
+                </div>
             </template>
-
-            <div class="wizard-preview" v-if="wizardSpecs.length > 0">
-                <div class="wizard-preview-row wizard-preview-head">
-                    <span>column</span><span>from</span><span>type</span><span>first line</span>
-                </div>
-                <div class="wizard-preview-row" v-for="spec in wizardSpecs" :key="spec.name">
-                    <span class="wizard-path">{{ spec.name }}</span>
-                    <span class="muted">{{ spec.from }}</span>
-                    <span class="tag">{{ spec.type }}</span>
-                    <span class="muted">{{ wizardPreview(spec) }}</span>
-                </div>
-            </div>
-
-            <div class="wizard-foot">
-                <button :disabled="wizardSpecs.length === 0" @click="applyWizard">
-                    Add {{ wizardSpecs.length }} column(s)
-                </button>
-                <span class="muted" v-if="wizardSpecs.length > 0">columns appear in the table and survive reloads</span>
-            </div>
         </div>
 </template>
 

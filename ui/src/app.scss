@@ -521,6 +521,52 @@
     background: var(--bg-btn, rgba(255, 255, 255, 0.12));
   }
 
+  .wizard-files {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 4px 0 10px;
+  }
+
+  .wizard-file {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--hl-bg2, rgba(255, 255, 255, 0.08));
+    color: var(--text-muted, #bbb);
+    font-family: var(--font-mono, monospace);
+    max-width: 260px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wizard-file.error {
+    background: color-mix(in srgb, var(--danger, #e5484d) 22%, transparent);
+    color: var(--danger, #e5484d);
+  }
+
+  .wizard-filter {
+    width: 100%;
+    margin: 6px 0;
+  }
+
+  .wizard-files-in {
+    font-size: 11px;
+    white-space: nowrap;
+  }
+
+  .wizard-type {
+    width: 96px;
+    padding: 2px 4px;
+    font-size: 11px;
+  }
+
+  .wizard-empty {
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+
   .wizard-fields {
     max-height: 300px;
     overflow-y: auto;

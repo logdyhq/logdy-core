@@ -181,27 +181,22 @@ func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		}
 
 		source := r.URL.Query().Get("source")
-		item := r.URL.Query().Get("item")
-		if source == "" || item == "" {
+		items := r.URL.Query()["item"]
+		if source == "" || len(items) == 0 {
 			jsonError(w, http.StatusBadRequest, "missing 'source' or 'item'")
 			return
 		}
 
-		known := false
+		known := map[string]bool{}
 		for _, detection := range src.Detect() {
 			if detection.Source != source {
 				continue
 			}
 			for _, it := range detection.Items {
-				if it.Kind == "file" && it.ID == item {
-					known = true
-					break
+				if it.Kind == "file" {
+					known[it.ID] = true
 				}
 			}
-		}
-		if !known {
-			jsonError(w, http.StatusBadRequest, "item is not part of the detected sources")
-			return
 		}
 
 		lines := 20
@@ -211,16 +206,36 @@ func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWrite
 			}
 		}
 
-		sample, err := sources.ReadSample(item, lines)
-		if err != nil {
-			jsonError(w, http.StatusBadRequest, err.Error())
-			return
+		// one sample per file: the wizard merges the fields and shows in
+		// which files each one appears. A file that cannot be read is
+		// reported, not fatal — the rest still describe their schema.
+		type sampleResult struct {
+			Item   string               `json:"item"`
+			Lines  []string             `json:"lines"`
+			Fields []sources.FieldSample `json:"fields"`
+			Error  string               `json:"error,omitempty"`
+		}
+		results := make([]sampleResult, 0, len(items))
+		for _, item := range items {
+			if !known[item] {
+				results = append(results, sampleResult{Item: item, Error: "not part of the detected sources"})
+				continue
+			}
+			sample, err := sources.ReadSample(item, lines)
+			if err != nil {
+				results = append(results, sampleResult{Item: item, Error: err.Error()})
+				continue
+			}
+			results = append(results, sampleResult{
+				Item:   item,
+				Lines:  sample,
+				Fields: sources.SampleFields(sample),
+			})
 		}
 
 		writeJSON(w, http.StatusOK, map[string]any{
-			"item":   item,
-			"lines":  sample,
-			"fields": sources.SampleFields(sample),
+			"source":  source,
+			"samples": results,
 		})
 	}
 }

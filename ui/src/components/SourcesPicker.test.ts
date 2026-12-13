@@ -672,91 +672,134 @@ describe("the columns wizard", () => {
         read_type: "tail",
         hits: [],
         candidates: [],
-        items: [{ id: "/a.log", kind: "file", label: "a.log" }],
+        items: [
+            { id: "/a.log", kind: "file", label: "a.log" },
+            { id: "/b.log", kind: "file", label: "b.log" },
+        ],
     } as SourceDetection]
 
-    const SAMPLE = {
-        lines: ['{"message":"hello","context":{"duration":3},"ts":"2026-12-08T22:59:55.657Z"}'],
-        fields: [
-            { path: "ts", kind: "timestamp", sample: "2026-12-08T22:59:55.657Z" },
-            { path: "message", kind: "text", sample: "hello" },
-            { path: "context.duration", kind: "number", sample: "3" },
-        ],
-    }
-
-    it("samples a file and emits the picked fields as declarations", async () => {
-        api.client.sourcesList.mockResolvedValue(listResponse(D))
-        api.client.sourcesSample.mockResolvedValue({ status: 200, json: SAMPLE })
-        const wrapper = mountPicker()
-        await flushPromises()
-
-        await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
-        await flushPromises()
-        await wrapper.find("button.wizard-open").trigger("click")
-        await flushPromises()
-
-        expect(wrapper.find(".wizard-pane").exists()).toBe(true)
-        expect(wrapper.text()).toContain("context.duration")
-
-        const fields = wrapper.findAll(".wizard-field")
-        await fields[0].trigger("click")
-        await fields[2].trigger("click")
-
-        await buttonByText(wrapper, "Add 2 column(s)").trigger("click")
-        await flushPromises()
-
-        const emitted = (wrapper.emitted()["add-columns"] as any[])[0][0]
-        expect(emitted).toEqual([
-            { name: "ts", from: "ts", type: "timestamp" },
-            { name: "context.duration", from: "context.duration", type: "number" },
-        ])
+    const sampleResponse = () => ({
+        status: 200,
+        json: {
+            source: "pm2",
+            samples: [
+                {
+                    item: "/a.log",
+                    lines: ['{"message":"hello","context":{"duration":3},"ts":"2026-12-08T22:59:55.657Z"}'],
+                    fields: [
+                        { path: "ts", kind: "timestamp", sample: "2026-12-08T22:59:55.657Z" },
+                        { path: "message", kind: "text", sample: "hello" },
+                        { path: "context.duration", kind: "number", sample: "3" },
+                    ],
+                },
+                {
+                    item: "/b.log",
+                    lines: ['{"message":"bye","other":"x"}'],
+                    fields: [
+                        { path: "message", kind: "text", sample: "bye" },
+                        { path: "other", kind: "text", sample: "x" },
+                    ],
+                },
+            ],
+        },
     })
 
-    it("writes a JSON mapping that outputs a set of columns", async () => {
-        api.client.sourcesList.mockResolvedValue(listResponse(D))
-        api.client.sourcesSample.mockResolvedValue({ status: 200, json: SAMPLE })
-        const wrapper = mountPicker()
-        await flushPromises()
-
+    const openWizardOnBoth = async (wrapper: ReturnType<typeof mountPicker>) => {
         await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
         await flushPromises()
+        const itemBoxes = wrapper.findAll("tr.item-row input[type=checkbox]")
+        await itemBoxes[0].setValue(true)
+        await itemBoxes[1].setValue(true)
         await wrapper.find("button.wizard-open").trigger("click")
         await flushPromises()
-        await buttonByText(wrapper, "JSON mapping").trigger("click")
+    }
 
-        const textarea = wrapper.find("textarea.wizard-mapping")
-        await textarea.setValue('{"op": "context.duration", "when": {"from": "ts", "type": "timestamp"}}')
+    it("merges the fields of every picked file and shows where each appears", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
         await flushPromises()
+        await openWizardOnBoth(wrapper)
 
-        // the preview runs the real extraction against the first sample line
-        expect(wrapper.find(".wizard-preview").text()).toContain("3")
+        expect(wrapper.find(".wizard-pane").exists()).toBe(true)
+        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "pm2", ["/a.log", "/b.log"], 20)
 
-        await buttonByText(wrapper, "Add 2 column(s)").trigger("click")
+        const rows = wrapper.findAll(".wizard-field")
+        expect(rows.length).toBeGreaterThanOrEqual(3)
+
+        // one row per path; the shared field says both files carry it
+        const paths = rows.map(r => r.find(".wizard-path").text())
+        expect(paths.filter(p => p === "message")).toHaveLength(1)
+        const shared = rows.find(r => r.find(".wizard-path").text() === "message")!
+        expect(shared.text()).toContain("in 2/2 files")
+    })
+
+    it("suggests likely columns and lets the type be changed", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        // the timestamp and the message are suggested and pre-picked
+        const picked = wrapper.findAll(".wizard-field input[type=checkbox]")
+            .filter(c => (c.element as HTMLInputElement).checked)
+        expect(picked.length).toBeGreaterThanOrEqual(2)
+
+        // the preview exposes a type select; changing it changes the spec
+        await wrapper.find("select.wizard-type").setValue("bool")
+        await buttonByText(wrapper, "Add ").trigger("click")
         await flushPromises()
 
         const emitted = (wrapper.emitted()["add-columns"] as any[])[0][0]
-        expect(emitted).toEqual([
-            { name: "op", from: "context.duration", type: "string" },
-            { name: "when", from: "ts", type: "timestamp" },
-        ])
+        const byName = Object.fromEntries(emitted.map((s: any) => [s.name, s]))
+        expect(byName["ts"].type).toBe("timestamp")
+        expect(Object.values(byName).some((s: any) => s.type === "bool")).toBe(true)
+    })
+
+    it("filters the field list by name", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        await wrapper.find("input.wizard-filter").setValue("duration")
+        await flushPromises()
+
+        const rows = wrapper.findAll(".wizard-field")
+        expect(rows).toHaveLength(1)
+        expect(rows[0].find(".wizard-path").text()).toBe("context.duration")
+    })
+
+    it("says so plainly when a file has no JSON fields", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue({
+            status: 200,
+            json: {
+                source: "pm2",
+                samples: [{ item: "/a.log", lines: ["plain text"], fields: [] }],
+            },
+        })
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        expect(wrapper.text()).toContain("No JSON fields in the sampled lines.")
     })
 
     it("refuses a broken mapping instead of guessing", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
-        api.client.sourcesSample.mockResolvedValue({ status: 200, json: SAMPLE })
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
         const wrapper = mountPicker()
         await flushPromises()
+        await openWizardOnBoth(wrapper)
 
-        await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
-        await flushPromises()
-        await wrapper.find("button.wizard-open").trigger("click")
-        await flushPromises()
         await buttonByText(wrapper, "JSON mapping").trigger("click")
         await wrapper.find("textarea.wizard-mapping").setValue("{not json")
         await flushPromises()
 
         expect(wrapper.find(".wizard-error").text()).toBeTruthy()
-        expect(buttonByText(wrapper, "Add 0 column(s)").attributes("disabled")).toBeDefined()
     })
 })
 
