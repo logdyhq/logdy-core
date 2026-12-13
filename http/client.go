@@ -186,7 +186,7 @@ type ClientsStruct struct {
 	statsMu    sync.Mutex
 	mainChan   <-chan Message
 	clients    map[string]*Client
-	ring       *ring.Buffer[Message]
+	ring       *ring.Buffer[models.Row]
 	generation string
 	// tsSorted reports whether the buffered timestamps are non-decreasing, which
 	// lets a time-bounded read binary-search the window instead of walking it. A
@@ -265,7 +265,7 @@ const minSaneTsMs = 978307200000
 // messageSourceKey is the ring's group key: which source produced a message.
 // Messages without a labelled origin (piped stdin) are ungrouped and never
 // quota-limited.
-func messageSourceKey(m Message) string {
+func messageSourceKey(m models.Row) string {
 	if m.Origin == nil {
 		return ""
 	}
@@ -296,7 +296,7 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		mu:         sync.Mutex{},
 		mainChan:   msgs,
 		clients:    map[string]*Client{},
-		ring:       ring.NewBuffer[Message](int(maxCount), maxBytes, weighMessage),
+		ring:       ring.NewBuffer[models.Row](int(maxCount), maxBytes, weighRow),
 		tsSorted:   true,
 		generation: utils.RandStringRunes(12),
 		stats: Stats{
@@ -314,18 +314,18 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 }
 
 // weighMessage is how the buffer bills one message.
-func weighMessage(m Message) int64 {
-	size := RECORD_OVERHEAD_BYTES
-	if m.HasRef() {
-		// the body lives in the content store: only the row is resident
-		size += int64(m.ContentRef.Len) / 8 // rough share of the ref bookkeeping
+func weighRow(m models.Row) int64 {
+	var payload int64
+	if m.Inline != nil {
+		payload = int64(len(m.Inline.Content) + len(m.Inline.JsonContent))
 	} else {
-		size += int64(len(m.Content)) + int64(len(m.JsonContent))
+		payload = int64(m.Ref.Len) / 8 // a rough share of the ref bookkeeping
 	}
+	weight := payload + RECORD_OVERHEAD_BYTES
 	if m.Origin != nil {
-		size += ORIGIN_OVERHEAD_BYTES
+		weight += ORIGIN_OVERHEAD_BYTES
 	}
-	return size
+	return weight
 }
 
 // SetContentStore attaches the body store; records buffered afterwards keep
@@ -714,7 +714,7 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	seen := false
 	sent := 0
 	c.ringMu.RLock()
-	c.ring.Range(func(msg Message, i int) bool {
+	c.ring.Range(func(row models.Row, i int) bool {
 		if i+1 == startCount {
 			seen = true
 			if !includeStart {
@@ -727,8 +727,8 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 		}
 
 		sent++
-		cl.handleMessage(c.withColumns(msg), true)
-		cl.cursorSeq.Store(msg.Seq)
+		cl.handleMessage(c.withColumns(row.Message()), true)
+		cl.cursorSeq.Store(row.Seq)
 
 		if count > 0 && sent >= count {
 			return true
@@ -740,6 +740,17 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	cl.flushBuffer()
 }
 
+// rowsToMessages materialises the wire form of buffered rows at a read
+// boundary. Bodies are not fetched here: callers pull them from the content
+// store exactly where they need them (materialize and friends).
+func rowsToMessages(rows []models.Row) []Message {
+	out := make([]Message, len(rows))
+	for i := range rows {
+		out[i] = rows[i].Message()
+	}
+	return out
+}
+
 func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 	msgs := []Message{}
 
@@ -747,11 +758,11 @@ func (c *ClientsStruct) PeekLog(idxs []int) []Message {
 	defer c.ringMu.RUnlock()
 
 	for _, idx := range idxs {
-		msg, ok := c.ring.At(idx)
+		row, ok := c.ring.At(idx)
 		if !ok {
 			continue
 		}
-		msgs = append(msgs, msg)
+		msgs = append(msgs, row.Message())
 	}
 
 	return msgs
@@ -764,7 +775,7 @@ func (c *ClientsStruct) Snapshot(from, to int) []Message {
 	c.ringMu.RLock()
 	defer c.ringMu.RUnlock()
 
-	return c.ring.Slice(from, to)
+	return rowsToMessages(c.ring.Slice(from, to))
 }
 
 // SnapshotTail copies at most the newest n messages (n <= 0 means "all"). It is
@@ -780,7 +791,7 @@ func (c *ClientsStruct) SnapshotTail(n int) []Message {
 		from = size - n
 	}
 
-	msgs := c.ring.Slice(from, size)
+	msgs := rowsToMessages(c.ring.Slice(from, size))
 	// A snapshot is for reading: bodies come back with their rows.
 	for i := range msgs {
 		msgs[i] = c.materialize(msgs[i])
@@ -862,13 +873,13 @@ func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
 		cursor := cl.cursorSeq.Load()
 
 		c.ringMu.RLock()
-		c.ring.Range(func(msg Message, _ int) bool {
-			if msg.Seq <= cursor {
+		c.ring.Range(func(row models.Row, _ int) bool {
+			if row.Seq <= cursor {
 				return false
 			}
 
-			cl.handleMessage(c.withColumns(msg), true)
-			cl.cursorSeq.Store(msg.Seq)
+			cl.handleMessage(c.withColumns(row.Message()), true)
+			cl.cursorSeq.Store(row.Seq)
 			return false
 		})
 		c.ringMu.RUnlock()
@@ -977,7 +988,7 @@ func (c *ClientsStruct) Start() {
 			c.tsSorted = false
 		}
 		c.lastBuffedTs = msg.Ts
-		c.ring.Push(msg)
+		c.ring.Push(msg.Row())
 		buffered := c.ring.Len()
 		bufferedBytes := c.ring.Bytes()
 		dropped := c.ring.Dropped()
@@ -1030,7 +1041,7 @@ func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
 			from = 0
 		}
 	}
-	tail := c.ring.Slice(from, size)
+	tail := rowsToMessages(c.ring.Slice(from, size))
 	c.ringMu.RUnlock()
 
 	cl.bufferOpMu.Lock()

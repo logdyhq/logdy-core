@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestWeighMessage(t *testing.T) {
-	plain := weighMessage(Message{Content: "abc", JsonContent: []byte(`"abc"`)})
-	withOrigin := weighMessage(Message{Content: "abc", JsonContent: []byte(`"abc"`), Origin: &MessageOrigin{File: "x"}})
+func TestWeighRow(t *testing.T) {
+	plain := weighRow(Message{Content: "abc", JsonContent: []byte(`"abc"`)}.Row())
+	withOrigin := weighRow(Message{Content: "abc", JsonContent: []byte(`"abc"`), Origin: &MessageOrigin{File: "x"}}.Row())
 
 	assert.Equal(t, plain+ORIGIN_OVERHEAD_BYTES, withOrigin)
 	assert.Equal(t, int64(3+5)+RECORD_OVERHEAD_BYTES, plain)

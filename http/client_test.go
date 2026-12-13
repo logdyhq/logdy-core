@@ -387,11 +387,11 @@ func TestClientLoad(t *testing.T) {
 			}
 			c := &ClientsStruct{
 				clients: map[string]*Client{client.id: client},
-				ring:    ring.NewBuffer[Message](1000, 0, nil),
+				ring:    ring.NewBuffer[Row](1000, 0, nil),
 			}
 			for i := 1; i <= 125; i++ {
 				id := strconv.Itoa(i)
-				c.ring.Push(Message{Content: id, Id: id})
+				c.ring.Push(Message{Content: id, Id: id}.Row())
 			}
 
 			c.Load(client.id, tc.startCount, 25, tc.includeStart)

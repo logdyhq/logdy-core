@@ -10,9 +10,9 @@ import (
 )
 
 func TestMessageSourceKey(t *testing.T) {
-	assert.Equal(t, "", messageSourceKey(models.Message{}), "no origin is ungrouped")
-	assert.Equal(t, "", messageSourceKey(models.Message{Origin: &models.MessageOrigin{File: "/x.log"}}), "a file without a source label is ungrouped")
-	assert.Equal(t, "nginx", messageSourceKey(models.Message{Origin: &models.MessageOrigin{Source: "nginx"}}))
+	assert.Equal(t, "", messageSourceKey(models.Message{}.Row()), "no origin is ungrouped")
+	assert.Equal(t, "", messageSourceKey(models.Message{Origin: &models.MessageOrigin{File: "/x.log"}}.Row()), "a file without a source label is ungrouped")
+	assert.Equal(t, "nginx", messageSourceKey(models.Message{Origin: &models.MessageOrigin{Source: "nginx"}}.Row()))
 }
 
 // End to end through the clients registry: a chatty source cannot push a
@@ -43,7 +43,7 @@ func TestSourceShareProtectsQuietSource(t *testing.T) {
 	counts := func() (keep, chat int) {
 		clients.ringMu.RLock()
 		defer clients.ringMu.RUnlock()
-		clients.ring.Range(func(m models.Message, _ int) bool {
+		clients.ring.Range(func(m models.Row, _ int) bool {
 			switch m.Origin.Source {
 			case "keep":
 				keep++

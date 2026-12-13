@@ -41,7 +41,7 @@ func TestLeanIngestDedupsAndQueriesStillMatch(t *testing.T) {
 	stored, ok := f.clients.ring.At(0)
 	f.clients.ringMu.RUnlock()
 	require.True(t, ok)
-	assert.Empty(t, stored.JsonContent, "one copy of the line")
+	assert.True(t, stored.Inline == nil || len(stored.Inline.JsonContent) == 0, "one copy of the line")
 
 	// …and the byte budget reflects the one copy exactly
 	bytes := f.clients.Window().Bytes
@@ -75,7 +75,7 @@ func TestInternedLabelsShareBacking(t *testing.T) {
 	seen := map[string]string{}
 	f.clients.ringMu.RLock()
 	defer f.clients.ringMu.RUnlock()
-	f.clients.ring.Range(func(m Message, _ int) bool {
+	f.clients.ring.Range(func(m Row, _ int) bool {
 		require.NotNil(t, m.Origin)
 		addr := fmt.Sprintf("%d", reflect.ValueOf(m.Origin.Source).Pointer())
 		if first, ok := seen[addr]; ok {
@@ -114,7 +114,7 @@ func TestLeanRowsWithContentStore(t *testing.T) {
 	stored, ok := f.clients.ring.At(0)
 	f.clients.ringMu.RUnlock()
 	require.True(t, ok)
-	assert.Empty(t, stored.Content, "the body is not resident")
+	assert.Nil(t, stored.Inline, "the body is not resident")
 	assert.True(t, stored.HasRef())
 
 	// the page still serialises the body and its json
