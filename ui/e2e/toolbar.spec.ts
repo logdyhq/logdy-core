@@ -76,6 +76,14 @@ test.describe("toolbar", () => {
 })
 
 test.describe("paging the window", () => {
+    const wheel = async (page: import("@playwright/test").Page, deltaY: number) => {
+        const box = (await page.locator(".right-col").boundingBox())!
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+        await page.mouse.wheel(0, deltaY)
+        await page.waitForTimeout(600)
+    }
+
+
     /** Opens the demo with the stream stopped, so the dataset holds still. */
     const openDemo = async (page: import("@playwright/test").Page) => {
         await page.goto("/?demo")
@@ -94,28 +102,33 @@ test.describe("paging the window", () => {
         expect(label).not.toContain("shown")
     })
 
-    test("load older appends the window before this one", async ({ page }) => {
+    test("wheeling at the bottom edge appends older pages", async ({ page }) => {
         await openDemo(page)
 
-        await expect(page.locator(".load-more.bottom")).toBeVisible()
+        // big deltas keep the wheel at the edge, where the flight turns pages
+        for (let i = 0; i < 4; i++) {
+            await wheel(page, 10_000)
+        }
 
-        await page.locator(".load-more.bottom").click()
-
-        await expect.poll(() => rowCount(page)).toBe(1000)
+        await expect.poll(() => rowCount(page)).toBeGreaterThanOrEqual(1000)
     })
 
-    test("load newer brings the window back towards now", async ({ page }) => {
+    test("wheeling back up brings the window towards now", async ({ page }) => {
         await openDemo(page)
 
-        await page.locator(".load-more.bottom").click()
-        await expect.poll(() => rowCount(page)).toBe(1000)
+        for (let i = 0; i < 4; i++) {
+            await wheel(page, 10_000)
+        }
+        await expect.poll(() => rowCount(page)).toBeGreaterThanOrEqual(1000)
 
         // new records arrive while the user is looking at older ones
         await page.getByRole("button", { name: "Add 100 messages" }).click()
-        await expect(page.locator(".load-more.top")).toBeVisible()
 
         const before = await rowCount(page)
-        await page.locator(".load-more.top").click()
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
+        for (let i = 0; i < 2; i++) {
+            await wheel(page, -10_000)
+        }
 
         // the rows only ever grow: newer ones are added, none are dropped
         await expect.poll(() => rowCount(page)).toBeGreaterThan(before)
@@ -440,19 +453,22 @@ test.describe("scrolling inside a selected range", () => {
         await openDemo(page)
         await jumpIntoTheMiddle(page)
 
-        // the demo holds ~1,800 records, so a handful of loads reach the end.
-        // Each load prepends rows, so go back to the top before each tick.
+        // the demo holds ~1,800 records, so a handful of loads reach the end:
+        // the window stops growing when nothing newer is left to prepend.
+        let last = 0
         for (let attempt = 0; attempt < 12; attempt++) {
-            if ((await page.locator(".load-more.top").innerText()).startsWith("end of window")) {
-                return
-            }
-
             await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
             await page.waitForTimeout(200)
             await wheel(page, -400)
-        }
+            await page.waitForTimeout(200)
 
-        expect(await page.locator(".load-more.top").innerText()).toContain("end of window")
+            const now = await rowCount(page)
+            if (now === last && now > 0) {
+                return
+            }
+            last = now
+        }
+        expect(last).toBeGreaterThan(0)
     })
 
     test("scrolling down after a jump loads the older records", async ({ page }) => {

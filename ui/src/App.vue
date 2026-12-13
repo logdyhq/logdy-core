@@ -603,17 +603,7 @@ const jumpToWindow = async (cursorMs: number | null) => {
   recalcWindow()
 }
 
-const jumpToNewest = async () => {
-  const shift = await store.loadNewer()
-  if (table.value) {
-    table.value.scrollTop = 0
-  }
-  applyShift(shift)
-}
 
-const loadOlderNow = async () => {
-  applyShift(await store.loadOlder())
-}
 
 const changeDemoMode = (mode: "json" | "string") => {
   store.demoContent = mode
@@ -779,9 +769,7 @@ const updateSampleLine = () => {
           </template>
         </div>
         <template v-else>
-          <div class="load-more top" :class="{ clickable: store.hasNewer }" @click="store.hasNewer && jumpToNewest()">
-            {{ store.hasNewer ? "▲ newer records" : "end of window · now" }}
-          </div>
+
           <div class="btn stick" @click="stickToBottom" :class="{ sticked: store.stickedToBottom }">
             <template v-if="!store.stickedToBottom">Stick to bottom</template>
             <template v-else>Sticked</template>
@@ -847,9 +835,7 @@ const updateSampleLine = () => {
               <td :colspan="columns.length + 2"></td>
             </tr>
           </table>
-          <div class="load-more bottom" :class="{ clickable: store.hasOlder }" @click="store.hasOlder && loadOlderNow()">
-            {{ store.hasOlder ? "▼ older records" : "start of window" }}
-          </div>
+
         </template>
       </div>
       <div class="drawer-col">
