@@ -14,11 +14,11 @@ import (
 
 // fakeSources is a SourcesLogs test double.
 type fakeSources struct {
-	detections  []sources.Detection
-	attached    map[string]*sources.AttachmentInfo
-	attachErr   map[string]string
-	attachCalls []string
-	detachCalls []string
+	detections   []sources.Detection
+	attached     map[string]*sources.AttachmentInfo
+	attachErr    map[string]string
+	attachCalls  []string
+	detachCalls  []string
 	loadProgress sources.LoadProgress
 }
 
