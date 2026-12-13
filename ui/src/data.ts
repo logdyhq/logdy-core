@@ -24,6 +24,8 @@ export type BufferStats = {
     records_limit: number
     bytes_limit: number
     dropped_total: number
+    /** process resident memory in bytes (0 where unavailable) */
+    rss_bytes?: number,
 }
 
 export type RecordsPage = {

@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"runtime/debug"
 	"bufio"
 	"context"
 	"encoding/json"
@@ -84,8 +85,9 @@ type run struct {
 	done   atomic.Bool
 	// ingest tracks each file's read so the log can say which file was
 	// ingested, how many lines it brought and how long it took.
-	ingestMu sync.Mutex
-	ingest   map[string]*fileIngest
+	ingestMu  sync.Mutex
+	ingest    map[string]*fileIngest
+	reclaimed atomic.Bool
 
 	parser  LineParser
 	labeler *Labeler
@@ -167,16 +169,25 @@ func (r *run) noteIngested(path string) {
 // reportIngested logs the files whose lines stopped arriving — their initial
 // read drained — with how much they brought and how long it took. force
 // reports everything left (a snapshot load that has finished).
+// reclaimAfterLoad returns the pages a big load churned. The pipeline
+// allocates several KB per line; without this the process keeps the whole
+// churn resident and "36 MB of data" sits next to a 600 MB RSS.
+var reclaimAfterLoad = func() {
+	debug.FreeOSMemory()
+}
+
 func (r *run) reportIngested(force bool) {
 	r.ingestMu.Lock()
 	defer r.ingestMu.Unlock()
 
 	now := time.Now()
+	allReported := true
 	for path, f := range r.ingest {
 		if f.reported || f.lines == 0 {
 			continue
 		}
 		if !force && now.Sub(f.lastLine) < time.Second {
+			allReported = false
 			continue
 		}
 		f.reported = true
@@ -186,6 +197,11 @@ func (r *run) reportIngested(force bool) {
 			"lines":  f.lines,
 			"took":   now.Sub(f.started).Round(time.Millisecond).String(),
 		}).Info("ingested file")
+	}
+
+	// a finished load frees its churn once, when the last file reports
+	if allReported && len(r.ingest) > 0 && !r.reclaimed.Swap(true) {
+		go reclaimAfterLoad()
 	}
 }
 

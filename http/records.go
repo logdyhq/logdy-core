@@ -6,6 +6,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"os"
 	"runtime/debug"
 	"sort"
 	"strconv"
@@ -108,6 +109,9 @@ type metaResponse struct {
 	// ColumnsError is set when the layout exists but could not be compiled; the
 	// reason should be visible rather than a page that silently has no columns.
 	ColumnsError string `json:"columns_error,omitempty"`
+	// RSSBytes is the process footprint the stats line shows beside
+	// the buffer size (0 where /proc is not available).
+	RSSBytes int64 `json:"rss_bytes"`
 }
 
 // encodeCursor binds a seq to the process generation. A cursor from a previous
@@ -174,6 +178,7 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 			TsSorted:     clients.tsSorted,
 			Engine:       engineVersion(),
 			Columns:      cols.Current().Columns(),
+			RSSBytes:     processRSS(),
 		}
 
 		// A layout that exists but does not compile has to be visible, otherwise
@@ -194,6 +199,21 @@ type facetsResponse struct {
 	Scanned      int                     `json:"scanned"`
 	ElapsedMs    float64                 `json:"elapsed_ms"`
 	Truncated    bool                    `json:"truncated"`
+}
+
+// processRSS reports the process's resident memory in bytes (Linux); the
+// stats line shows it so "36 MB of data" next to a big RSS is explained
+// instead of mysterious.
+func processRSS() int64 {
+	data, err := os.ReadFile("/proc/self/statm")
+	if err != nil {
+		return 0
+	}
+	var size, resident int64
+	if _, err := fmt.Sscanf(string(data), "%d %d", &size, &resident); err != nil {
+		return 0
+	}
+	return resident * int64(os.Getpagesize())
 }
 
 // handleV1Buffer answers POST api/v1/buffer {records, bytes}: the runtime

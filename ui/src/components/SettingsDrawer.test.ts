@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi, beforeEach } from "vitest"
+import { describe, expect, it } from "vitest"
 import { mount } from "@vue/test-utils"
-import { ref } from "vue"
 
 
 import SettingsDrawer from "./SettingsDrawer.vue"

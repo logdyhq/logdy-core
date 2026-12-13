@@ -721,7 +721,8 @@ const updateSampleLine = () => {
                 <span class="buffer-stats-line">
                   {{ store.bufferStats.records.toLocaleString() }} records ·
                   {{ formatBytes(store.bufferStats.bytes) }}<template
-                    v-if="store.bufferStats.bytes_limit > 0"> of {{ formatBytes(store.bufferStats.bytes_limit) }}</template>
+                    v-if="store.bufferStats.bytes_limit > 0"> of {{ formatBytes(store.bufferStats.bytes_limit) }}</template><template
+                    v-if="store.bufferStats.rss_bytes"> · process {{ formatBytes(store.bufferStats.rss_bytes) }}</template>
                 </span>
                 <div class="scan-progress-track buffer-stats-bar" v-if="store.bufferStats.bytes_limit > 0">
                   <div class="scan-progress-fill" :style="{ width: bufferPercent + '%' }"></div>
