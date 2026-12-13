@@ -24,6 +24,12 @@ type histState struct {
 
 const histStateCap = 4
 
+// histEntryCap bounds the TOTAL cached match entries across questions. An
+// entry costs ~80 bytes (map slot + histMatch + groups); one question can
+// match the whole buffer, so the question count alone is no budget — four
+// full matches of a 200k buffer cost ~100MB of live heap.
+const histEntryCap = 400_000
+
 // histStateFor returns the state for one question, creating or evicting as
 // needed. Callers hold histMu.
 func (c *ClientsStruct) histStateFor(key string) *histState {
@@ -32,6 +38,21 @@ func (c *ClientsStruct) histStateFor(key string) *histState {
 	}
 	if state, ok := c.histStates[key]; ok {
 		return state
+	}
+
+	// budget by entries: evict the oldest questions until a worst-case new
+	// question (the whole buffer matching) fits
+	total := 0
+	for _, s := range c.histStates {
+		total += len(s.matched)
+	}
+	for len(c.histOrder) > 0 && total+c.ring.Len() > histEntryCap {
+		oldest := c.histOrder[0]
+		c.histOrder = c.histOrder[1:]
+		if s, ok := c.histStates[oldest]; ok {
+			total -= len(s.matched)
+		}
+		delete(c.histStates, oldest)
 	}
 
 	if len(c.histOrder) >= histStateCap {
