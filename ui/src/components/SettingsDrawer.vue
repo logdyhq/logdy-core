@@ -262,19 +262,61 @@ onUnmounted(() => {
 
 const edit = (id: string) => {
     selectedColumn.value = { ...props.layout.getColumn(id) }
-    if (!models[id]) {
-        models[id] = monaco.editor.createModel(props.layout.getColumn(id).handlerTsCode!, "typescript", monaco.Uri.parse("ts:" + id + ".ts"))
-    } else {
-        // load the latest value
-        models[id].setValue(props.layout.getColumn(id).handlerTsCode!)
+    codeMode.value = !!selectedColumn.value.handlerTsCode && !selectedColumn.value.from
+
+    if (codeMode.value) {
+        if (!models[id]) {
+            models[id] = monaco.editor.createModel(props.layout.getColumn(id).handlerTsCode!, "typescript", monaco.Uri.parse("ts:" + id + ".ts"))
+        } else {
+            // load the latest value
+            models[id].setValue(props.layout.getColumn(id).handlerTsCode!)
+        }
+        loadModel(editor, models[id], 'editor')
     }
-    loadModel(editor, models[id], 'editor')
+}
+
+/** Switch between the declaration form and the code editor. */
+const toggleCodeMode = () => {
+    if (!selectedColumn.value) {
+        return
+    }
+    codeMode.value = !codeMode.value
+    if (codeMode.value && !selectedColumn.value.handlerTsCode) {
+        const path = (selectedColumn.value.from || "field").replace(/"/g, '\\"')
+        selectedColumn.value.handlerTsCode = `(line: Message): CellHandler => {
+    // computed column: read the record and return a cell
+    return { text: String((line.json_content as any)?.["${path}"] ?? "") }
+}`
+    }
+    if (codeMode.value) {
+        const id = selectedColumn.value.id
+        if (!models[id]) {
+            models[id] = monaco.editor.createModel(selectedColumn.value.handlerTsCode || "", "typescript", monaco.Uri.parse("ts:" + id + ".ts"))
+        } else {
+            models[id].setValue(selectedColumn.value.handlerTsCode || "")
+        }
+        loadModel(editor, models[id], 'editor')
+    }
 }
 
 const save = () => {
     if (!selectedColumn.value) {
         throw new Error("Failed to update")
     }
+
+    if (!codeMode.value) {
+        // a declaration needs a path; the code editor is not involved
+        if (!selectedColumn.value.from) {
+            saveColumnError.value = "Pick the field path this column reads (for example context.duration)."
+            return
+        }
+        saveColumnError.value = null
+        selectedColumn.value.handlerTsCode = ""
+        emit('edit', selectedColumn.value)
+        selectedColumn.value = undefined
+        return
+    }
+
     let uri = monaco.Uri.parse("ts:" + selectedColumn.value!.id + ".ts")
     let markers = monaco.editor.getModelMarkers({ resource: uri }).filter(m=>m.severity === monaco.MarkerSeverity.Error)
 
@@ -290,6 +332,7 @@ const save = () => {
     selectedColumn.value.handlerTsCode = monaco.editor.getModels().find(m => {
         return m.uri.toString() === uri.toString()
     })!.getValue()
+    selectedColumn.value.from = ""
     emit('edit', selectedColumn.value)
     selectedColumn.value = undefined
 }
@@ -329,10 +372,31 @@ const loadModel = (editor: monaco.editor.IStandaloneCodeEditor, model: monaco.ed
     })
 }
 
+const codeMode = ref(false)
+
+const columnTypeOf = (col: any): string => col.type || "string"
+
+const kindOfValue = (value: unknown): string => {
+    if (typeof value === "number") {
+        return "number"
+    }
+    if (typeof value === "boolean") {
+        return "bool"
+    }
+    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}[T ]/.test(value)) {
+        return "timestamp"
+    }
+    return "string"
+}
+
 const add = () => {
+    // a column is a declaration (a path and a type) before it is ever code
+    codeMode.value = false
     selectedColumn.value = {
         id: "new",
         name: "",
+        from: "",
+        type: "string",
         handlerTsCode: "",
         faceted: false
     }
@@ -345,21 +409,33 @@ const add = () => {
 }
 
 const autoGenerate = () => {
-    if (!props.sampleLine) {
+    if (!props.sampleLine || !props.sampleLine.json_content) {
         return
     }
 
-    Object.keys(props.sampleLine.json_content).forEach(k => {
-        let col = {
-            id: "new",
-            name: k.toString(),
-            handlerTsCode: `(line: Message): CellHandler => {
-    return { text: line.json_content['${k.toString()}'] }
-}`
+    // one declaration per field of the sample line — no code per column
+    const seen = new Set<string>()
+    const walk = (value: any, prefix: string) => {
+        if (value !== null && typeof value === "object") {
+            for (const [key, child] of Object.entries(value)) {
+                walk(child, prefix ? `${prefix}.${key}` : key)
+            }
+            return
         }
-        emit('edit', col)
-        console.log('Column auto generated', k, col)
-    })
+        if (prefix === "" || seen.has(prefix)) {
+            return
+        }
+        seen.add(prefix)
+        emit('edit', {
+            id: "new",
+            name: prefix,
+            from: prefix,
+            type: kindOfValue(value),
+            handlerTsCode: "",
+            faceted: false,
+        })
+    }
+    walk(props.sampleLine.json_content, "")
 }
 
 const toggleColumnFaceted = (colId: string) => {
@@ -538,7 +614,10 @@ const addMiddleware = () => {
             <div class="column-edit">
                 <div v-if="!selectedColumn" v-for="col, k in layout.columns" :id="'container_' + col.name"
                     style="margin-top:10px" class="col-row">
-                    <div class="name">{{ col.name }}</div>
+                    <div class="name">{{ col.name }}
+                        <div class="col-nature muted" v-if="col.from">{{ col.from }} → {{ columnTypeOf(col) }}</div>
+                        <div class="col-nature" v-else><span class="tag">code</span></div>
+                    </div>
                     <div class="controls">
                         <button @click="edit(col.id)" class="btn-sm">Edit</button>
                         <button @click="toggleView(col.id)" class="btn-sm"
@@ -559,6 +638,32 @@ const addMiddleware = () => {
                             <input class="input" v-model="selectedColumn.name" type="text" />
                         </div>
                     </div>
+                    <div class="row" v-if="!codeMode">
+                        <div>Field path</div>
+                        <div>
+                            <input class="input" v-model="selectedColumn.from" type="text"
+                                placeholder="context.duration" />
+                        </div>
+                    </div>
+                    <div class="row" v-if="!codeMode">
+                        <div>Type</div>
+                        <div>
+                            <select class="input" v-model="selectedColumn.type">
+                                <option>string</option>
+                                <option>number</option>
+                                <option>bool</option>
+                                <option>timestamp</option>
+                                <option>json</option>
+                            </select>
+                        </div>
+                    </div>
+                    <div class="row" v-if="!codeMode && selectedColumn.type === 'timestamp'">
+                        <div>Date format</div>
+                        <div>
+                            <input class="input" v-model="selectedColumn.dateFormat" type="text"
+                                placeholder="optional, e.g. 2006-01-02 15:04:05" />
+                        </div>
+                    </div>
                     <div class="row">
                         <div>Column hidden</div>
                         <div>
@@ -571,15 +676,26 @@ const addMiddleware = () => {
                             <input class="input" v-model="selectedColumn.width" type="number" />
                         </div>
                     </div>
+                    <div class="row" v-if="!codeMode">
+                        <div>Computed?</div>
+                        <div>
+                            <button class="btn-sm" @click="toggleCodeMode">edit as code</button>
+                            <span class="muted"> only for values that need logic</span>
+                        </div>
+                    </div>
+                    <div class="row" v-else>
+                        <div>Code column</div>
+                        <div>
+                            <button class="btn-sm" @click="toggleCodeMode">back to fields</button>
+                            <span class="muted"> JavaScript handler — the advanced path</span>
+                        </div>
+                    </div>
                 </div>
 
-                <div style="margin:10px 0;" :style="{ 'display': !selectedColumn ? 'none' : 'block' }" id="editor">
+                <div style="margin:10px 0;" :style="{ 'display': (selectedColumn && codeMode) ? 'block' : 'none' }"
+                    id="editor">
                 </div>
-                <div v-if="saveColumnError" class="save-error error-bg" style="padding:10px">Looks like there are errors
-                    in the code, please
-                    check
-                    the editor
-                    hints.</div>
+                <div v-if="saveColumnError" class="save-error error-bg" style="padding:10px">{{ saveColumnError }}</div>
                 <div style="margin-top:10px" v-if="selectedColumn">
                     <button @click="save()">Save</button>
                     <button @click="selectedColumn = undefined; saveColumnError = null">Cancel</button>

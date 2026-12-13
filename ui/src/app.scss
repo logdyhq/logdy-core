@@ -486,7 +486,17 @@
     line-height: 1.3;
   }
 
-    .wizard-open {
+    .col-nature {
+    font-family: var(--font-mono, monospace);
+    font-size: 10.5px;
+    margin-top: 2px;
+    max-width: 220px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .wizard-open {
     margin-left: 8px;
     font-size: 11px;
   }

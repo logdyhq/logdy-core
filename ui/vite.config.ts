@@ -29,6 +29,10 @@ export default defineConfig({
     '__APP_VERSION__': JSON.stringify(process.env.npm_package_version),
   },
   test: {
+    alias: [
+      { find: /^monaco-editor$/, replacement: new URL('./test/monaco-stub.ts', import.meta.url).pathname },
+      { find: /^monaco-editor\/.*/, replacement: new URL('./test/monaco-stub.ts', import.meta.url).pathname },
+    ],
     // the end-to-end suite runs under Playwright, not vitest
     exclude: ["e2e/**", "node_modules/**"],
   },
