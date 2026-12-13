@@ -17,12 +17,12 @@ type InlineBody struct {
 }
 
 type Row struct {
-	Id    string
-	Seq   uint64
-	Ts    int64
-	Mtype LogType
-	IsJson bool
-	Ref   ContentRef
+	Id         string
+	Seq        uint64
+	Ts         int64
+	Mtype      LogType
+	IsJson     bool
+	Ref        ContentRef
 	Origin     *MessageOrigin
 	Facets     []Facet
 	FacetEpoch uint64
