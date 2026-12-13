@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/pprof"
 	"reflect"
+	"runtime"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -191,8 +193,31 @@ func startDebugListener() {
 	}()
 }
 
+// scavengeLoop returns the Go runtime's idle span pool to the OS when it
+// outgrows the data. Polls copy rows (a big buffer turns one poll into
+// tens of MB of short-lived garbage) and the scavenger is lazy while the
+// box has free memory — so "8% of RAM" reads as usage that is really just
+// warm heap. FreeOSMemory forces a GC and gives every idle page back.
+func scavengeLoop() {
+	const (
+		ticker = time.Minute
+		// an idle pool beyond this is warm garbage, not working memory
+		idleFloor = 64 << 20
+	)
+	t := time.NewTicker(ticker)
+	defer t.Stop()
+	for range t.C {
+		var ms runtime.MemStats
+		runtime.ReadMemStats(&ms)
+		if ms.HeapIdle > ms.HeapReleased+idleFloor {
+			debug.FreeOSMemory()
+		}
+	}
+}
+
 func StartWebserver(config *Config) {
 	startDebugListener()
+	go scavengeLoop()
 	utils.Logger.Debug("Starting webserver")
 	utils.Logger.WithFields(logrus.Fields{
 		"port": config.ServerPort,
