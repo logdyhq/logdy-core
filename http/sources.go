@@ -210,10 +210,10 @@ func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		// which files each one appears. A file that cannot be read is
 		// reported, not fatal — the rest still describe their schema.
 		type sampleResult struct {
-			Item   string               `json:"item"`
-			Lines  []string             `json:"lines"`
+			Item   string                `json:"item"`
+			Lines  []string              `json:"lines"`
 			Fields []sources.FieldSample `json:"fields"`
-			Error  string               `json:"error,omitempty"`
+			Error  string                `json:"error,omitempty"`
 		}
 		results := make([]sampleResult, 0, len(items))
 		for _, item := range items {
