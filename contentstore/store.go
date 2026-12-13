@@ -11,6 +11,7 @@ package contentstore
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
@@ -125,10 +126,33 @@ func (s *Store) Put(body []byte) (Ref, error) {
 	return Ref{Seg: s.currentN, Off: off, Len: int32(n)}, nil
 }
 
-// FileRef points at a body inside the original file: a loaded log file needs
-// no copy at all.
-func FileRef(path string, off int64, length int) Ref {
-	return Ref{File: path, Off: off, Len: int32(length)}
+// FileRegion points at a byte range inside an arbitrary file — a loaded log
+// file can be read in place, with no copy at all. It is the raw-file read
+// shape; buffered bodies travel as ContentRef.
+type FileRegion struct {
+	Path string
+	Off  int64
+	Len  int32
+}
+
+// FileRef describes a region of a file for in-place reads.
+func FileRef(path string, off int64, length int) FileRegion {
+	return FileRegion{Path: path, Off: off, Len: int32(length)}
+}
+
+// ReadRegion reads a region of an arbitrary file.
+func (s *Store) ReadRegion(region FileRegion) ([]byte, error) {
+	f, err := os.Open(region.Path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	buf := make([]byte, region.Len)
+	if _, err := f.ReadAt(buf, region.Off); err != nil && err != io.EOF {
+		return nil, err
+	}
+	return buf, nil
 }
 
 // Get reads one body back.
@@ -155,16 +179,9 @@ func (s *Store) getLocked(ref Ref) ([]byte, error) {
 		return nil, err
 	}
 	path := s.segmentPath(ref.Seg)
-	if ref.File != "" {
-		path = ref.File
-	}
-
 	f, err := s.openLocked(path)
 	if err != nil {
-		if ref.File == "" {
-			return nil, ErrDropped
-		}
-		return nil, fmt.Errorf("content store: %w", err)
+		return nil, ErrDropped
 	}
 
 	buf := make([]byte, ref.Len)

@@ -157,11 +157,13 @@ func (m *Message) JSONBody() []byte {
 
 // ContentRef names one body in the content store: either the store's own
 // spill segments or the original file (a loaded log file needs no copy).
+// ContentRef names a body inside a content-store segment. The field order
+// packs to 16 bytes: every buffered row carries one, so the padding of a
+// naive layout cost megabytes at a million records.
 type ContentRef struct {
-	File string
-	Seg  int32
-	Off  int64
-	Len  int32
+	Off int64
+	Seg int32
+	Len int32
 }
 
 // HasRef reports whether the body lives in the content store.

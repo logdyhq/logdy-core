@@ -39,7 +39,7 @@ func TestFileRefsReadTheOriginal(t *testing.T) {
 	require.NoError(t, os.WriteFile(file, []byte("alpha\nbravo\ncharlie\n"), 0644))
 
 	ref := FileRef(file, 6, 5) // "bravo"
-	got, err := s.Get(ref)
+	got, err := s.ReadRegion(ref)
 	require.NoError(t, err)
 	assert.Equal(t, "bravo", string(got))
 
