@@ -49,7 +49,18 @@ func compileExtract(from, kind, dateFormat string) (*extractSpec, error) {
 // segments so numbers and bools keep their type. (Non-JSON lines keep using
 // handlerTsCode for now: their parsed fields are not retained on the record.)
 func (e *extractSpec) cell(msg models.Message) Cell {
-	value, ok := e.resolve(msg)
+	var payload any
+	if msg.IsJson || len(msg.JsonContent) > 0 {
+		_ = msg.DecodeJSON(&payload)
+	}
+	return e.cellFrom(payload)
+}
+
+// cellFrom resolves against an already-decoded payload: a set of columns
+// decodes the record once and shares it, instead of parsing the JSON per
+// column (four columns meant four Unmarshals per line).
+func (e *extractSpec) cellFrom(payload any) Cell {
+	value, ok := walkSegments(payload, e.segments)
 	if !ok {
 		return Cell{}
 	}
@@ -59,17 +70,6 @@ func (e *extractSpec) cell(msg models.Message) Cell {
 		return Cell{Error: err.Error()}
 	}
 	return Cell{Text: text}
-}
-
-func (e *extractSpec) resolve(msg models.Message) (any, bool) {
-	if !msg.IsJson && len(msg.JsonContent) == 0 {
-		return nil, false
-	}
-	var parsed any
-	if err := msg.DecodeJSON(&parsed); err != nil {
-		return nil, false
-	}
-	return walkSegments(parsed, e.segments)
 }
 
 // decodeJSON decodes a record payload once per lookup.

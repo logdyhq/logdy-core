@@ -468,6 +468,18 @@ func (s *Set) SetTimeout(timeout time.Duration) {
 // only part of a record that has to be computed for every record; cells are a
 // presentation detail and stay lazy.
 func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
+	// one decode serves every declarative column of this record
+	var payload any
+	payloadDecoded := false
+	extractPayload := func() any {
+		if !payloadDecoded {
+			payloadDecoded = true
+			if msg.IsJson || len(msg.JsonContent) > 0 {
+				_ = msg.DecodeJSON(&payload)
+			}
+		}
+		return payload
+	}
 	if !s.HasFaceted() {
 		return nil, nil
 	}
@@ -493,7 +505,7 @@ func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
 
 		var cell Cell
 		if h.extract != nil {
-			cell = h.extract.cell(msg)
+			cell = h.extract.cellFrom(extractPayload())
 		} else {
 			timeout := time.AfterFunc(s.timeout, func() {
 				s.vm.Interrupt("handler timed out")
@@ -553,6 +565,18 @@ func (s *Set) Evaluate(msg models.Message) (map[string]Cell, error) {
 }
 
 func (s *Set) evaluateLocked(msg models.Message) (map[string]Cell, error) {
+	// one decode serves every declarative column of this record
+	var payload any
+	payloadDecoded := false
+	extractPayload := func() any {
+		if !payloadDecoded {
+			payloadDecoded = true
+			if msg.IsJson || len(msg.JsonContent) > 0 {
+				_ = msg.DecodeJSON(&payload)
+			}
+		}
+		return payload
+	}
 	// The line object only exists for JavaScript handlers: a declarative set
 	// never pays for building one.
 	var line *goja.Object
@@ -569,7 +593,7 @@ func (s *Set) evaluateLocked(msg models.Message) (map[string]Cell, error) {
 	for _, h := range s.handlers {
 		var cell Cell
 		if h.extract != nil {
-			cell = h.extract.cell(msg)
+			cell = h.extract.cellFrom(extractPayload())
 		} else {
 			timeout := time.AfterFunc(s.timeout, func() {
 				s.vm.Interrupt("handler timed out")

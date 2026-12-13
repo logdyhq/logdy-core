@@ -44,8 +44,15 @@ type Store struct {
 	current  *os.File
 	currentN int32
 	handles  map[string]*os.File
-	written  int64 // bytes in the current segment
-	spilled  int64 // total bytes across segments
+	// buf batches bodies into large writes: one syscall per line made the
+	// store the single biggest cost of a file load (47% of CPU).
+	buf []byte
+	// written tracks bytes in the current segment for rotation.
+	written int64
+	// logicalOff is where the next body lands in the current segment, ahead
+	// of what the buffer has flushed.
+	logicalOff int64
+	spilled    int64 // total bytes across segments
 }
 
 // Open prepares the store directory and its first segment.
@@ -72,7 +79,10 @@ func (s *Store) Close() error {
 	defer s.mu.Unlock()
 	var err error
 	if s.current != nil {
-		err = s.current.Close()
+		err = s.flushLocked()
+		if closeErr := s.current.Close(); err == nil {
+			err = closeErr
+		}
 		s.current = nil
 	}
 	for path, f := range s.handles {
@@ -95,14 +105,19 @@ func (s *Store) Put(body []byte) (Ref, error) {
 		}
 	}
 
-	off, err := s.current.Seek(0, 1)
-	if err != nil {
-		return Ref{}, fmt.Errorf("content store: %w", err)
+	if s.buf == nil {
+		s.buf = make([]byte, 0, 256*1024)
 	}
-	if _, err := s.current.Write(body); err != nil {
-		return Ref{}, fmt.Errorf("content store: %w", err)
+	if len(s.buf)+len(body) > cap(s.buf) {
+		if err := s.flushLocked(); err != nil {
+			return Ref{}, err
+		}
 	}
+
+	off := s.logicalOff
+	s.buf = append(s.buf, body...)
 	n := int64(len(body))
+	s.logicalOff += n
 	s.written += n
 	s.spilled += n
 	s.evictLocked()
@@ -123,7 +138,22 @@ func (s *Store) Get(ref Ref) ([]byte, error) {
 	return s.getLocked(ref)
 }
 
+// flushLocked writes the pending buffer so readers see every body.
+func (s *Store) flushLocked() error {
+	if len(s.buf) == 0 {
+		return nil
+	}
+	if _, err := s.current.Write(s.buf); err != nil {
+		return fmt.Errorf("content store: %w", err)
+	}
+	s.buf = s.buf[:0]
+	return nil
+}
+
 func (s *Store) getLocked(ref Ref) ([]byte, error) {
+	if err := s.flushLocked(); err != nil {
+		return nil, err
+	}
 	path := s.segmentPath(ref.Seg)
 	if ref.File != "" {
 		path = ref.File
@@ -195,6 +225,7 @@ func (s *Store) segmentPath(n int32) string {
 
 func (s *Store) rotateLocked() error {
 	if s.current != nil {
+		_ = s.flushLocked()
 		s.current.Close()
 	}
 	s.currentN++
@@ -204,6 +235,7 @@ func (s *Store) rotateLocked() error {
 	}
 	s.current = f
 	s.written = 0
+	s.logicalOff = 0
 	return nil
 }
 

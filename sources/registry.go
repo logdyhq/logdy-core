@@ -106,6 +106,18 @@ func (r *Registry) loadDir(label string, embedded bool, dir string) error {
 }
 
 // Get returns the descriptor for a source name.
+// Register adds a descriptor to the registry, initialising it on first use.
+func (r *Registry) Register(d *Descriptor) {
+	if r.byName == nil {
+		r.byName = map[string]*Descriptor{}
+		r.overridden = map[string]string{}
+	}
+	if _, exists := r.byName[d.Source]; !exists {
+		r.order = append(r.order, d.Source)
+	}
+	r.byName[d.Source] = d
+}
+
 func (r *Registry) Get(name string) (*Descriptor, bool) {
 	d, ok := r.byName[name]
 	return d, ok
