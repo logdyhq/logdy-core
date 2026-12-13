@@ -127,6 +127,40 @@ func countFileLines(path string) uint64 {
 	return lines
 }
 
+// LoadProgress is the aggregate of every attachment's backfill: how many
+// lines were read against the counted totals, and whether any load is still
+// running. The UI shows it as the "loading sources" operation.
+type LoadProgress struct {
+	Lines   uint64 `json:"lines"`
+	Total   uint64 `json:"total"`
+	Loading bool   `json:"loading"`
+}
+
+// LoadProgress reports the aggregate load state across attachments.
+func (m *Manager) LoadProgress() LoadProgress {
+	m.mu.Lock()
+	runs := make([]*run, 0, len(m.runs))
+	for _, r := range m.runs {
+		runs = append(runs, r)
+	}
+	m.mu.Unlock()
+
+	var progress LoadProgress
+	for _, r := range runs {
+		lines := r.lines.Load()
+		total := r.totalLines.Load()
+		progress.Lines += lines
+		progress.Total += total
+
+		backfilling := total > 0 && lines < total
+		snapshotDraining := !r.follow && !r.done.Load()
+		if backfilling || snapshotDraining {
+			progress.Loading = true
+		}
+	}
+	return progress
+}
+
 // fieldKey identifies an inventory: source plus the concrete item (file path
 // or systemd unit); "" means the source as a whole.
 func fieldKey(source, item string) string {

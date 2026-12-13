@@ -19,6 +19,7 @@ type fakeSources struct {
 	attachErr   map[string]string
 	attachCalls []string
 	detachCalls []string
+	loadProgress sources.LoadProgress
 }
 
 func newFakeSources() *fakeSources {
@@ -33,6 +34,10 @@ func newFakeSources() *fakeSources {
 }
 
 func (f *fakeSources) Detect() []sources.Detection { return f.detections }
+
+func (f *fakeSources) LoadProgress() sources.LoadProgress {
+	return f.loadProgress
+}
 
 func (f *fakeSources) FieldStats(source, item string) sources.FieldStats {
 	return sources.FieldStats{
@@ -197,4 +202,22 @@ func TestSourcesFields(t *testing.T) {
 	rec = httptest.NewRecorder()
 	handleSourcesFields(fake, "")(rec, httptest.NewRequest(http.MethodGet, "/api/sources/fields", nil))
 	assert.Equal(t, http.StatusBadRequest, rec.Code, "source is required")
+}
+
+// Source loading is one of the heavy operations: the scan-status map carries
+// its aggregate progress alongside the reads.
+func TestScanStatusReportsSourceLoading(t *testing.T) {
+	fake := newFakeSources()
+	fake.loadProgress = sources.LoadProgress{Lines: 15_000, Total: 23_000, Loading: true}
+
+	rec := httptest.NewRecorder()
+	handleV1ScanStatus(&ClientsStruct{}, fake)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	var ops map[string]ScanStatus
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &ops))
+	load := ops["sources"]
+	assert.True(t, load.Running)
+	assert.Equal(t, int64(15_000), load.Scanned)
+	assert.Equal(t, int64(23_000), load.Total)
 }

@@ -226,10 +226,21 @@ func handleV1Buffer(clients *ClientsStruct, uiPass string) func(http.ResponseWri
 	}
 }
 
-// handleV1ScanStatus reports the progress of the current full-buffer scan.
-func handleV1ScanStatus(clients *ClientsStruct) func(http.ResponseWriter, *http.Request) {
+// handleV1ScanStatus reports the progress of every heavy read, including
+// source loading.
+func handleV1ScanStatus(clients *ClientsStruct, src SourcesLogs) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, clients.ScanStatus())
+		ops := clients.ScanStatus()
+		if src != nil {
+			load := src.LoadProgress()
+			ops["sources"] = ScanStatus{
+				Running:   load.Loading,
+				Scanned:   int64(load.Lines),
+				Total:     int64(load.Total),
+				ElapsedMs: 0,
+			}
+		}
+		writeJSON(w, http.StatusOK, ops)
 	}
 }
 

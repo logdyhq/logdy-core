@@ -58,7 +58,7 @@ func TestScanAllWalksPastTheBudgetAndReportsProgress(t *testing.T) {
 
 	// the status endpoint reports the scan state the UI polls
 	rec2 := httptest.NewRecorder()
-	handleV1ScanStatus(f.clients)(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
+	handleV1ScanStatus(f.clients, nil)(rec2, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
 	require.Equal(t, http.StatusOK, rec2.Code)
 
 	var ops map[string]ScanStatus
@@ -92,7 +92,7 @@ func TestFacetsAndHistogramReportProgress(t *testing.T) {
 	require.NoError(t, err)
 
 	rec := httptest.NewRecorder()
-	handleV1ScanStatus(f.clients)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
+	handleV1ScanStatus(f.clients, nil)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/scan-status", nil))
 
 	var ops map[string]ScanStatus
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &ops))

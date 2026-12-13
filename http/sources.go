@@ -20,6 +20,9 @@ type SourcesLogs interface {
 	// FieldStats is the field inventory of a source (or one of its items):
 	// every field the parser has seen there, with presence, kind and samples.
 	FieldStats(source, item string) sources.FieldStats
+	// LoadProgress is the aggregate backfill state: what source loading has
+	// read against the files' totals.
+	LoadProgress() sources.LoadProgress
 }
 
 // Paths of the sources API, relative to the UI prefix.

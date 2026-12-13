@@ -662,6 +662,46 @@ describe("SourcesPicker", () => {
     })
 })
 
+describe("the loading sources banner", () => {
+    const D = [{
+        source: "pm2",
+        description: "pm2 application logs",
+        matched: true,
+        readable: true,
+        read_type: "tail",
+        hits: [],
+        candidates: [],
+        items: [],
+    } as SourceDetection]
+
+    it("says Loading sources with the aggregate progress", async () => {
+        api.client.sourcesList.mockResolvedValueOnce(listResponse([{
+            ...D[0],
+            items: [],
+        } as SourceDetection], [{
+            source: "pm2", read_type: "tail", lines: 5000, total_lines: 20000, follow: true,
+        } as SourceAttachment]))
+        let wrapper = mountPicker()
+        await flushPromises()
+
+        expect(wrapper.find(".sources-loading").text()).toContain("Loading sources")
+        expect(wrapper.find(".sources-loading").text()).toContain("5,000 of 20,000 lines")
+        expect(wrapper.find(".attach-progress-fill").exists() || wrapper.find(".sources-loading").exists()).toBe(true)
+
+        // once the load finishes the banner turns to the loaded count
+        api.client.sourcesList.mockResolvedValueOnce(listResponse([{
+            ...D[0],
+            items: [],
+        } as SourceDetection], [{
+            source: "pm2", read_type: "tail", lines: 20056, total_lines: 20000, follow: false, done: true,
+        } as SourceAttachment]))
+        wrapper = mountPicker()
+        await flushPromises()
+
+        expect(wrapper.find(".sources-loading").text()).toContain("Loaded 20,056 lines")
+    })
+})
+
 describe("load modes and label states", () => {
     const D = [{
         source: "pm2",

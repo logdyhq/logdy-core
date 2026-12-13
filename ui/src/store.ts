@@ -1204,7 +1204,16 @@ export const useMainStore = defineStore("main", () => {
             return
         }
         void refreshBufferStats()
-        statsPoll = setInterval(refreshBufferStats, 3000)
+        statsPoll = setInterval(() => {
+            void refreshBufferStats()
+            // heavy reads keep reporting even with every panel closed:
+            // source loading says 'Loading sources…' in the sidebar
+            if (dataSource.value) {
+                void dataSource.value.fetchScanStatus()
+                    .then(ops => { opProgress.value = ops })
+                    .catch(() => { /* best effort */ })
+            }
+        }, 3000)
     }
 
     const facetsLoading = ref(false)

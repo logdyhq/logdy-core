@@ -27,6 +27,28 @@ onUnmounted(() => {
     }
 })
 
+/** The aggregate of every attachment's backfill: the 'loading sources' state. */
+const loadProgress = computed(() => {
+    let lines = 0
+    let total = 0
+    let loading = false
+    for (const a of attachments.value) {
+        lines += a.lines ?? 0
+        total += a.total_lines ?? 0
+        const backfilling = (a.total_lines ?? 0) > 0 && (a.lines ?? 0) < (a.total_lines ?? 0)
+        const snapshotDraining = a.follow === false && !a.done
+        if (backfilling || snapshotDraining) {
+            loading = true
+        }
+    }
+    return {
+        lines,
+        total,
+        loading,
+        percent: total > 0 ? Math.min(100, Math.round((lines / total) * 100)) : 0,
+    }
+})
+
 // "Load" can mean two things: read the files and keep following them, or
 // read them once and stop (a snapshot).
 const followNew = ref(true)
@@ -546,6 +568,17 @@ onMounted(() => {
         <p class="hint" v-if="unavailable">
             Run <code>logdy service</code> to detect and stream this host's log sources.
         </p>
+
+        <div class="sources-loading" v-if="attaching || loadProgress.loading">
+            <div class="scan-progress-track">
+                <div class="scan-progress-fill" :style="{ width: loadProgress.percent + '%' }"></div>
+            </div>
+            <span class="scan-status">Loading sources… {{ loadProgress.lines.toLocaleString() }}<template
+                    v-if="loadProgress.total > 0"> of {{ loadProgress.total.toLocaleString() }}</template> lines</span>
+        </div>
+        <div class="sources-loading" v-else-if="loadProgress.lines > 0">
+            <span class="scan-status">Loaded {{ loadProgress.lines.toLocaleString() }} lines</span>
+        </div>
 
         <div class="table-scroll" v-if="filtered.length > 0">
             <table>

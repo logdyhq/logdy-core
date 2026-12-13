@@ -533,10 +533,20 @@ const applyShift = (shift: LoadShift | null) => {
 }
 
 const OP_LABELS: Record<string, { label: string, title: string }> = {
+  sources: { label: "Loading sources…", title: "Reading the picked files and services into the buffer" },
   records: { label: "Searching…", title: "Reading rows across the buffer" },
   facets: { label: "Counting facets…", title: "Counting facet values over the buffer" },
   histogram: { label: "Drawing chart…", title: "Binning the buffer into the chart" },
 }
+
+/** What the last source load put in the buffer, once it finishes. */
+const sourcesLoaded = computed(() => {
+  const p = store.opProgress.sources
+  if (!p || p.running || p.scanned <= 0) {
+    return ""
+  }
+  return `loaded ${p.scanned.toLocaleString()} lines`
+})
 
 /**
  * Every heavy backend operation that is running right now, with its progress
@@ -544,6 +554,7 @@ const OP_LABELS: Record<string, { label: string, title: string }> = {
  */
 const activeOps = computed(() => {
   const want: Array<[string, boolean]> = [
+    ["sources", store.opProgress.sources?.running ?? false],
     ["records", store.loading],
     ["facets", store.facetsLoading],
     ["histogram", store.histogramLoading],
@@ -714,9 +725,11 @@ const updateSampleLine = () => {
                   <div class="scan-progress-fill" :style="{ width: op.percent + '%' }"></div>
                 </div>
                 <span class="scan-status">{{ op.label }}<template v-if="op.total > 0">
-                    {{ op.scanned.toLocaleString() }} of {{ op.total.toLocaleString() }}</template><template
+                    {{ op.scanned.toLocaleString() }} of {{ op.total.toLocaleString() }} lines</template><template
+                    v-else-if="op.scanned > 0"> {{ op.scanned.toLocaleString() }} lines</template><template
                     v-if="op.matched > 0"> · {{ op.matched.toLocaleString() }} matches</template></span>
               </div>
+              <div class="window-range" v-if="sourcesLoaded">{{ sourcesLoaded }}</div>
               <span class="scan-status" v-if="activeOps.length === 0"
                 :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
               <div class="window-range dropped-note" v-if="store.droppedCount > 0"
