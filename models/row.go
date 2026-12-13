@@ -1,6 +1,33 @@
 package models
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
+
+// logTypeCode packs the wire's log level into a byte; the row keeps codes,
+// the wire keeps names.
+func logTypeCode(t LogType) uint8 {
+	switch t {
+	case MessageTypeStdout:
+		return 1
+	case MessageTypeStderr:
+		return 2
+	default:
+		return uint8(t)
+	}
+}
+
+func logTypeFromCode(c uint8) LogType {
+	switch c {
+	case 1:
+		return MessageTypeStdout
+	case 2:
+		return MessageTypeStderr
+	default:
+		return LogType(c)
+	}
+}
 
 // Row is the buffered form of a Message: only what the buffer must keep per
 // record. The wire-only fields (message_type, content, json_content,
@@ -11,21 +38,29 @@ import "encoding/json"
 // store); on the normal path it is nil and the row is metadata only.
 type InlineBody struct {
 	MessageType string
+	// IdOverride carries an id that is not a microsecond timestamp (a
+	// middleware rewrite, a hand-built message); normal rows keep the id as
+	// the int64 it always was.
+	IdOverride  string
 	Content     string
 	JsonContent json.RawMessage
 	Columns     map[string]Cell
 }
 
 type Row struct {
-	Id         string
-	Seq        uint64
-	Ts         int64
-	Mtype      LogType
-	IsJson     bool
-	Ref        ContentRef
-	Origin     *MessageOrigin
-	Facets     []Facet
-	FacetEpoch uint64
+	// IdMicros is the wire id — a microsecond timestamp — as the int64 it
+	// always was; only the wire turns it back into a string.
+	IdMicros int64
+	Seq      uint64
+	Ts       int64
+	Mtype    uint8
+	IsJson   bool
+	Ref      ContentRef
+	Origin   *MessageOrigin
+	Facets   []Facet
+	// FacetEpoch is the layout generation that produced Facets (32 bits is
+	// plenty of layout reloads).
+	FacetEpoch uint32
 	Inline     *InlineBody
 }
 
@@ -34,14 +69,22 @@ type Row struct {
 // fields the row drops.
 func (m Message) Row() Row {
 	r := Row{
-		Id: m.Id, Seq: m.Seq, Ts: m.Ts, Mtype: m.Mtype, IsJson: m.IsJson,
-		Ref: m.ContentRef, Origin: m.Origin, Facets: m.Facets, FacetEpoch: m.FacetEpoch,
+		Seq: m.Seq, Ts: m.Ts, Mtype: logTypeCode(m.Mtype), IsJson: m.IsJson,
+		Ref: m.ContentRef, Origin: m.Origin, Facets: m.Facets, FacetEpoch: uint32(m.FacetEpoch),
+	}
+	if idMicros, err := strconv.ParseInt(m.Id, 10, 64); err == nil {
+		r.IdMicros = idMicros
 	}
 	// only real inline data earns a pointer: an empty wire envelope (""
 	// or the default "log") with no body is exactly what the row drops.
-	if m.Content != "" || len(m.JsonContent) > 0 || m.Columns != nil ||
+	idParsed := true
+	if _, err := strconv.ParseInt(m.Id, 10, 64); err != nil {
+		idParsed = false
+	}
+	if !idParsed || m.Content != "" || len(m.JsonContent) > 0 || m.Columns != nil ||
 		(m.MessageType != "" && m.MessageType != "log") {
 		r.Inline = &InlineBody{
+			IdOverride:  map[bool]string{true: "", false: m.Id}[idParsed],
 			MessageType: m.MessageType,
 			Content:     m.Content,
 			JsonContent: m.JsonContent,
@@ -59,17 +102,20 @@ func (r Row) HasRef() bool { return r.Ref.Len > 0 }
 func (r Row) Message() Message {
 	m := Message{
 		BaseMessage: BaseMessage{MessageType: "log"},
-		Id:          r.Id,
+		Id:          strconv.FormatInt(r.IdMicros, 10),
 		Seq:         r.Seq,
 		Ts:          r.Ts,
-		Mtype:       r.Mtype,
+		Mtype:       logTypeFromCode(r.Mtype),
 		IsJson:      r.IsJson,
 		ContentRef:  r.Ref,
 		Origin:      r.Origin,
 		Facets:      r.Facets,
-		FacetEpoch:  r.FacetEpoch,
+		FacetEpoch:  uint64(r.FacetEpoch),
 	}
 	if r.Inline != nil {
+		if r.Inline.IdOverride != "" {
+			m.Id = r.Inline.IdOverride
+		}
 		if r.Inline.MessageType != "" {
 			m.MessageType = r.Inline.MessageType
 		}
