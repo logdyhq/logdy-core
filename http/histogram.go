@@ -112,6 +112,11 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 	if buckets <= 0 {
 		buckets = DEFAULT_HISTOGRAM_BUCKETS
 	}
+
+	epoch := uint64(0)
+	if set := c.currentSet(); set != nil {
+		epoch = set.Epoch()
+	}
 	if buckets > MAX_HISTOGRAM_BUCKETS {
 		buckets = MAX_HISTOGRAM_BUCKETS
 	}
@@ -251,7 +256,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				state.evaluated++
 
 				ok := true
-				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(msg, req.FacetMatch) {
+				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(msg, req.FacetMatch, epoch) {
 					ok = false
 				}
 				if ok && req.Filter != nil {
@@ -406,7 +411,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 
-			if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(msg, req.FacetMatch) {
+			if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(msg, req.FacetMatch, epoch) {
 				continue
 			}
 			if req.Filter != nil {

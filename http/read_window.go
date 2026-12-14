@@ -337,7 +337,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 					break
 				}
 				scanned++
-				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(row, req.FacetMatch) {
+				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(row, req.FacetMatch, epoch) {
 					c.tickScan("facets", false)
 					continue
 				}

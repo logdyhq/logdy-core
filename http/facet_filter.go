@@ -45,14 +45,9 @@ func parseFacetSelection(raw []string) map[string]map[string]bool {
 // values, reading the indexed facets: the arena for rows the current layout
 // indexed, the memo for rows a layout change left stale — so a facet-only
 // filter never materialises a message.
-func (c *ClientsStruct) rowMatchesFacets(row models.Row, selection map[string]map[string]bool) bool {
+func (c *ClientsStruct) rowMatchesFacets(row models.Row, selection map[string]map[string]bool, epoch uint64) bool {
 	if len(selection) == 0 {
 		return true
-	}
-
-	epoch := uint64(0)
-	if set := c.currentSet(); set != nil {
-		epoch = set.Epoch()
 	}
 
 	if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
