@@ -3,6 +3,7 @@ import { applyMiddlewares, buildRowContent } from "./rows"
 import { generateData } from "./demo"
 import type { BufferStats, DataSource, FacetCount, FacetsPage, Histogram, RecordsPage, RecordsQuery, ScanStatus } from "./data"
 import type { Column, Middleware, Message } from "./types"
+import { ORIGIN_GROUP, originLabel } from "./origins"
 
 /** The demo keeps an array, like a tiny process buffer, so paging works. */
 const MAX_MESSAGES = 5000
@@ -75,19 +76,25 @@ export class DemoDataSource implements DataSource {
         this.trim()
     }
 
-    /** Facet value counts for a set of messages. */
+    /** Facet value counts for a set of messages (the origins included, as
+     *  the process counts them). */
     private facetCounts(messages: Message[]): Map<string, Map<string, number>> {
         const rows = messages.map(message => buildRowContent(this.columns(), message, this.correlationField()))
         const counts = new Map<string, Map<string, number>>()
 
-        rows.forEach(row => {
-            for (const facet of row.facets) {
-                if (!counts.has(facet.name)) {
-                    counts.set(facet.name, new Map())
-                }
-                const values = counts.get(facet.name)!
-                values.set(facet.value, (values.get(facet.value) ?? 0) + 1)
+        const bump = (name: string, value: string) => {
+            if (!counts.has(name)) {
+                counts.set(name, new Map())
             }
+            const values = counts.get(name)!
+            values.set(value, (values.get(value) ?? 0) + 1)
+        }
+
+        messages.forEach((message, i) => {
+            for (const facet of rows[i].facets) {
+                bump(facet.name, facet.value)
+            }
+            bump(ORIGIN_GROUP, originLabel(message))
         })
 
         return counts
@@ -154,7 +161,9 @@ export class DemoDataSource implements DataSource {
                 const row = buildRowContent(columns, message, this.correlationField())
 
                 return Object.entries(query.facets!).every(([name, values]) =>
-                    row.facets.some(facet => facet.name === name && values.includes(facet.value)),
+                    name === ORIGIN_GROUP
+                        ? values.includes(originLabel(message))
+                        : row.facets.some(facet => facet.name === name && values.includes(facet.value)),
                 )
             })
         }

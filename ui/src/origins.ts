@@ -1,4 +1,4 @@
-import type { Message, Row } from "./types"
+import type { Message } from "./types"
 
 /**
  * Origins are browser-side: they narrow the window the user has loaded, the
@@ -42,45 +42,6 @@ export function originLabel(msg: Message): string {
         return "origin_port_" + o.port
     }
     return ORIGIN_NA
-}
-
-/** Origin counts over the loaded window; N/A first, then alphabetical. */
-export function countOrigins(rows: Row[]): [string, number][] {
-    const counts = new Map<string, number>()
-    for (const row of rows) {
-        const label = originLabel(row.msg)
-        counts.set(label, (counts.get(label) ?? 0) + 1)
-    }
-    return [...counts.entries()].sort((a, b) => {
-        if (a[0] === b[0]) {
-            return 0
-        }
-        if (a[0] === ORIGIN_NA) {
-            return -1
-        }
-        if (b[0] === ORIGIN_NA) {
-            return 1
-        }
-        return a[0] > b[0] ? 1 : -1
-    })
-}
-
-/**
- * Does one row survive the enabled origin toggles? Origin filters are OR-ed
- * among themselves; the query and the facets narrow the buffer before this
- * browser-side window filter runs.
- */
-export function rowMatchesFilters(row: Row, enabled: string[]): boolean {
-    if (enabled.length === 0) {
-        return true
-    }
-
-    const origins = enabled.filter(f => f.startsWith("origin_"))
-    if (origins.length > 0 && !origins.includes(originLabel(row.msg))) {
-        return false
-    }
-
-    return true
 }
 
 /** Human label for a filter key. */

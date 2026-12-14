@@ -193,7 +193,14 @@ export type Middleware = {
     handlerTsCode?: string,
 }
 
-export type FacetItem = { count: number, label: string, selected: boolean }
+export type FacetItem = {
+    count: number,
+    /** the value sent with a selection (and matched by the backend) */
+    label: string,
+    /** what the row shows when the value is not its own label (origins) */
+    display?: string,
+    selected: boolean
+}
 export type FacetCollection = {
     items: FacetItem[],
     toggled: boolean,

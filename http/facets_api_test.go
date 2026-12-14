@@ -305,3 +305,56 @@ func TestFacetSelectionNeedsNoBody(t *testing.T) {
 	assert.Equal(t, map[string]int{"error": 10, "info": 10}, countsOf(facets, "Level"))
 	assert.Equal(t, map[string]int{"api": 5, "web": 5}, countsOf(facets, "Service"))
 }
+
+// originFacetFixture builds a buffer whose records carry origins (two files
+// of one source) and a level facet, with the origins alternating.
+func originFacetFixture(t *testing.T, n int) *readApiFixture {
+	t.Helper()
+
+	f := facetFixture(t, 0)
+	for i := 0; i < n; i++ {
+		level := "info"
+		origin := &MessageOrigin{Source: "pm2", File: "/logs/out.log"}
+		if i%2 == 0 {
+			level = "error"
+			origin = &MessageOrigin{Source: "pm2", File: "/logs/err.log"}
+		}
+		line := fmt.Sprintf(`{"level":%q}`, level)
+		f.ch <- Message{
+			Id: fmt.Sprint(i), Content: line, JsonContent: []byte(line), IsJson: true,
+			Mtype: MessageTypeStdout, Ts: 1700000000000 + int64(i), Origin: origin,
+		}
+	}
+	waitForTotal(t, f.clients, uint64(n))
+	return f
+}
+
+// The origins are a facet: counted over the buffer, selectable, and
+// self-excluding like the layout facets.
+func TestOriginsAreAFacet(t *testing.T) {
+	f := originFacetFixture(t, 10)
+
+	_, whole := f.facetsOf(t, url.Values{})
+	assert.Equal(t, map[string]int{
+		"origin_source_pm2|out.log": 5,
+		"origin_source_pm2|err.log": 5,
+	}, countsOf(whole, "origins"), "the count is per file")
+
+	_, sel := f.facetsOf(t, url.Values{"facet": {"origins:origin_source_pm2|err.log"}})
+	assert.Equal(t, 5, sel.FacetRecords)
+
+	// the other groups narrow with the origin selection
+	assert.Equal(t, map[string]int{"error": 5}, countsOf(sel, "Level"))
+	// the origins group keeps its siblings
+	assert.Equal(t, map[string]int{
+		"origin_source_pm2|out.log": 5,
+		"origin_source_pm2|err.log": 5,
+	}, countsOf(sel, "origins"))
+
+	// the record reads and the histogram filter by it too
+	_, rec := f.records(t, "limit=100&facet=origins:origin_source_pm2|err.log")
+	require.Len(t, rec.Items, 5)
+
+	_, hist := f.histogram(t, "buckets=2&facet=origins:origin_source_pm2|err.log")
+	assert.Equal(t, 5, hist.Matched)
+}

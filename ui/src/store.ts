@@ -3,12 +3,11 @@ import { computed, ref, watch } from "vue";
 import { storageApp } from "./storage";
 import { FacetValues, Message, Row, TraceRow } from "./types";
 import { Layout } from "./config";
-import { useFilterStore } from "./stores/filter";
 import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN, ScanStatus, BufferStats } from "./data";
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
-import { countOrigins, rowMatchesFilters, ORIGIN_GROUP } from "./origins";
+import { formatGroupValue, ORIGIN_GROUP } from "./origins";
 import moment from "moment";
 
 export interface Notification {
@@ -515,7 +514,6 @@ export const useMainStore = defineStore("main", () => {
     }
 
     const resetAllFiltersAndFacets = () => {
-        useFilterStore().resetToggles()
         clearAllFacets()
     }
 
@@ -561,10 +559,6 @@ export const useMainStore = defineStore("main", () => {
 
     const searchbarValid = computed(() => breserQueryError.value)
 
-    /** Origins sidebar: what the loaded window is made of, counted live —
-     * native log sources first, then containers, files and ports. */
-    const originCounts = computed(() => countOrigins(rows.value))
-
     const displayRows = computed(() => {
         // a rejected query or a failed read shows the message, not a stale table
         if (viewError.value.length > 0 || breserQueryError.value.length > 0) {
@@ -583,15 +577,14 @@ export const useMainStore = defineStore("main", () => {
             })
         }
 
-        const filters = useFilterStore().enabledFilters
-
-        // Everything else (query, facet selection, ordering, paging) already
-        // happened in the process: this only narrows the window the user sees.
+        // Everything else (query, facet selection including the origins,
+        // ordering, paging) already happened in the process: only the
+        // correlation drill-down narrows the window further.
         const response = rows.value.filter((r) => {
             if (correlationFilter.value && correlationFilter.value != r.msg.correlation_id) {
                 return false;
             }
-            return rowMatchesFilters(r, filters)
+            return true
         })
 
         // the backend returns newest first; the layout decides how to present it
@@ -702,6 +695,9 @@ export const useMainStore = defineStore("main", () => {
                 toggled: previous[name] ? previous[name].toggled : true,
                 items: counts[name].map(entry => ({
                     label: entry.value,
+                    // the origins facet's values are machine labels: show them
+                    // formatted, keep the raw label for the selection
+                    display: name === ORIGIN_GROUP ? formatGroupValue(name, entry.value) : undefined,
                     count: entry.count,
                     selected: previous[name]?.items.find(item => item.label === entry.value)?.selected ?? false,
                 })),
@@ -1398,7 +1394,6 @@ export const useMainStore = defineStore("main", () => {
         rowsIds,
         clearRowIds,
         displayRows,
-        originCounts,
         page,
         histogram,
         histogramBuckets,

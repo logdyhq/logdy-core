@@ -1,9 +1,9 @@
 import { describe, it, expect } from "vitest"
 import {
-    countOrigins, formatGroupValue, formatOriginLabel,
-    originLabel, rowMatchesFilters, ORIGIN_GROUP,
+    formatGroupValue, formatOriginLabel,
+    originLabel, ORIGIN_GROUP,
 } from "./origins"
-import type { Message, Row } from "./types"
+import type { Message } from "./types"
 
 const msg = (origin?: Message["origin"]): Message => ({
     id: "m1",
@@ -13,15 +13,6 @@ const msg = (origin?: Message["origin"]): Message => ({
     is_json: false,
     ts: 1700000000000,
     origin,
-})
-
-const row = (origin?: Message["origin"], marks: Partial<Row> = {}): Row => ({
-    id: "m1",
-    msg: msg(origin),
-    cells: [],
-    fields: [],
-    facets: [],
-    ...marks,
 })
 
 describe("origin labels", () => {
@@ -52,49 +43,5 @@ describe("origin labels", () => {
         expect(formatGroupValue(ORIGIN_GROUP, "origin_source_nginx")).toBe("Source: nginx")
         expect(formatGroupValue("Level", "error")).toBe("error")
         expect(formatGroupValue(null, "origin_source_nginx")).toBe("origin_source_nginx")
-    })
-})
-
-describe("counts over the loaded window", () => {
-    const rows = [
-        row({ source: "pm2" }),
-        row({ source: "pm2" }),
-        row({ file: "/var/log/auth.log" }),
-        row({}),
-    ]
-
-    it("counts origins with N/A first and the rest alphabetically", () => {
-        expect(countOrigins(rows)).toEqual([
-            ["origin_na", 1],
-            ["origin_file_/var/log/auth.log", 1],
-            ["origin_source_pm2", 2],
-        ])
-    })
-
-})
-
-describe("browser-side row matching", () => {
-    it("keeps everything when nothing is enabled", () => {
-        expect(rowMatchesFilters(row({ source: "pm2" }), [])).toBe(true)
-    })
-
-    it("filters by origin source", () => {
-        const enabled = ["origin_source_pm2"]
-        expect(rowMatchesFilters(row({ source: "pm2" }), enabled)).toBe(true)
-        expect(rowMatchesFilters(row({ source: "mongodb" }), enabled)).toBe(false)
-    })
-
-    it("OR-s origins within the group", () => {
-        const enabled = ["origin_source_pm2", "origin_na"]
-        expect(rowMatchesFilters(row({ source: "pm2" }), enabled)).toBe(true)
-        expect(rowMatchesFilters(row({}), enabled)).toBe(true)
-        expect(rowMatchesFilters(row({ source: "mongodb" }), enabled)).toBe(false)
-    })
-
-    it("tells two files of one source apart", () => {
-        expect(rowMatchesFilters(row({ source: "pm2", file: "/logs/a.log" }), ["origin_source_pm2|a.log"]))
-            .toBe(true)
-        expect(rowMatchesFilters(row({ source: "pm2", file: "/logs/b.log" }), ["origin_source_pm2|a.log"]))
-            .toBe(false)
     })
 })

@@ -525,6 +525,9 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		scanned, matched := 0, 0
 		// counts by the arena's name id; merged into result.Facets at the end
 		var byName []map[string]int
+		// the origins facet is synthetic (the interned origin table, not the
+		// arena): counted per row under the same self-excluding rule
+		var origins map[string]int
 		sel := req.FacetMatch
 		want, exclusive := uint64(0), false
 		if req.SelfExclude && sel != nil {
@@ -551,7 +554,11 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 				if exclusive {
 					// which selected names the row matches; the counting below
 					// exempts each group from its own selection
-					hit = sel.arenaHitMask(&c.facets, row.FacetBase, row.FacetCount)
+					label := ""
+					if sel.wantsOrigin() {
+						label = c.originLabelOfRow(row)
+					}
+					hit = sel.arenaHitMask(&c.facets, row.FacetBase, row.FacetCount, label)
 				} else if sel != nil && !c.rowMatchesFacets(row, sel, epoch) {
 					c.tickScan("facets", false)
 					continue
@@ -565,6 +572,16 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 
 				if req.Facets == nil {
 					continue
+				}
+				originQual := want
+				if exclusive {
+					originQual = want &^ sel.originBitMask
+				}
+				if hit&originQual == originQual {
+					if origins == nil {
+						origins = map[string]int{}
+					}
+					origins[c.originLabelOfRow(row)]++
 				}
 				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
 					if exclusive {
@@ -599,6 +616,12 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 			c.mergeNameCounts(&result.Facets, byName)
 			c.ringMu.RUnlock()
 		}
+		if len(origins) > 0 {
+			if result.Facets == nil {
+				result.Facets = map[string]map[string]int{}
+			}
+			result.Facets[ORIGIN_GROUP] = origins
+		}
 
 		result.Scanned = scanned
 		result.FacetRecords = matched
@@ -611,6 +634,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 
 	scanned := 0
 	matched := 0
+	var origins map[string]int
 	sel := req.FacetMatch
 	want, exclusive := uint64(0), false
 	if req.SelfExclude && sel != nil {
@@ -627,8 +651,8 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		selected := true
 		if sel != nil {
 			if exclusive {
-				hit = sel.messageHitMask(facets)
-			} else if !sel.matchesMessage(facets) {
+				hit = sel.messageHitMask(facets, msg.Origin)
+			} else if !sel.matchesMessage(facets, msg.Origin) {
 				selected = false
 			}
 		}
@@ -649,6 +673,19 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		}
 		c.tickScan("facets", ok)
 
+		if queryOK && req.Facets != nil {
+			originQual := want
+			if exclusive {
+				originQual = want &^ sel.originBitMask
+			}
+			if hit&originQual == originQual {
+				if origins == nil {
+					origins = map[string]int{}
+				}
+				origins[originLabelOf(msg.Origin)]++
+			}
+		}
+
 		if !selected || !queryOK {
 			continue
 		}
@@ -659,6 +696,13 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 				result.Facets = addFacetCounts(result.Facets, facets)
 			}
 		}
+	}
+
+	if len(origins) > 0 {
+		if result.Facets == nil {
+			result.Facets = map[string]map[string]int{}
+		}
+		result.Facets[ORIGIN_GROUP] = origins
 	}
 
 	result.Scanned = scanned
@@ -691,7 +735,7 @@ func (c *ClientsStruct) applyReadFilter(result ReadWindowResult, candidates []mo
 		lastSeq = msg.Seq
 
 		matched := true
-		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg)) {
+		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg), msg.Origin) {
 			matched = false
 		}
 		if matched && req.Filter != nil {
@@ -808,7 +852,7 @@ func (c *ClientsStruct) applyTailFilter(result ReadWindowResult, candidates []mo
 
 		// the facet selection reads the indexed facets; only the query
 		// filter below pays for the body
-		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg)) {
+		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg), msg.Origin) {
 			continue
 		}
 

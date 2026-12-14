@@ -7,7 +7,6 @@ import { storageLayout } from "./storage"
 import Drawer from "./components/Drawer.vue"
 import SettingsDrawer from "./components/SettingsDrawer.vue"
 import FacetComponent from "./components/Facet.vue"
-import Filter from "./components/Filter.vue"
 import Modal from "./components/Modal.vue"
 import AuthPrompt from "./components/AuthPrompt.vue"
 import DemoBar from "./components/DemoBar.vue"
@@ -769,7 +768,6 @@ const changeDemoMode = (mode: "json" | "string") => {
               <button class="btn-sm" @click="store.facetSort = 'count'"
                 :disabled="store.facetSort === 'count'">Count</button>
             </div>
-            <Filter />
             <FacetComponent :facets="store.facets" :sort="store.facetSort" />
           </template>
         </div>

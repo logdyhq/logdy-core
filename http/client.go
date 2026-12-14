@@ -201,6 +201,10 @@ type ClientsStruct struct {
 	// it stays pointer-free (and arena-able).
 	origins  []*MessageOrigin
 	originId map[*MessageOrigin]uint32
+	// originLabels caches each interned origin's label: the origins facet
+	// counts per row and the label is a string build (one entry per origin,
+	// guarded by ringMu).
+	originLabels []string
 	// inline keeps the bodies (and non-numeric ids) of rows that carry them
 	// in memory instead of the content store, keyed by seq.
 	inline     map[uint64]*models.InlineBody
@@ -446,6 +450,7 @@ func (c *ClientsStruct) Reset() {
 	c.facets = facetRuns{}
 	c.origins = nil
 	c.originId = nil
+	c.originLabels = nil
 	c.inline = nil
 	c.epochBounds = nil
 	c.tsSorted = true
@@ -898,6 +903,30 @@ func (c *ClientsStruct) originID(origin *MessageOrigin) uint32 {
 }
 
 // originOf resolves an origin id back to its shared object.
+// originLabelOfRow resolves a buffered row's origin label from its interned
+// origin, caching the label per origin id. Callers hold ringMu.
+func (c *ClientsStruct) originLabelOfRow(row models.Row) string {
+	if row.OriginID == 0 {
+		return originLabelOf(nil)
+	}
+	idx := int(row.OriginID) - 1
+	if idx >= 0 && idx < len(c.originLabels) {
+		if label := c.originLabels[idx]; label != "" {
+			return label
+		}
+	}
+	label := originLabelOf(c.originOf(row.OriginID))
+	if idx >= len(c.originLabels) {
+		grown := make([]string, idx+1)
+		copy(grown, c.originLabels)
+		c.originLabels = grown
+	}
+	if idx >= 0 {
+		c.originLabels[idx] = label
+	}
+	return label
+}
+
 func (c *ClientsStruct) originOf(id uint32) *MessageOrigin {
 	if id == 0 || int(id) > len(c.origins) {
 		return nil

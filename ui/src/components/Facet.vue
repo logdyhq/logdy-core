@@ -2,6 +2,7 @@
 import { useMainStore } from '../store';
 import { computed } from 'vue';
 import { FacetCollection, FacetItem, FacetValues } from '../types';
+import { ORIGIN_GROUP } from '../origins';
 
 const props = defineProps<{
     facets: FacetValues,
@@ -45,18 +46,18 @@ const formatNumber = (num: number): string => {
             <span class="facet-title" @click="f.toggled = !f.toggled">
                 <span class="facet-toggle-vis" v-if="f.toggled">▼</span>
                 <span class="facet-toggle-vis" v-else>►</span>
-                {{ f.name }} ({{ Object.keys(f.items).length }})</span>
+                {{ f.name === ORIGIN_GROUP ? "Origins" : f.name }} ({{ Object.keys(f.items).length }})</span>
             <span class="facet-toggle" @click="toggleAll(f)">All</span>
         </div>
         <div v-if="f.toggled" class="facet-items">
             <div v-for="l in facetItemsSorted(f.items, props.sort).filter(f => f.selected)" class="facet-item"
                 @click="l.selected = !l.selected" :class="{ 'facet-selected': l.selected }">
-                <div class="facet-label" :title="l.label">{{ l.label }}</div>
+                <div class="facet-label" :title="l.display ?? l.label">{{ l.display ?? l.label }}</div>
                 <div class="facet-val" :title="l.count.toString()">{{ formatNumber(l.count) }}</div>
             </div>
             <div v-for="l in facetItemsSorted(f.items, props.sort).filter(f => !f.selected)" class="facet-item"
                 @click="l.selected = !l.selected" :class="{ 'facet-selected': l.selected }">
-                <div class="facet-label" :title="l.label">{{ l.label }}</div>
+                <div class="facet-label" :title="l.display ?? l.label">{{ l.display ?? l.label }}</div>
                 <div class="facet-val" :title="l.count.toString()">{{ formatNumber(l.count) }}</div>
             </div>
         </div>

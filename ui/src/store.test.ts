@@ -4,7 +4,6 @@ import { createPinia, setActivePinia } from "pinia"
 import { nextTick } from "vue"
 
 import { useMainStore } from "./store"
-import { useFilterStore } from "./stores/filter"
 import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage, DEFAULT_SCAN } from "./data"
 import type { Message } from "./types"
 
@@ -767,8 +766,8 @@ describe("resetting the zoom", () => {
     })
 })
 
-describe("browser-side filters and origins", () => {
-    const originPage = () => page({
+describe("row marks", () => {
+    const markedPage = () => page({
         items: [
             message(3, { origin: { port: "", file: "", api_source: "", source: "pm2", service: "api" } }),
             message(2, { origin: { port: "", file: "", api_source: "", source: "mongodb", service: "listener" } }),
@@ -776,34 +775,8 @@ describe("browser-side filters and origins", () => {
         ],
     })
 
-    it("counts the loaded window by origin", async () => {
-        const { source } = fakeSource(async () => originPage())
-        store.setDataSource(source)
-        await store.loadPage()
-
-        expect(store.originCounts).toEqual([
-            ["origin_port_8123", 1],
-            ["origin_source_mongodb", 1],
-            ["origin_source_pm2", 1],
-        ])
-    })
-
-    it("narrows the visible rows by origin, and starring is only a mark", async () => {
-        const { source } = fakeSource(async () => originPage())
-        store.setDataSource(source)
-        await store.loadPage()
-
-        useFilterStore().toggleFilter("origin_source_pm2")
-        expect(store.displayRows.map(r => r.msg.seq)).toEqual([3])
-
-        useFilterStore().toggleFilter("origin_source_pm2")
-        store.toggleRowMark(store.rows[0])
-        expect(store.rows[0].starred).toBe(true)
-        expect(store.displayRows).toHaveLength(3)
-    })
-
     it("keeps starred marks across page rebuilds", async () => {
-        const { source } = fakeSource(async () => originPage())
+        const { source } = fakeSource(async () => markedPage())
         store.setDataSource(source)
         await store.loadPage()
         store.toggleRowMark(store.rows[1])
@@ -842,7 +815,7 @@ describe("browser-side filters and origins", () => {
     })
 
     it("asks the chart to split by origins and never drops that grouping", async () => {
-        const { source } = fakeSource(async () => originPage())
+        const { source } = fakeSource(async () => markedPage())
         store.setDataSource(source)
         await store.loadPage()
 

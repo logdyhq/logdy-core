@@ -71,7 +71,8 @@ test.describe("toolbar", () => {
         await expect(page.locator(".filter-item:has(.facet-label:text-is('Read'))")).toHaveCount(0)
         await expect(page.locator(".filter-item:has(.facet-label:text-is('Unread'))")).toHaveCount(0)
         await expect(page.locator(".filter-item:has(.facet-label:text-is('Starred'))")).toHaveCount(0)
-        await expect(page.locator(".facet-title:text-is('Origins')")).toHaveCount(1)
+        // the origins are a facet now (in the facets sidebar, with a count)
+        await expect(page.locator(".facet-title", { hasText: "Origins" })).toHaveCount(1)
     })
 })
 

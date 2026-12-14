@@ -60,11 +60,10 @@ const (
 	ORIGIN_GROUP = "origins"
 )
 
-// originLabel is the one origin label a record counts under, mirroring the
+// originLabelOf is the one origin label a record counts under, mirroring the
 // UI's ui/src/origins.ts: a native log source first (nginx, pm2, …), then the
 // legacy axes (container, file, port), then N/A.
-func originLabel(msg models.Message) string {
-	o := msg.Origin
+func originLabelOf(o *models.MessageOrigin) string {
 	if o == nil {
 		return "origin_na"
 	}
@@ -87,6 +86,11 @@ func originLabel(msg models.Message) string {
 		return "origin_port_" + o.Port
 	}
 	return "origin_na"
+}
+
+// originLabel is originLabelOf for a message (the chart's grouping).
+func originLabel(msg models.Message) string {
+	return originLabelOf(msg.Origin)
 }
 
 // HistogramGroup is one facet value's share of the chart: a count per bucket.

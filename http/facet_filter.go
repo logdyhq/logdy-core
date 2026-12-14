@@ -45,6 +45,10 @@ func parseFacetSelection(raw []string) map[string]map[string]bool {
 // arena's name ids: the per-row check compares ids and reads the values —
 // no map iteration and no string compare per record (a facet count paid a
 // map iterator init per row).
+//
+// The reserved origins facet (ORIGIN_GROUP) is synthetic: its values are the
+// records' origin labels, which live in the interned origin table, not in the
+// arena. A selected origin name is flagged and checked against that label.
 type facetSelector struct {
 	names  []facetSelectorName
 	byName map[string]map[string]bool
@@ -52,14 +56,21 @@ type facetSelector struct {
 	// (the self-excluding facet count works per group)
 	idBits   map[uint16]uint64
 	nameBits map[string]uint64
+	// originBitMask is the bit of the origins name, or 0 when it is not
+	// selected.
+	originBitMask uint64
 }
 
 type facetSelectorName struct {
 	name   string
 	id     uint16
 	known  bool
+	origin bool
 	values map[string]bool
 }
+
+// wantsOrigin reports whether the selection includes the origins facet.
+func (s *facetSelector) wantsOrigin() bool { return s != nil && s.originBitMask != 0 }
 
 // compileFacetMatch resolves the selection's names to the arena's ids.
 func (c *ClientsStruct) compileFacetMatch(selection map[string]map[string]bool) *facetSelector {
@@ -76,8 +87,14 @@ func (c *ClientsStruct) compileFacetMatch(selection map[string]map[string]bool) 
 
 	c.ringMu.RLock()
 	for name, values := range selection {
-		id, ok := c.facets.nameIds[name]
 		bit := uint64(1) << uint(len(sel.names))
+		if name == ORIGIN_GROUP {
+			sel.names = append(sel.names, facetSelectorName{name: name, origin: true, values: values})
+			sel.originBitMask = bit
+			sel.nameBits[name] = bit
+			continue
+		}
+		id, ok := c.facets.nameIds[name]
 		sel.names = append(sel.names, facetSelectorName{name: name, id: id, known: ok, values: values})
 		if ok {
 			sel.idBits[id] = bit
@@ -99,9 +116,10 @@ func (s *facetSelector) exclusiveMask() (uint64, bool) {
 }
 
 // arenaHitMask reports which selected names a row matches, by the arena's
-// name ids and values — no message, no body.
-func (s *facetSelector) arenaHitMask(a *facetRuns, base uint32, count uint16) uint64 {
-	if s == nil || count == 0 {
+// name ids and values — no message, no body. originLabel is the row's origin
+// label, used for the synthetic origins name.
+func (s *facetSelector) arenaHitMask(a *facetRuns, base uint32, count uint16, originLabel string) uint64 {
+	if s == nil {
 		return 0
 	}
 
@@ -114,7 +132,13 @@ func (s *facetSelector) arenaHitMask(a *facetRuns, base uint32, count uint16) ui
 	hit := uint64(0)
 	for j := range s.names {
 		n := &s.names[j]
-		if !n.known {
+		if n.origin {
+			if n.values[originLabel] {
+				hit |= 1 << uint(j)
+			}
+			continue
+		}
+		if !n.known || count == 0 {
 			continue
 		}
 		for i := start; i < end; i++ {
@@ -129,7 +153,19 @@ func (s *facetSelector) arenaHitMask(a *facetRuns, base uint32, count uint16) ui
 }
 
 // messageHitMask reports which selected names a message's facets match.
-func (s *facetSelector) messageHitMask(facets []models.Facet) uint64 {
+func (s *facetSelector) messageHitMask(facets []models.Facet, origin *models.MessageOrigin) uint64 {
+	if s == nil {
+		return 0
+	}
+	label := ""
+	if s.wantsOrigin() {
+		label = originLabelOf(origin)
+	}
+	return s.messageHitMaskLabel(facets, label)
+}
+
+// messageHitMaskLabel is messageHitMask with the origin label resolved.
+func (s *facetSelector) messageHitMaskLabel(facets []models.Facet, originLabel string) uint64 {
 	if s == nil {
 		return 0
 	}
@@ -137,6 +173,12 @@ func (s *facetSelector) messageHitMask(facets []models.Facet) uint64 {
 	hit := uint64(0)
 	for j := range s.names {
 		n := &s.names[j]
+		if n.origin {
+			if n.values[originLabel] {
+				hit |= 1 << uint(j)
+			}
+			continue
+		}
 		for _, facet := range facets {
 			if facet.Name == n.name && n.values[facet.Value] {
 				hit |= 1 << uint(j)
@@ -149,12 +191,9 @@ func (s *facetSelector) messageHitMask(facets []models.Facet) uint64 {
 
 // matchesArena reports whether a row's facet run carries the selected values
 // (AND across names, OR within one).
-func (s *facetSelector) matchesArena(a *facetRuns, base uint32, count uint16) bool {
+func (s *facetSelector) matchesArena(a *facetRuns, base uint32, count uint16, originLabel string) bool {
 	if s == nil || len(s.names) == 0 {
 		return true
-	}
-	if count == 0 {
-		return false
 	}
 
 	start := int(base)
@@ -163,60 +202,72 @@ func (s *facetSelector) matchesArena(a *facetRuns, base uint32, count uint16) bo
 		end = len(a.slab)
 	}
 
-	if len(s.names) == 1 {
-		n := &s.names[0]
+	hit := uint64(0)
+	for j := range s.names {
+		n := &s.names[j]
+		if n.origin {
+			if n.values[originLabel] {
+				hit |= 1 << uint(j)
+			}
+			continue
+		}
 		if !n.known {
-			return false
+			continue
 		}
 		for i := start; i < end; i++ {
 			rec := a.slab[i]
 			if rec.NameID == n.id && n.values[rec.Value] {
-				return true
+				hit |= 1 << uint(j)
+				break
 			}
 		}
-		return false
 	}
 
-	if len(s.names) <= 64 {
-		var hit uint64
-		for i := start; i < end; i++ {
-			rec := a.slab[i]
-			for j := range s.names {
-				n := &s.names[j]
-				if n.known && n.id == rec.NameID && n.values[rec.Value] {
-					hit |= 1 << uint(j)
-				}
-			}
-		}
-		want := uint64(1)<<uint(len(s.names)) - 1
+	want := uint64(1)<<uint(len(s.names)) - 1
+	if len(s.names) > 63 {
 		return hit == want
 	}
+	return hit == want
+}
 
-	// more than 64 selected names: the general path
-	hit := make([]bool, len(s.names))
-	for i := start; i < end; i++ {
-		rec := a.slab[i]
-		for j := range s.names {
-			n := &s.names[j]
-			if n.known && n.id == rec.NameID && n.values[rec.Value] {
-				hit[j] = true
+// matchesMessage is the message path: the facets already carry their names,
+// the origin label comes from the message's origin.
+func (s *facetSelector) matchesMessage(facets []models.Facet, origin *models.MessageOrigin) bool {
+	if s == nil {
+		return true
+	}
+	label := ""
+	if s.wantsOrigin() {
+		label = originLabelOf(origin)
+	}
+	return s.matchesMessageLabel(facets, label)
+}
+
+// matchesMessageLabel is matchesMessage with the origin label resolved:
+// row-held messages use it directly.
+func (s *facetSelector) matchesMessageLabel(facets []models.Facet, originLabel string) bool {
+	if s == nil {
+		return true
+	}
+	for name, values := range s.byName {
+		if name == ORIGIN_GROUP {
+			if !values[originLabel] {
+				return false
+			}
+			continue
+		}
+		matched := false
+		for _, facet := range facets {
+			if facet.Name == name && values[facet.Value] {
+				matched = true
+				break
 			}
 		}
-	}
-	for _, h := range hit {
-		if !h {
+		if !matched {
 			return false
 		}
 	}
 	return true
-}
-
-// matchesMessage is the message path: the facets already carry their names.
-func (s *facetSelector) matchesMessage(facets []models.Facet) bool {
-	if s == nil {
-		return true
-	}
-	return messageMatchesFacets(facets, s.byName)
 }
 
 // rowMatchesFacets reports whether a buffered row carries the selected facet
@@ -228,15 +279,20 @@ func (c *ClientsStruct) rowMatchesFacets(row models.Row, sel *facetSelector, epo
 		return true
 	}
 
+	originLabel := ""
+	if sel.wantsOrigin() {
+		originLabel = c.originLabelOfRow(row)
+	}
+
 	if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
-		return sel.matchesArena(&c.facets, row.FacetBase, row.FacetCount)
+		return sel.matchesArena(&c.facets, row.FacetBase, row.FacetCount, originLabel)
 	}
 
 	if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
-		return sel.matchesMessage(facets)
+		return sel.matchesMessageLabel(facets, originLabel)
 	}
 
-	return sel.matchesMessage(c.FacetsFor(c.rowMessage(row)))
+	return sel.matchesMessageLabel(c.FacetsFor(c.rowMessage(row)), originLabel)
 }
 
 // messageMatchesFacets reports whether a record carries at least one selected
