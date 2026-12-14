@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"github.com/logdyhq/logdy-core/contentstore"
 	"io"
 	"os"
 	"strings"
@@ -122,6 +123,9 @@ func startServiceMode(cmd *cobra.Command, out io.Writer) error {
 	}
 
 	mgr := sourcesNewManager(http.Ch, reg)
+	// rows of plain tailed files reference their bytes in place; the store
+	// only holds copies of what the pipeline rewrote (ANSI, parsed content)
+	mgr.Sources = contentstore.DefaultSources
 
 	detections := mgr.Detect()
 	printDetectionReport(out, detections, reg)

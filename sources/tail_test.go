@@ -1,6 +1,8 @@
 package sources
 
 import (
+	"github.com/logdyhq/logdy-core/contentstore"
+	"github.com/logdyhq/logdy-core/models"
 	"context"
 	"fmt"
 	"os"
@@ -11,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,6 +25,7 @@ const tailTestPoll = 10 * time.Millisecond
 type tailCapture struct {
 	path string
 	line string
+	ref  models.ContentRef
 }
 
 // tailRecorder collects emit() calls. emit is called from the tailer's single
@@ -31,10 +35,10 @@ type tailRecorder struct {
 	got []tailCapture
 }
 
-func (r *tailRecorder) emit(line, path string) {
+func (r *tailRecorder) emit(line, path string, ref models.ContentRef) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.got = append(r.got, tailCapture{path: path, line: line})
+	r.got = append(r.got, tailCapture{path: path, line: line, ref: ref})
 }
 
 func (r *tailRecorder) records() []tailCapture {
@@ -45,7 +49,7 @@ func (r *tailRecorder) records() []tailCapture {
 
 // startTailer runs TailFiles in the background and registers cleanup that
 // cancels it and asserts it returned nil.
-func startTailer(t *testing.T, paths []string, opts TailOptions, emit func(line, path string)) {
+func startTailer(t *testing.T, paths []string, opts TailOptions, emit func(line, path string, ref models.ContentRef)) {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -417,4 +421,48 @@ func TestTailFilesDefaultPollInterval(t *testing.T) {
 	startTailer(t, []string{path}, TailOptions{FullRead: true}, rec.emit)
 
 	tailExpect(t, rec, []tailCapture{{path: path, line: "fast"}})
+}
+
+// With a pin registry, every emitted line carries the byte region it came
+// from, so the buffer can read the body in place.
+func TestTailEmitsSourceRefs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	require.NoError(t, os.WriteFile(path, []byte("first line\nsecond line\r\nthird\n"), 0644))
+
+	pins := contentstore.NewSources()
+	defer pins.Close()
+
+	rec := &tailRecorder{}
+	startTailer(t, []string{path}, TailOptions{Poll: tailTestPoll, FullRead: true, Pins: pins}, rec.emit)
+
+	// the second line's \r before the newline is trimmed from the body and
+	// from the referenced region
+	tailExpect(t, rec, []tailCapture{
+		{path: path, line: "first line", ref: models.ContentRef{Seg: -1, Off: 0, Len: 10}},
+		{path: path, line: "second line", ref: models.ContentRef{Seg: -1, Off: 11, Len: 11}},
+		{path: path, line: "third", ref: models.ContentRef{Seg: -1, Off: 24, Len: 5}},
+	})
+
+	records := rec.records()
+	require.Len(t, records, 3)
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+
+	expect := []struct {
+		line string
+		off  int64
+	}{
+		{"first line", 0},
+		{"second line", 11}, // the \r before the newline is not part of the body
+		{"third", 24},
+	}
+	for i, e := range expect {
+		assert.Equal(t, e.line, records[i].line)
+		ref := records[i].ref
+		require.Less(t, ref.Seg, int32(0), "a pinned line carries its source ref")
+		assert.Equal(t, e.off, ref.Off, "line %d offset", i)
+		assert.Equal(t, e.line, string(raw[ref.Off:ref.Off+int64(ref.Len)]), "the ref reads the line back")
+	}
 }

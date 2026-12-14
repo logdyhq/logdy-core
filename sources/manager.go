@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/logdyhq/logdy-core/contentstore"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,6 +58,10 @@ type Manager struct {
 	// before (and after) anything is loaded.
 	fieldsMu sync.Mutex
 	fields   map[string]*fieldIndex
+
+	// Sources, when set, pins the tailed files so rows reference their bytes
+	// in place instead of a copy in the body store.
+	Sources *contentstore.Sources
 }
 
 // run is one attached source: its cancellation, the paths it follows, the
@@ -526,8 +531,11 @@ func (r *run) info() AttachmentInfo {
 // entries carry unit/priority metadata outside the message text). Parsing,
 // labelling and producing stay in one place.
 type lineEvent struct {
-	raw    string
-	path   string
+	raw  string
+	path string
+	// srcRef is the line's byte region in its pinned source file; the zero
+	// ref means the body gets a copy in the store.
+	srcRef models.ContentRef
 	ts     time.Time
 	tsOK   bool
 	fields map[string]string
@@ -611,12 +619,21 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 
 	r.lines.Add(1)
 	r.noteIngested(ev.path)
-	modes.ProduceMessageParsedLine(m.ch, content, LogType(labs.Level), origin, ts)
+	srcRef := models.ContentRef{}
+	if ev.srcRef.Seg != 0 && parsed.Content == "" && (modes.DisableANSICodeStripping || !strings.ContainsRune(ev.raw, 0x1b)) {
+		// the line is exactly its source bytes: read it in place
+		srcRef = ev.srcRef
+	} else if ev.srcRef.Seg != 0 {
+		// not referenced (the pipeline rewrote the line): the emitted
+		// reference goes back now — the body copy covers it
+		m.Sources.Release(uint32(-int(ev.srcRef.Seg)))
+	}
+	modes.ProduceMessageParsedLine(m.ch, content, LogType(labs.Level), origin, ts, srcRef)
 }
 
 // tailLoop follows the source's files with the hardened tailer.
 func (r *run) tailLoop(ctx context.Context, m *Manager) {
-	opts := TailOptions{FullRead: r.fullRead, NoFollow: !r.follow}
+	opts := TailOptions{FullRead: r.fullRead, NoFollow: !r.follow, Pins: m.Sources}
 	// the ingestion log: report each file as its initial read drains
 	reporter := time.NewTicker(500 * time.Millisecond)
 	go func() {
@@ -631,8 +648,8 @@ func (r *run) tailLoop(ctx context.Context, m *Manager) {
 		}
 	}()
 
-	err := TailFiles(ctx, r.paths, opts, func(line, path string) {
-		r.handleLine(m, lineEvent{raw: line, path: path})
+	err := TailFiles(ctx, r.paths, opts, func(line, path string, ref models.ContentRef) {
+		r.handleLine(m, lineEvent{raw: line, path: path, srcRef: ref})
 	})
 	if !r.follow {
 		r.done.Store(true)

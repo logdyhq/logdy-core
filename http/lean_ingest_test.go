@@ -3,9 +3,12 @@ package http
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/logdyhq/logdy-core/sources"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -180,4 +183,55 @@ func TestOriginsAreShared(t *testing.T) {
 		seen[row.OriginID] = true
 	}
 	assert.LessOrEqual(t, len(seen), 2, "one shared origin id for identical origins")
+}
+
+// A plain tailed file is referenced in place: the buffered rows point at
+// their byte region in the pinned source and the body store stays empty.
+func TestTailLoadReferencesSourceInPlace(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "app.log")
+	body := `{"timestamp":"2026-12-08T22:19:37.651Z","level":"debug","message":"find","context":{"operationName":"insertMany"}}` + "\n" +
+		`{"timestamp":"2026-12-08T22:19:38.000Z","level":"info","message":"updateOne"}` + "\n"
+	require.NoError(t, os.WriteFile(file, []byte(body), 0644))
+
+	store, err := contentstore.Open(t.TempDir(), 1<<25, 0)
+	require.NoError(t, err)
+	defer store.Close()
+
+	ch := make(chan Message, 32)
+	clients := NewClientsWithBufferShare(ch, 1000, 0, 0.5)
+	clients.SetContentStore(store)
+
+	d, err := sources.ParseDescriptor([]byte(`source: custom
+detect: [{dir: ` + dir + `}]
+read:
+  type: tail
+  full_read: true
+  paths: ["` + file + `"]
+parse: {type: json}
+`))
+	require.NoError(t, err)
+	reg := &sources.Registry{}
+	reg.Register(d)
+	mgr := sources.NewManager(ch, reg)
+	mgr.Sources = contentstore.DefaultSources
+	defer mgr.Close()
+
+	_, err = mgr.AttachItems("custom", []string{file}, false)
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool { return clients.Window().Count == 2 }, 5*time.Second, 10*time.Millisecond)
+
+	clients.ringMu.RLock()
+	rows := clients.ring.Slice(0, clients.ring.Len())
+	clients.ringMu.RUnlock()
+	require.Len(t, rows, 2)
+
+	for i, row := range rows {
+		assert.Less(t, row.Ref.Seg, int32(0), "row %d references its source file", i)
+		m := clients.materialize(clients.rowMessage(row))
+		assert.True(t, strings.HasPrefix(m.Content, `{"timestamp":`), "row %d reads its full line back, got %q", i, m.Content)
+	}
+
+	assert.Zero(t, store.Spilled(), "the body store holds no copy of the tailed lines")
 }

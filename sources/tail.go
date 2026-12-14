@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"github.com/logdyhq/logdy-core/contentstore"
+	"github.com/logdyhq/logdy-core/models"
 	"io"
 	"os"
 	"path/filepath"
@@ -27,6 +29,10 @@ type TailOptions struct {
 	// NoFollow reads what the files already hold and returns instead of
 	// following them: a snapshot load ("load" without "and tail").
 	NoFollow bool
+	// Pins, when set, pins the open files: emitted lines then carry the
+	// (source id, offset, length) of their bytes, so the buffer can read the
+	// body in place instead of a copy in the store.
+	Pins *contentstore.Sources
 }
 
 const (
@@ -55,7 +61,14 @@ type tailFile struct {
 	// the size back above offset.
 	lastSize int64
 	partial  []byte // bytes seen after the last '\n'
-	buf      []byte // scratch buffer for reads
+	// partialStart is the file offset of partial[0]: emitted lines carry it
+	// as their source reference.
+	partialStart int64
+	// pins/srcID: the pinned source and its id (0 = not pinned; the body
+	// keeps a copy in the store instead).
+	pins  *contentstore.Sources
+	srcID uint32
+	buf   []byte // scratch buffer for reads
 
 	stale         bool // the path no longer refers to f's inode (rotated out or gone)
 	quiet         int  // consecutive stale ticks that produced no new bytes
@@ -68,7 +81,7 @@ type tailer struct {
 	paths []string
 	opts  TailOptions
 	poll  time.Duration
-	emit  func(line, path string)
+	emit  func(line, path string, ref models.ContentRef)
 
 	files map[string]*tailFile
 	// openErrs remembers the last logged open error per path so that files
@@ -109,7 +122,7 @@ type tailer struct {
 // read, ...) are logged through utils.Logger and never stop the tailer; the
 // function itself returns nil once ctx is cancelled and all file descriptors
 // are closed.
-func TailFiles(ctx context.Context, paths []string, opts TailOptions, emit func(line, path string)) error {
+func TailFiles(ctx context.Context, paths []string, opts TailOptions, emit func(line, path string, ref models.ContentRef)) error {
 	if emit == nil {
 		return fmt.Errorf("sources: TailFiles requires a non-nil emit callback")
 	}
@@ -259,9 +272,11 @@ func (t *tailer) processFile(st *tailFile) bool {
 	st.offset = 0
 	st.lastSize = info.Size()
 	st.partial = nil
+	st.partialStart = 0
 	st.stale = false
 	st.quiet = 0
 	st.readErrLogged = false
+	st.pin()
 
 	// The new inode's content is new: read it right away instead of waiting
 	// for the next tick.
@@ -313,8 +328,19 @@ func (t *tailer) checkPath(st *tailFile) {
 					"error": err.Error(),
 				}).Error("Tail: seeking to start after truncation failed")
 			}
+			// the bytes at the old offsets changed meaning: rows that
+			// reference them would read stale data, so those pins go dead
+			if st.pins != nil {
+				st.pins.Invalidate(st.path)
+				if st.srcID != 0 {
+					st.pins.ReleaseReader(st.srcID)
+					st.srcID = 0
+				}
+				st.pin()
+			}
 			st.offset = 0
 			st.partial = nil
+			st.partialStart = 0
 		}
 		st.lastSize = info.Size()
 		return
@@ -372,8 +398,10 @@ func (t *tailer) track(path string, initial bool) {
 		f:        f,
 		info:     info,
 		lastSize: info.Size(),
+		pins:     t.opts.Pins,
 		buf:      make([]byte, readBufSize),
 	}
+	st.pin()
 
 	if initial && !t.opts.FullRead {
 		// The file already existed when the tailer started: follow it from EOF,
@@ -454,7 +482,7 @@ func (st *tailFile) markStale() {
 
 // readAvail drains everything the descriptor has right now and emits the
 // complete lines among it. It reports whether any new bytes were consumed.
-func (st *tailFile) readAvail(emit func(line, path string)) bool {
+func (st *tailFile) readAvail(emit func(line, path string, ref models.ContentRef)) bool {
 	if st.f == nil {
 		return false
 	}
@@ -465,6 +493,10 @@ func (st *tailFile) readAvail(emit func(line, path string)) bool {
 		if n > 0 {
 			readAny = true
 			st.offset += int64(n)
+			if len(st.partial) == 0 {
+				// the pending buffer starts at the bytes just read
+				st.partialStart = st.offset - int64(n)
+			}
 			st.partial = append(st.partial, st.buf[:n]...)
 			st.flushLines(emit)
 		}
@@ -489,16 +521,41 @@ func (st *tailFile) readAvail(emit func(line, path string)) bool {
 // flushLines emits every complete line in the partial buffer: everything up to
 // the next '\n', with a trailing "\r\n" or "\n" stripped. What follows the last
 // '\n' stays buffered until the rest of the line arrives.
-func (st *tailFile) flushLines(emit func(line, path string)) {
+func (st *tailFile) flushLines(emit func(line, path string, ref models.ContentRef)) {
 	for {
 		i := bytes.IndexByte(st.partial, '\n')
 		if i < 0 {
 			return
 		}
+		lineStart := st.partialStart
 		line := st.partial[:i]
 		st.partial = st.partial[i+1:]
+		st.partialStart += int64(i + 1)
 		line = bytes.TrimSuffix(line, []byte("\r"))
-		emit(string(line), st.path)
+		emit(string(line), st.path, st.sourceRef(lineStart, len(line)))
+	}
+}
+
+// sourceRef is the file region of one emitted line, or the zero ref when the
+// file is not pinned (the body store keeps a copy instead).
+func (st *tailFile) sourceRef(off int64, length int) models.ContentRef {
+	if st.srcID == 0 {
+		return models.ContentRef{}
+	}
+	// every emitted line carries its own reference: it must survive the
+	// tailer's reader closing the file before the row is even buffered
+	st.pins.Acquire(st.srcID)
+	return models.ContentRef{Seg: -int32(st.srcID), Off: off, Len: int32(length)}
+}
+
+// pin registers the open file with the source registry; a failed pin just
+// means this file's bodies go to the body store.
+func (st *tailFile) pin() {
+	if st.pins == nil || st.f == nil {
+		return
+	}
+	if id, ok := st.pins.Pin(st.path, st.info); ok {
+		st.srcID = id
 	}
 }
 
@@ -506,6 +563,13 @@ func (st *tailFile) flushLines(emit func(line, path string)) {
 func (st *tailFile) close() {
 	if st.f == nil {
 		return
+	}
+	// the reader's reference goes; buffered rows keep theirs until eviction
+	if st.srcID != 0 {
+		if st.pins != nil {
+			st.pins.ReleaseReader(st.srcID)
+		}
+		st.srcID = 0
 	}
 	if err := st.f.Close(); err != nil {
 		utils.Logger.WithFields(logrus.Fields{

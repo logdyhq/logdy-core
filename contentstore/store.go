@@ -214,6 +214,10 @@ func (s *Store) flushLocked() error {
 }
 
 func (s *Store) getLocked(ref Ref) ([]byte, error) {
+	if ref.Seg <= 0 {
+		// negative segments are source-file pins: they never live in the store
+		return nil, ErrDropped
+	}
 	if err := s.flushLocked(); err != nil {
 		return nil, err
 	}

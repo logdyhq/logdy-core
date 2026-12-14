@@ -54,22 +54,22 @@ func ProduceMessageStringTimestamped(ch chan models.Message, line string, mt mod
 		ts = fromLine
 	}
 
-	produceLine(ch, line, mt, mo, ts)
+	produceLine(ch, line, mt, mo, ts, models.ContentRef{})
 }
 
 // ProduceMessageParsedLine produces a line the sources pipeline already
 // parsed: the timestamp is the parsed one (no second JSON decode of the
 // whole line) and the per-line debug entry is skipped. That re-decode was
 // ~2.5KB of garbage per line — a parsed line should not be parsed twice.
-func ProduceMessageParsedLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time) {
+func ProduceMessageParsedLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef) {
 	if !DisableANSICodeStripping {
 		line = utils.StripAnsi(line)
 	}
 
-	produceLine(ch, line, mt, mo, ts)
+	produceLine(ch, line, mt, mo, ts, ref)
 }
 
-func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time) {
+func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef) {
 	validJson := fastjson.Validate(line)
 	var cs json.RawMessage
 	if validJson == nil {
@@ -103,6 +103,7 @@ func produceLine(ch chan models.Message, line string, mt models.LogType, mo *mod
 	}
 
 	ch <- models.Message{
+		ContentRef:  ref,
 		Id:          strconv.FormatInt(time.Now().UnixMicro(), 10),
 		Mtype:       mt,
 		Content:     line,

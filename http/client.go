@@ -351,6 +351,10 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		if row.InlineLen > 0 {
 			delete(cls.inline, row.Seq)
 		}
+		if row.Ref.Seg < 0 {
+			// the last reference on a pinned source file closes its descriptor
+			contentstore.DefaultSources.Release(uint32(-int(row.Ref.Seg)))
+		}
 	})
 	cls.maxAgeMs = maxSourceAge.Milliseconds()
 
@@ -382,8 +386,15 @@ func (c *ClientsStruct) SetContentStore(store *contentstore.Store) {
 // ask for it at their boundary (a page, a filter check, an export line)
 // instead of the buffer holding every body resident.
 func (c *ClientsStruct) materialize(m Message) Message {
-	if m.Content == "" && c.content != nil && m.HasRef() {
-		if body, err := c.content.Get(m.ContentRef); err == nil {
+	if m.Content == "" && m.HasRef() {
+		var body []byte
+		var err error
+		if m.ContentRef.Seg < 0 {
+			body, err = contentstore.DefaultSources.Get(uint32(-int(m.ContentRef.Seg)), m.ContentRef.Off, m.ContentRef.Len)
+		} else if c.content != nil {
+			body, err = c.content.Get(m.ContentRef)
+		}
+		if err == nil {
 			m.Content = string(body)
 		}
 	}
@@ -1117,7 +1128,11 @@ func (c *ClientsStruct) Start() {
 		msg.Dedup()
 		msg.Origin = shareOrigin(msg.Origin)
 		if c.content != nil {
-			if ref, err := c.content.Put([]byte(msg.Content)); err == nil {
+			if msg.ContentRef.Seg < 0 {
+				// the sources pipeline referenced the source file: the bytes
+				// are read in place, no copy in the store
+				msg.Content = ""
+			} else if ref, err := c.content.Put([]byte(msg.Content)); err == nil {
 				msg.ContentRef = ref
 				msg.Content = ""
 			}
