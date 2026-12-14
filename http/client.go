@@ -679,7 +679,6 @@ func (c *ClientsStruct) facetCacheCeiling() int {
 // handlers, so records indexed by an older compilation are recomputed here
 // instead of reporting facets that no longer match the layout.
 func (c *ClientsStruct) FacetsFor(msg Message) []models.Facet {
-	msg = c.materialize(msg)
 	set := c.currentSet()
 	if set == nil {
 		// no layout attached: whatever the ingest indexed stands
@@ -698,6 +697,11 @@ func (c *ClientsStruct) FacetsFor(msg Message) []models.Facet {
 		return entry.facets
 	}
 	c.facetCacheMu.Unlock()
+
+	// the body is needed to re-evaluate the facets, not to look them up:
+	// materialising before the memo would have cost a pinned-file read per
+	// stale row on every facet count
+	msg = c.materialize(msg)
 
 	facets, err := set.EvaluateFacets(msg)
 	if err != nil {
