@@ -75,6 +75,12 @@ type Set struct {
 	// hasJS reports whether any handler needs the JS runtime; a fully
 	// declarative set skips building line objects entirely.
 	hasJS bool
+	// parser is the layout's per-line plain-text parser (nil when the
+	// layout has none); tsExtract is the timestamp column used to stamp the
+	// rows a parser produces.
+	parser    goja.Callable
+	hasParser bool
+	tsExtract *extractSpec
 
 	// faceted counts the columns that produce facets. Without any, a buffer has
 	// nothing to index and paying for a JS call per record would be waste.
@@ -82,6 +88,52 @@ type Set struct {
 }
 
 var setEpoch atomic.Uint64
+
+// HasParser reports whether the layout has a per-line plain-text parser.
+func (s *Set) HasParser() bool { return s != nil && s.hasParser }
+
+// ParseLine runs the layout's per-line parser on one plain-text line. It
+// returns the fields as JSON and, when the layout has a timestamp column,
+// the timestamp the parsed fields carry in milliseconds (0 = unresolved).
+func (s *Set) ParseLine(line string) ([]byte, int64) {
+	if s == nil || !s.hasParser || s.parser == nil {
+		return nil, 0
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	timer := time.AfterFunc(s.timeout, func() {
+		s.vm.Interrupt("line parser timed out")
+	})
+	defer func() {
+		timer.Stop()
+		s.vm.ClearInterrupt()
+	}()
+
+	result, err := s.parser(goja.Undefined(), s.vm.ToValue(line))
+	if err != nil || goja.IsUndefined(result) || goja.IsNull(result) {
+		return nil, 0
+	}
+	object, ok := result.Export().(map[string]any)
+	if !ok || len(object) == 0 {
+		return nil, 0
+	}
+	payload, err := json.Marshal(object)
+	if err != nil {
+		return nil, 0
+	}
+
+	var tsMillis int64
+	if s.tsExtract != nil {
+		if value, found := walkSegments(object, s.tsExtract.segments); found {
+			if parsed, err := s.tsExtract.parseTime(value); err == nil {
+				tsMillis = parsed.UnixMilli()
+			}
+		}
+	}
+	return payload, tsMillis
+}
 
 // Epoch identifies the compilation of this layout. Two Sets compiled from the
 // same document are still different epochs: handlers are re-created, so cached
@@ -100,6 +152,12 @@ type layout struct {
 			HandlerTsCode string `json:"handlerTsCode"`
 		} `json:"middlewares"`
 	} `json:"settings"`
+	// Parser is the optional per-line parser: a JS function that turns one
+	// plain-text line into an object of fields, which the declarative columns
+	// and facets then read like any JSON record.
+	Parser struct {
+		TsCode string `json:"tsCode"`
+	} `json:"parser"`
 	Columns []struct {
 		ID   string `json:"id"`
 		Name string `json:"name"`
@@ -134,6 +192,20 @@ func Compile(layoutJSON []byte) (*Set, error) {
 		epoch:   setEpoch.Add(1),
 	}
 
+	if strings.TrimSpace(parsed.Parser.TsCode) != "" {
+		value, err := set.vm.RunString("(" + parsed.Parser.TsCode + ")")
+		if err != nil {
+			return nil, fmt.Errorf("parser: %w", err)
+		}
+		fn, ok := goja.AssertFunction(value)
+		if !ok {
+			return nil, fmt.Errorf("parser: the code must be a function (line) => ({...})")
+		}
+		set.parser = fn
+		set.hasParser = true
+		set.hasJS = true
+	}
+
 	for _, col := range parsed.Columns {
 		id := col.ID
 		if id == "" {
@@ -150,6 +222,9 @@ func Compile(layoutJSON []byte) (*Set, error) {
 				set.faceted++
 			}
 			set.columns = append(set.columns, Column{ID: id, Name: col.Name})
+			if col.Type == "timestamp" && set.tsExtract == nil {
+				set.tsExtract = extract
+			}
 			set.handlers = append(set.handlers, handler{
 				column:  Column{ID: id, Name: col.Name},
 				faceted: col.Faceted,

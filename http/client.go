@@ -1127,6 +1127,21 @@ func (c *ClientsStruct) Start() {
 		// not consume a number, which keeps the retained seq range contiguous.
 		msg.Seq = c.seq.Add(1)
 
+		// A layout-level per-line parser turns a plain-text line into the
+		// fields the columns and facets read — before anything reads the
+		// payload.
+		if msg.Content != "" && !msg.IsJson {
+			if set := c.currentSet(); set != nil && set.HasParser() {
+				if payload, tsMillis := set.ParseLine(msg.Content); payload != nil {
+					msg.JsonContent = payload
+					msg.IsJson = true
+					if tsMillis > 0 {
+						msg.Ts = tsMillis
+					}
+				}
+			}
+		}
+
 		// Facets are indexed once, on the way in. A query then counts them over
 		// the whole buffer without running any JavaScript, which is what makes
 		// facet counts reflect every record rather than the rows a client

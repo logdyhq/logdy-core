@@ -1,6 +1,7 @@
 package http
 
 import (
+	"github.com/logdyhq/logdy-core/columns"
 	"encoding/json"
 	"fmt"
 	"github.com/logdyhq/logdy-core/sources"
@@ -234,4 +235,44 @@ parse: {type: json}
 	}
 
 	assert.Zero(t, store.Spilled(), "the body store holds no copy of the tailed lines")
+}
+
+// A plain-text source with a layout parser: the funnel turns each line into
+// fields, the timestamp column stamps the record, and the columns read the
+// parsed values.
+func TestLayoutParserRunsAtIngest(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	layout := `{
+		"parser": {"tsCode": "(line) => { const m = line.match(/^(\\S+ \\S+) (\\w+) (.*)$/); return m ? { timestamp: m[1], level: m[2], message: m[3] } : {} }"},
+		"columns": [
+			{"id": "1", "name": "Time", "from": "timestamp", "type": "timestamp"},
+			{"id": "2", "name": "Level", "from": "level", "type": "string", "faceted": true},
+			{"id": "3", "name": "Message", "from": "message", "type": "string"}
+		]
+	}`
+	loader := columns.NewLoader("")
+	loader.SetFallback([]byte(layout))
+	f.clients.SetColumnsLoader(loader)
+
+	f.ch <- Message{Id: "1", Content: "2026-12-14 10:04:30 error something broke", Mtype: MessageTypeStdout}
+	waitForTotal(t, f.clients, 1)
+
+	f.clients.ringMu.RLock()
+	row, ok := f.clients.ring.At(0)
+	f.clients.ringMu.RUnlock()
+	require.True(t, ok)
+
+	// the parsed timestamp became the record time (UTC wall time as written)
+	assert.Equal(t, int64(1797242670000), row.Ts, "the record is stamped with the parsed line time")
+
+	msg := f.clients.rowMessage(row)
+	assert.True(t, msg.IsJson, "the line now carries a JSON payload")
+	assert.Contains(t, string(msg.JsonContent), `"level":"error"`)
+	found := false
+	for _, facet := range msg.Facets {
+		if facet.Name == "Level" && facet.Value == "error" {
+			found = true
+		}
+	}
+	assert.True(t, found, "the facet is indexed from the parsed line")
 }

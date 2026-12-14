@@ -136,6 +136,29 @@ const addColumnsFromWizard = (specs: Array<{ name: string, from: string, type: s
   }
 }
 
+/** A load starts with a clean layout: the wizard's pick replaces every column
+ *  (and carries the per-line parser for plain-text sources). */
+const replaceColumnsFromWizard = (payload: { specs: Array<{ name: string, from: string, type: string }>, parser?: string }) => {
+  for (const col of [...store.layout.columns]) {
+    store.layout.removeColumn(col.id)
+  }
+  store.layout.parser = payload.parser && payload.parser.trim() ? { tsCode: payload.parser } : undefined
+  // the raw line is always a column: the parser step is an addition, never a
+  // replacement for seeing what was actually in the file
+  store.layout.add({
+    name: "raw",
+    id: "new",
+    width: 500,
+    handlerTsCode: `(line: Message): CellHandler => {
+    return { text: line.content || "-"}
+}`,
+  } as Column)
+  for (const spec of payload.specs) {
+    store.layout.add(columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name))
+  }
+  persistLayout()
+}
+
 const columnEdited = (col: Column) => {
   if (col.id === 'new') {
     store.layout.add(col)
@@ -861,7 +884,7 @@ const updateSampleLine = () => {
       </div>
       <div class="drawer-col">
         <Drawer :row="store.drawer.row" :layout="(store.layout as Layout)" @close="store.closeLogDrawer"
-            @add-column="addFieldColumn" @add-columns="addColumnsFromWizard" />
+            @add-column="addFieldColumn" @add-columns="addColumnsFromWizard" @replace-columns="replaceColumnsFromWizard" />
       </div>
     </div>
   </div>

@@ -91,6 +91,15 @@ const mountPicker = () => mount(SourcesPicker, {
 const buttonByText = (wrapper: ReturnType<typeof mountPicker>, text: string) =>
     wrapper.findAll("button").find(b => b.text().includes(text))!
 
+/** Clicks Load logs and completes the wizard step: the samples carry a
+ *  timestamp, so the gate passes and the load button starts the load. */
+const loadThroughWizard = async (wrapper: ReturnType<typeof mountPicker>) => {
+    await buttonByText(wrapper, "Load logs").trigger("click")
+    await flushPromises()
+    await wrapper.find(".wizard-foot button").trigger("click")
+    await flushPromises()
+}
+
 const rowOf = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
     wrapper.find(`tr.source-row[data-source="${source}"]`)
 
@@ -109,6 +118,23 @@ describe("SourcesPicker", () => {
         api.client.sourcesList.mockReset()
         api.client.sourcesAttach.mockReset()
         api.client.sourcesDetach.mockReset()
+
+        // every sampled file yields a record with a timestamp by default, so
+        // the wizard's mandatory timestamp gate passes unless a test says no
+        api.client.sourcesSample.mockImplementation(async (_password: string, source: string, ids: string[]) => ({
+            status: 200,
+            json: {
+                source,
+                samples: ids.map(id => ({
+                    item: id,
+                    lines: ['{"ts":"2026-12-14T10:00:00Z","message":"x"}'],
+                    fields: [
+                        { path: "ts", kind: "timestamp", sample: "2026-12-14T10:00:00Z" },
+                        { path: "message", kind: "text", sample: "x" },
+                    ],
+                })),
+            },
+        }))
 
         api.client.sourcesList.mockResolvedValue(listResponse([
             detection(),
@@ -351,11 +377,10 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         expect(buttonByText(wrapper, "Load logs (1)").attributes("disabled")).toBeUndefined()
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] }, true)
+            { nginx: ["/var/log/nginx/shop.access.log"] }, true, true)
     })
 
     it("posts a whole source without an items entry", async () => {
@@ -367,10 +392,9 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         await rowCheckbox(wrapper, "otlp").trigger("change")
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, true)
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, true, true)
     })
 
     it("attaches the selected sources and starts receiving", async () => {
@@ -385,11 +409,10 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         await rowCheckbox(wrapper, "nginx").trigger("change")
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] }, true)
+            { nginx: ["/var/log/nginx/shop.access.log"] }, true, true)
         expect(mainStore.changeReceiveStatus).toHaveBeenCalledWith("following")
         expect(wrapper.text()).toContain("Loading 1 item(s) into the buffer")
         expect(wrapper.text()).toContain("reading, 12 lines")
@@ -405,8 +428,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         await rowCheckbox(wrapper, "nginx").trigger("change")
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(mainStore.changeReceiveStatus).not.toHaveBeenCalled()
     })
@@ -422,8 +444,7 @@ describe("SourcesPicker", () => {
 
         await rowCheckbox(wrapper, "nginx").trigger("change")
         await rowCheckbox(wrapper, "pm2").trigger("click")
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(wrapper.text()).toContain("resolved no log paths")
     })
@@ -439,11 +460,13 @@ describe("SourcesPicker", () => {
 
         await buttonByText(wrapper, "Attach all readable").trigger("click")
         await flushPromises()
+        await wrapper.find(".wizard-foot button").trigger("click")
+        await flushPromises()
 
         // no items map: everything loads whole, and "nothing to load" sources
         // stay out of the request
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret",
-            ["nginx", "pm2", "journald", "otlp"], undefined, true)
+            ["nginx", "pm2", "journald", "otlp"], undefined, true, true)
     })
 
     it("does nothing when the attach request fails wholesale", async () => {
@@ -457,8 +480,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         await rowCheckbox(wrapper, "nginx").trigger("change")
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(wrapper.text()).toContain("wrong password")
         expect(mainStore.changeReceiveStatus).not.toHaveBeenCalled()
@@ -655,8 +677,7 @@ describe("SourcesPicker", () => {
         await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
         await flushPromises()
         await itemRows(wrapper, "nginx")[1].find("input[type='checkbox']").trigger("change")
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(wrapper.text()).toContain("already attached")
         expect(wrapper.text()).toContain("Stop the source first to change its files")
@@ -710,7 +731,7 @@ describe("the columns wizard", () => {
         const itemBoxes = wrapper.findAll("tr.item-row input[type=checkbox]")
         await itemBoxes[0].setValue(true)
         await itemBoxes[1].setValue(true)
-        await wrapper.find("button.wizard-open").trigger("click")
+        await buttonByText(wrapper, "Load logs").trigger("click")
         await flushPromises()
     }
 
@@ -741,20 +762,31 @@ describe("the columns wizard", () => {
         await flushPromises()
         await openWizardOnBoth(wrapper)
 
-        // the timestamp and the message are suggested and pre-picked
-        const picked = wrapper.findAll(".wizard-field input[type=checkbox]")
+        // only the mandatory timestamp is pre-picked: suggestions are marked,
+        // not silently chosen
+        const pickedBefore = wrapper.findAll(".wizard-field input[type=checkbox]")
             .filter(c => (c.element as HTMLInputElement).checked)
-        expect(picked.length).toBeGreaterThanOrEqual(2)
+        expect(pickedBefore.length).toBe(1)
+        expect(pickedBefore[0].element.closest(".wizard-field")!.textContent).toContain("ts")
 
-        // the preview exposes a type select; changing it changes the spec
-        await wrapper.find("select.wizard-type").setValue("bool")
-        await buttonByText(wrapper, "Add ").trigger("click")
+        // pick the message and change its type; the preview exposes the select
+        const messageRow = wrapper.findAll(".wizard-field")
+            .find(r => r.find(".wizard-path").text() === "message")!
+        await messageRow.trigger("click")
+        await flushPromises()
+        const previewRow = wrapper.findAll(".wizard-preview-row")
+            .find(r => r.find(".wizard-path").exists() && r.find(".wizard-path").text() === "message")!
+        await previewRow.find("select.wizard-type").setValue("bool")
         await flushPromises()
 
-        const emitted = (wrapper.emitted()["add-columns"] as any[])[0][0]
-        const byName = Object.fromEntries(emitted.map((s: any) => [s.name, s]))
+        // the load can run: the footer button names the files
+        await wrapper.find(".wizard-foot button").trigger("click")
+        await flushPromises()
+
+        const emitted = (wrapper.emitted()["replace-columns"] as any[])[0][0]
+        const byName = Object.fromEntries(emitted.specs.map((s: any) => [s.name, s]))
         expect(byName["ts"].type).toBe("timestamp")
-        expect(Object.values(byName).some((s: any) => s.type === "bool")).toBe(true)
+        expect(byName["message"].type).toBe("bool")
     })
 
     it("filters the field list by name", async () => {
@@ -772,7 +804,7 @@ describe("the columns wizard", () => {
         expect(rows[0].find(".wizard-path").text()).toBe("context.duration")
     })
 
-    it("says so plainly when a file has no JSON fields", async () => {
+    it("switches to the parser step for plain text", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
         api.client.sourcesSample.mockResolvedValue({
             status: 200,
@@ -785,7 +817,33 @@ describe("the columns wizard", () => {
         await flushPromises()
         await openWizardOnBoth(wrapper)
 
-        expect(wrapper.text()).toContain("No JSON fields in the sampled lines.")
+        // no JSON fields: the per-line parser step opens with a starter
+        const editor = wrapper.find("textarea.wizard-mapping")
+        expect(editor.exists()).toBe(true)
+        expect((editor.element as HTMLTextAreaElement).value).toContain("(line)")
+        // the starter yields no timestamp here, so the gate blocks the load
+        expect(wrapper.text()).toContain("Pick a timestamp column")
+    })
+
+    it("auto-detects a common timestamp shape in plain text", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue({
+            status: 200,
+            json: {
+                source: "pm2",
+                samples: [{ item: "/a.log", lines: ["2026-12-14 10:04:30 error boom"], fields: [] }],
+            },
+        })
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        const editor = wrapper.find("textarea.wizard-mapping")
+        expect((editor.element as HTMLTextAreaElement).value).toContain("timestamp")
+        // the detected timestamp is picked and the load is ready
+        const rows = wrapper.findAll(".wizard-field")
+        expect(rows.some(r => r.find(".wizard-path").text() === "timestamp")).toBe(true)
+        expect(wrapper.find(".wizard-foot button").attributes("disabled")).toBeUndefined()
     })
 
     it("refuses a broken mapping instead of guessing", async () => {
@@ -866,11 +924,10 @@ describe("load modes and label states", () => {
 
         await wrapper.find("input[type=checkbox]").setValue(false)
         await rowCheckbox(wrapper, "pm2").setValue(true)
-        await buttonByText(wrapper, "Load logs").trigger("click")
-        await flushPromises()
+        await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["pm2"],
-            { pm2: ["/a.log"] }, false)
+            { pm2: ["/a.log"] }, false, true)
     })
 
     it("says loading, loaded and reading in the right states", async () => {

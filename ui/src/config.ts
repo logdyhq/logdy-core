@@ -5,6 +5,9 @@ export class Layout {
     id?: string;
     name: string;
     columns: Column[] = [];
+    /** The optional per-line parser for plain-text sources: one JS function
+     *  that turns a raw line into the fields the columns read. */
+    parser?: { tsCode: string };
 
     settings: Settings;
 
@@ -16,6 +19,7 @@ export class Layout {
     loadFromObj(obj: any) {
         this.name = obj.name
         this.settings = obj.settings
+        this.parser = obj.parser && obj.parser.tsCode ? { tsCode: obj.parser.tsCode } : undefined
         this.columns = obj.columns.map((c: Column) => {
             return this.prepareColumn(c)
         })
@@ -24,7 +28,8 @@ export class Layout {
 
     toObj(): object {
         return {
-            name: this.name, columns: this.columns, settings: this.settings
+            name: this.name, columns: this.columns, settings: this.settings,
+            ...(this.parser ? { parser: this.parser } : {}),
         }
     }
 

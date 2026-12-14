@@ -5,6 +5,9 @@ import type { Column } from '../types'
 
 const emit = defineEmits<{
     (e: 'add-columns', specs: Array<{ name: string, from: string, type: string }>): void
+    /** The load wizard's output: the whole layout is replaced by this pick,
+     *  with the optional per-line parser for plain-text sources. */
+    (e: 'replace-columns', payload: { specs: Array<{ name: string, from: string, type: string }>, parser?: string }): void
 }>()
 import { client } from "../api"
 import { useMainStore } from '../store'
@@ -45,7 +48,7 @@ const wizardOpen = ref(false)
 const wizardLoading = ref(false)
 const wizardError = ref("")
 const wizardSamples = ref<WizardSample[]>([])
-const wizardMode = ref<"fields" | "mapping">("fields")
+const wizardMode = ref<"fields" | "mapping" | "parser">("fields")
 const wizardFilter = ref("")
 const wizardSelected = ref<Record<string, boolean>>({})
 const wizardTypes = ref<Record<string, string>>({})
@@ -115,12 +118,185 @@ const wizardMerged = computed<WizardMerged[]>(() => {
 const wizardVisibleFields = computed(() => {
     const needle = wizardFilter.value.trim().toLowerCase()
     return needle === ""
-        ? wizardMerged.value
-        : wizardMerged.value.filter(f => f.path.toLowerCase().includes(needle))
+        ? wizardFields.value
+        : wizardFields.value.filter(f => f.path.toLowerCase().includes(needle))
 })
 
+/** The pick a load wizard is configuring: sources, item map and the files
+ *  to sample. Set by startLoad; the wizard fills the columns, the load then
+ *  runs from scratch (reset). */
+type PendingLoad = {
+    sources: string[]
+    items?: Record<string, string[]>
+    follow: boolean
+    fileCount: number
+    bytes: number
+    scope: Array<{ source: string, item: SourceItem }>
+}
+const pendingLoad = ref<PendingLoad | null>(null)
+
+/** The per-line parser, for plain-text files: a JS function returning an
+ *  object of fields. Code text + the fields its last run produced. */
+const parserCode = ref<string>("")
+const parserMerged = ref<WizardMerged[] | null>(null)
+const parserError = ref("")
+const parserRan = ref(false)
+
+const flattenParserObject = (object: any, prefix: string, out: Record<string, string>): void => {
+    if (object === null || typeof object !== "object") {
+        if (prefix !== "") {
+            out[prefix] = object === null || object === undefined ? "" : String(object)
+        }
+        return
+    }
+    for (const [key, value] of Object.entries(object)) {
+        flattenParserObject(value, prefix ? prefix + "." + key : key, out)
+    }
+}
+
+const parserKindOf = (value: string): string => {
+    if (/^\d{4}-\d{2}-\d{2}[T ]/.test(value)) {
+        return "timestamp"
+    }
+    if (/^\d+(\.\d+)?$/.test(value)) {
+        const n = Number(value)
+        // unix seconds or milliseconds, judged by magnitude
+        if ((n >= 1e9 && n <= 2.2e9) || (n >= 1e12 && n <= 2.2e12)) {
+            return "timestamp"
+        }
+        return "number"
+    }
+    if (value === "true" || value === "false") {
+        return "bool"
+    }
+    return "string"
+}
+
+/** Runs the parser code over the sampled lines and merges what it yields:
+ *  the same fields view the JSON path gets from the server. */
+const runParser = () => {
+    parserError.value = ""
+    parserRan.value = false
+    parserMerged.value = null
+
+    if (parserCode.value.trim() === "") {
+        parserError.value = "Write the parser first — one function (line) => ({...})."
+        return
+    }
+
+    let fn: (line: string) => any
+    try {
+        fn = new Function("return (" + parserCode.value + ")")() as (line: string) => any
+        if (typeof fn !== "function") {
+            throw new Error("the code must be a function (line) => ({...})")
+        }
+    } catch (e: any) {
+        parserError.value = String(e?.message ?? e)
+        return
+    }
+
+    const byPath = new Map<string, WizardMerged>()
+    for (const sample of wizardSamples.value) {
+        for (const line of sample.lines) {
+            let out: Record<string, string> = {}
+            try {
+                const result = fn(line)
+                flattenParserObject(result, "", out)
+            } catch (e: any) {
+                parserError.value = String(e?.message ?? e)
+                return
+            }
+            for (const [path, value] of Object.entries(out)) {
+                let merged = byPath.get(path)
+                if (!merged) {
+                    merged = { path, kind: parserKindOf(value), sample: value, files: [] }
+                    byPath.set(path, merged)
+                }
+                if (merged.kind !== parserKindOf(value)) {
+                    merged.kind = "mixed"
+                }
+                if (!merged.files.includes(sample.label)) {
+                    merged.files.push(sample.label)
+                }
+                if (!merged.sample) {
+                    merged.sample = value
+                }
+            }
+        }
+    }
+
+    parserMerged.value = [...byPath.values()]
+    parserRan.value = true
+    if (parserMerged.value.length === 0) {
+        parserError.value = "The parser produced no fields on the sampled lines."
+    }
+
+    selectDefaults()
+}
+
+/** The starter parser for plain text: the first timestamp shape the samples
+ *  carry becomes the extraction, everything else stays in message. */
+const starterParser = (): string => {
+    const shapes: Array<{ re: string, ts: string }> = [
+        { re: "(\\d{4}-\\d{2}-\\d{2}[T ]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?(?:Z|[+-]\\d{2}:?\\d{2})?)", ts: "iso" },
+        { re: "(\\d{2}/[A-Z][a-z]{2}/\\d{4}:\\d{2}:\\d{2}:\\d{2} [+-]\\d{4})", ts: "clf" },
+        { re: "([A-Z][a-z]{2} +\\d{1,2} \\d{2}:\\d{2}:\\d{2})", ts: "syslog" },
+        { re: "^(\\d{13}|\\d{10})\\b", ts: "epoch" },
+    ]
+
+    const lines = wizardSamples.value.flatMap(s => s.lines)
+    for (const shape of shapes) {
+        const re = new RegExp(shape.re)
+        const hits = lines.filter(l => re.test(l)).length
+        if (hits > 0 && hits >= lines.length / 2) {
+            return `(line) => {
+  const m = line.match(/${shape.re}/)
+  return {
+    timestamp: m ? m[1] : null,
+    message: line,
+  }
+}`
+        }
+    }
+
+    return `(line) => ({
+  timestamp: null,
+  message: line,
+})`
+}
+
+/** The paths the previous layout had: only these exact matches are
+ *  proposed again — a suggestion is a guess, a match is a fact. */
+const previousPaths = computed(() => new Set(
+    ((store.layout?.columns ?? []) as Array<{ from?: string }>).map(c => c.from).filter(Boolean) as string[]))
+
+const isPrevious = (path: string): boolean => previousPaths.value.has(path)
+
+/** Picks the columns a fresh wizard starts with: exact matches of the
+ *  previous layout, then the mandatory timestamp field. */
+const selectDefaults = () => {
+    const previous = new Set(
+        ((store.layout?.columns ?? []) as Array<{ from?: string }>).map(c => c.from).filter(Boolean) as string[])
+
+    const fields = wizardFields.value
+    for (const field of fields) {
+        if (previous.has(field.path)) {
+            wizardSelected.value[field.path] = true
+            wizardTypes.value[field.path] = wizardType(field.kind)
+        }
+    }
+
+    if (!timestampSpec.value && fields.length > 0) {
+        const ts = fields.find(f => f.kind === "timestamp")
+        if (ts) {
+            wizardSelected.value[ts.path] = true
+            wizardTypes.value[ts.path] = wizardType(ts.kind)
+        }
+    }
+}
+
 const openWizard = async () => {
-    const scope = wizardScope()
+    const scope = pendingLoad.value?.scope ?? wizardScope()
     wizardOpen.value = true
     wizardLoading.value = false
     wizardError.value = ""
@@ -129,9 +305,14 @@ const openWizard = async () => {
     wizardTypes.value = {}
     wizardMode.value = "fields"
     wizardFilter.value = ""
+    parserCode.value = ""
+    parserMerged.value = null
+    parserError.value = ""
+    parserRan.value = false
 
     if (scope.length === 0) {
-        wizardError.value = "Pick some files first — the wizard reads their fields."
+        // no files to sample (push, journald units, whole-source attach):
+        // the load runs with the raw columns only
         return
     }
 
@@ -173,13 +354,15 @@ const openWizard = async () => {
     wizardLoading.value = false
     wizardSamples.value = samples
 
-    // good defaults: the fields people almost always want as columns
-    for (const field of wizardMerged.value) {
-        if (isSuggested(field.path, field.kind)) {
-            wizardSelected.value[field.path] = true
-            wizardTypes.value[field.path] = wizardType(field.kind)
-        }
+    // no JSON fields: these are plain-text lines and need a per-line parser
+    if (wizardMerged.value.length === 0) {
+        wizardMode.value = "parser"
+        parserCode.value = starterParser()
+        runParser()
+        return
     }
+
+    selectDefaults()
 }
 
 const closeWizard = () => {
@@ -242,16 +425,49 @@ const wizardMappingState = computed(() => {
     return { specs, error: "" }
 })
 
-const wizardSpecs = computed(() =>
-    wizardMode.value === "fields"
-        ? wizardMerged.value
-            .filter(f => wizardSelected.value[f.path])
-            .map(f => ({
-                name: f.path,
-                from: f.path,
-                type: wizardTypes.value[f.path] || wizardType(f.kind),
-            }))
-        : wizardMappingState.value.specs)
+/** The fields the current wizard mode offers: the file samples' JSON fields
+ *  or what the line parser produced. */
+const wizardFields = computed<WizardMerged[]>(() =>
+    wizardMode.value === "parser" ? (parserMerged.value ?? []) : wizardMerged.value)
+
+const timestampSpec = computed(() =>
+    wizardSpecs.value.find(spec => spec.type === "timestamp"))
+
+/** A load can only start with a timestamp column: the chart and the timeline
+ *  are built on it. A pick without files (push/journald units) has nothing to
+ *  sample: it loads as it is, raw columns only. */
+const loadNoFields = computed(() => (pendingLoad.value?.scope.length ?? 0) === 0)
+
+const loadReady = computed(() =>
+    loadNoFields.value ||
+    (wizardSpecs.value.length > 0 && !!timestampSpec.value &&
+        (wizardMode.value !== "parser" || parserRan.value)))
+
+/** The footer button's wording: the pick's weight, or its source count when
+ *  there are no files to weigh. */
+const loadLabel = computed(() => {
+    const load = pendingLoad.value
+    if (!load) {
+        return "Load"
+    }
+    if (load.scope.length === 0) {
+        return `Load ${load.sources.length} source(s)`
+    }
+    return `Load ${load.fileCount} file(s) · ${formatSize(load.bytes)}`
+})
+
+const wizardSpecs = computed(() => {
+    if (wizardMode.value === "mapping") {
+        return wizardMappingState.value.specs
+    }
+    return wizardFields.value
+        .filter(f => wizardSelected.value[f.path])
+        .map(f => ({
+            name: f.path,
+            from: f.path,
+            type: wizardTypes.value[f.path] || wizardType(f.kind),
+        }))
+})
 
 /** What each spec would read out of the first sample line. */
 const wizardPreview = (spec: { from: string, type: string }): string => {
@@ -261,13 +477,25 @@ const wizardPreview = (spec: { from: string, type: string }): string => {
     return cell.error ? "–" : (cell.text ?? "")
 }
 
-const applyWizard = () => {
+const applyWizard = async () => {
+    const load = pendingLoad.value
     const specs = wizardSpecs.value
-    if (specs.length === 0) {
+    if (!load || !loadReady.value || (!loadNoFields.value && specs.length === 0)) {
         return
     }
-    emit("add-columns", specs)
+    emit("replace-columns", {
+        specs,
+        parser: wizardMode.value === "parser" ? parserCode.value : undefined,
+    })
+    // the layout must be on the server before the rows arrive: the per-line
+    // parser and the column set are applied at ingest
+    try {
+        await client.configSave(JSON.stringify((store.layout as any).toObj(), null, "\t"))
+    } catch {
+        // the attach still runs: the local copy holds the layout
+    }
     closeWizard()
+    await attach(load.sources, load.items, true, load.follow)
 }
 
 /** The aggregate of every attachmentate. */
@@ -699,7 +927,7 @@ const refresh = async () => {
         detections.value.some(d => d.source === source && attachableWhole(d)) && !isReading(source))
 }
 
-const attach = async (sources: string[], items?: Record<string, string[]>) => {
+const attach = async (sources: string[], items?: Record<string, string[]>, reset = false, follow = followNew.value) => {
     if (sources.length === 0) {
         return
     }
@@ -709,7 +937,7 @@ const attach = async (sources: string[], items?: Record<string, string[]>) => {
     notice.value = ""
     attachErrors.value = {}
 
-    const res = await client.sourcesAttach(store.getPassword(), sources, items, followNew.value)
+    const res = await client.sourcesAttach(store.getPassword(), sources, items, follow, reset)
 
     attaching.value = false
 
@@ -751,6 +979,41 @@ const attach = async (sources: string[], items?: Record<string, string[]>) => {
 
 // "Load logs": checked items grouped by source; checked whole sources go
 // without an items entry and attach as a whole.
+/** A load always goes through the columns step: the pick is remembered and
+ *  the wizard samples its files. */
+const startLoad = (sources: string[], items?: Record<string, string[]>) => {
+    if (sources.length === 0) {
+        return
+    }
+
+    const scope: Array<{ source: string, item: SourceItem }> = []
+    for (const detection of detections.value) {
+        if (!sources.includes(detection.source)) {
+            continue
+        }
+        for (const item of itemsFor(detection)) {
+            if (item.kind !== "file") {
+                continue
+            }
+            if (items && !(items[detection.source] ?? []).includes(item.id)) {
+                continue
+            }
+            scope.push({ source: detection.source, item })
+        }
+    }
+
+    pendingLoad.value = {
+        sources,
+        items: items && Object.keys(items).length > 0 ? items : undefined,
+        follow: followNew.value,
+        fileCount: scope.length,
+        bytes: scope.reduce((sum, entry) => sum + (entry.item.size || 0), 0),
+        scope,
+    }
+
+    void openWizard()
+}
+
 const attachSelected = () => {
     const sources: string[] = []
     const items: Record<string, string[]> = {}
@@ -765,10 +1028,10 @@ const attachSelected = () => {
         }
     }
 
-    void attach(sources, Object.keys(items).length > 0 ? items : undefined)
+    startLoad(sources, Object.keys(items).length > 0 ? items : undefined)
 }
 
-const attachAllReadable = () => void attach(readable.value.map(d => d.source))
+const attachAllReadable = () => startLoad(readable.value.map(d => d.source))
 
 const detach = async (source: string) => {
     error.value = ""
@@ -833,10 +1096,6 @@ onMounted(() => {
         <div class="buffer-panel">
             <span class="buffer-panel-title">Buffer</span>
             <div class="buffer-row">
-            <button class="btn-sm wizard-open" @click="openWizard"
-                title="Sample the picked files and turn their JSON fields into columns — no code needed">
-                Set up columns…
-            </button>
             <span class="buffer-row-label"
                 v-tooltip="'How many records the buffer may hold in memory — bigger files load further back into it'">Buffer
                 size</span>
@@ -981,15 +1240,16 @@ onMounted(() => {
         <div class="wizard-pane" v-if="wizardOpen">
             <div class="wizard-head">
                 <button class="link" @click="closeWizard">← Back</button>
-                <h4>Set up columns</h4>
+                <h4>Step 2 of 2 · Columns</h4>
                 <span class="muted" v-if="wizardSamples.length > 0">
-                    sampled {{ wizardSamples.length }} file(s) · {{ wizardMerged.length }} fields
+                    sampled {{ wizardSamples.length }} file(s) · {{ wizardFields.length }} fields
                 </span>
             </div>
 
             <div class="wizard-modes">
                 <button :class="{ active: wizardMode === 'fields' }" @click="wizardMode = 'fields'">Fields</button>
                 <button :class="{ active: wizardMode === 'mapping' }" @click="wizardMode = 'mapping'">JSON mapping</button>
+                <button :class="{ active: wizardMode === 'parser' }" @click="wizardMode = 'parser'">Parser (plain text)</button>
             </div>
 
             <div v-if="wizardLoading" class="muted">Reading samples from the picked files…</div>
@@ -1003,13 +1263,24 @@ onMounted(() => {
                     </span>
                 </div>
 
-                <template v-if="wizardMode === 'fields'">
+                <template v-if="wizardMode === 'parser'">
+                    <div class="wizard-mapping-hint muted">
+                        One function per line: it receives the raw line and returns the fields.
+                        The raw line is always a column; the timestamp is required.
+                    </div>
+                    <textarea class="input wizard-mapping" v-model="parserCode" rows="10" spellcheck="false"></textarea>
+                    <div class="wizard-error" v-if="parserError">{{ parserError }}</div>
+                    <button class="btn-sm" @click="runParser">Run on the sampled lines</button>
+                </template>
+
+                <template v-if="wizardMode !== 'mapping'">
                     <input class="input wizard-filter" v-model="wizardFilter" placeholder="Filter fields by name" />
                     <div class="wizard-fields">
                         <div class="wizard-field" v-for="field in wizardVisibleFields" :key="field.path"
                             @click="wizardSelected[field.path] = !wizardSelected[field.path]">
                             <input type="checkbox" :checked="!!wizardSelected[field.path]" />
                             <span class="wizard-path">{{ field.path }}</span>
+                            <span class="tag" v-if="isPrevious(field.path)" title="Exact match of the previous layout">previous layout</span>
                             <span class="tag" v-if="isSuggested(field.path, field.kind)">suggested</span>
                             <span class="tag">{{ field.kind }}</span>
                             <span class="wizard-files-in muted" :title="field.files.join(', ')">in
@@ -1017,7 +1288,7 @@ onMounted(() => {
                             <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
                         </div>
                         <div class="muted wizard-empty" v-if="wizardVisibleFields.length === 0">
-                            {{ wizardMerged.length === 0 ? "No JSON fields in the sampled lines." : "No fields match the filter." }}
+                            {{ wizardFields.length === 0 ? (wizardMode === 'parser' ? "Run the parser to see its fields." : "No JSON fields in the sampled lines.") : "No fields match the filter." }}
                         </div>
                     </div>
                 </template>
@@ -1052,10 +1323,12 @@ onMounted(() => {
                 </div>
 
                 <div class="wizard-foot">
-                    <button :disabled="wizardSpecs.length === 0" @click="applyWizard">
-                        Add {{ wizardSpecs.length }} column(s)
+                    <button :disabled="!loadReady" @click="applyWizard">
+                        <template v-if="loadReady">{{ loadLabel }}</template>
+                        <template v-else>Pick a timestamp column</template>
                     </button>
-                    <span class="muted">declarative columns — no code — and they survive reloads</span>
+                    <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }} · the load replaces the buffer</span>
+                    <span class="muted" v-else>the timestamp column is required — the chart is built on it</span>
                 </div>
             </template>
         </div>
