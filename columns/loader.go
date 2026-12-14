@@ -33,7 +33,17 @@ type Loader struct {
 	set      *Set
 	lastErr  error
 	lastRead time.Time
+	// checkedAt is when Cached last looked at the file (the throttle stamp).
+	checkedAt time.Time
 }
+
+// cachedStatEvery bounds how often Cached re-checks the layout file. The
+// per-record hot paths (ingest facet indexing, facet selection, per-read
+// layout facets) call the set getter for every row; a stat per row was tens
+// of thousands of syscalls per request. Current stays authoritative, and a
+// config saved through the API calls Refresh, so a saved layout applies
+// immediately — only a hand-edited file waits out this interval.
+const cachedStatEvery = 200 * time.Millisecond
 
 // NewLoader returns a loader for the given explicit path, falling back to
 // logdy.config.json in the working directory (the file the UI saves).
@@ -105,6 +115,38 @@ func (l *Loader) Current() *Set {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
+	l.checkedAt = time.Now()
+	return l.currentLocked()
+}
+
+// Cached is Current with the file check throttled to cachedStatEvery.
+func (l *Loader) Cached() *Set {
+	if l == nil || l.path == "" {
+		return l.builtIn()
+	}
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if !l.checkedAt.IsZero() && time.Since(l.checkedAt) < cachedStatEvery {
+		return l.set
+	}
+	l.checkedAt = time.Now()
+	return l.currentLocked()
+}
+
+// Refresh forgets the throttle: the next Cached reads the file.
+func (l *Loader) Refresh() {
+	if l == nil {
+		return
+	}
+
+	l.mu.Lock()
+	l.checkedAt = time.Time{}
+	l.mu.Unlock()
+}
+
+func (l *Loader) currentLocked() *Set {
 	info, err := os.Stat(l.path)
 	if err != nil {
 		// The file disappeared: stop rendering columns rather than serving a

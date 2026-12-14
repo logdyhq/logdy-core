@@ -489,7 +489,10 @@ func (c *ClientsStruct) currentSet() *columns.Set {
 		return nil
 	}
 
-	return loader.Current()
+	// the throttled view: this runs per record on the ingest and facet paths,
+	// and a config stat per record was tens of thousands of syscalls per
+	// request; a config save through the API invalidates the throttle
+	return loader.Cached()
 }
 
 // internLabels shares one backing per distinct label value. The labelers

@@ -272,6 +272,14 @@ func handleClientSettingsSave() func(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		// the clients read the layout through a throttled loader: a save must
+		// apply now, not within the stat interval
+		if Clients != nil {
+			if loader := Clients.ColumnsLoader(); loader != nil {
+				loader.Refresh()
+			}
+		}
+
 		path, err := os.Getwd()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
