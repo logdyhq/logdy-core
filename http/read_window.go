@@ -151,9 +151,15 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			take = bound
 		}
 		candidates := c.ring.Slice(from, from+take)
-		c.ringMu.RUnlock()
 
 		result.Truncated = take < available
+
+		if req.Filter == nil {
+			out, err := c.applyReadRows(result, candidates, req)
+			c.ringMu.RUnlock()
+			return out, err
+		}
+		c.ringMu.RUnlock()
 
 		return c.applyReadFilter(result, c.rowsToMessages(candidates), req)
 
@@ -198,7 +204,13 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		candidates := c.rowsToMessages(windowedTail(c.ring.Slice(lo, to), req, budget))
+		rows := windowedTail(c.ring.Slice(lo, to), req, budget)
+		if req.Filter == nil {
+			out, err := c.applyTailRows(result, rows, req)
+			c.ringMu.RUnlock()
+			return out, err
+		}
+		candidates := c.rowsToMessages(rows)
 		c.ringMu.RUnlock()
 
 		result.Scanned = len(candidates)
@@ -237,10 +249,196 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		items := c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, budget))
+		rows := windowedTail(c.ring.Slice(lo, hi), req, budget)
+		if req.Filter == nil {
+			// no expression filter: the rows carry everything the scan needs
+			// (the selection and the facet count read the index), so only
+			// the returned page becomes messages
+			out, err := c.applyTailRows(result, rows, req)
+			c.ringMu.RUnlock()
+			return out, err
+		}
+		items := c.rowsToMessages(rows)
 		c.ringMu.RUnlock()
 
 		return c.applyTailFilter(result, items, req)
+	}
+}
+
+// applyReadRows is applyReadFilter without an expression filter: the scan
+// walks rows, checks the selection and counts facets from the index, and only
+// the returned page is turned into messages. Callers hold ringMu.
+func (c *ClientsStruct) applyReadRows(result ReadWindowResult, rows []models.Row, req ReadWindowRequest) (ReadWindowResult, error) {
+	epoch := uint64(0)
+	if set := c.currentSet(); set != nil {
+		epoch = set.Epoch()
+	}
+
+	items := make([]models.Message, 0, len(rows))
+	bytes := 0
+	scanned := 0
+	lastSeq := uint64(0)
+	lastIncluded := uint64(0)
+	full := false
+	var byName []map[string]int
+
+	for _, row := range rows {
+		if outsideWindow(req, row.Ts) {
+			continue
+		}
+
+		scanned++
+		lastSeq = row.Seq
+
+		if req.FacetMatch != nil && !c.rowMatchesFacets(row, req.FacetMatch, epoch) {
+			continue
+		}
+
+		// Facets describe the filtered window, not the page: keep counting
+		// after the page is full so a facet count never depends on the page
+		// size.
+		if req.Facets != nil {
+			if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
+				byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
+			} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
+				result.Facets = addFacetCounts(result.Facets, facets)
+			} else {
+				result.Facets = addFacetCounts(result.Facets, req.Facets(c.rowMessage(row)))
+			}
+		}
+
+		if full {
+			continue
+		}
+
+		if req.Limit > 0 && len(items) >= req.Limit {
+			result.Truncated = true
+			full = true
+			continue
+		}
+
+		msg := c.rowMessage(row)
+		if req.Bytes > 0 && len(items) > 0 && bytes+messagePayloadSize(msg) > req.Bytes {
+			result.Truncated = true
+			full = true
+			continue
+		}
+
+		items = append(items, msg)
+		bytes += messagePayloadSize(msg)
+		lastIncluded = msg.Seq
+	}
+
+	c.mergeNameCounts(&result.Facets, byName)
+
+	if req.Scan > 0 && scanned > req.Scan {
+		scanned = req.Scan
+		result.Truncated = true
+	}
+
+	result.Items = items
+	result.Scanned = scanned
+
+	// Continue after the last returned record. Using the last scanned one would
+	// skip records when the page filled before the scan window ended.
+	result.NextSeq = lastIncluded
+	if len(items) == 0 {
+		result.NextSeq = lastSeq
+	}
+
+	return result, nil
+}
+
+// applyTailRows is the tail read without an expression filter: it walks the
+// rows, checks the facet selection and counts facets from the index, and only
+// the returned page is turned into messages. Callers hold ringMu.
+func (c *ClientsStruct) applyTailRows(result ReadWindowResult, rows []models.Row, req ReadWindowRequest) (ReadWindowResult, error) {
+	epoch := uint64(0)
+	if set := c.currentSet(); set != nil {
+		epoch = set.Epoch()
+	}
+
+	scanned := 0
+	matched := make([]models.Row, 0, len(rows))
+	var byName []map[string]int
+	for _, row := range rows {
+		if outsideWindow(req, row.Ts) {
+			continue
+		}
+		scanned++
+
+		if req.FacetMatch != nil && !c.rowMatchesFacets(row, req.FacetMatch, epoch) {
+			continue
+		}
+
+		if req.Facets != nil {
+			if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
+				byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
+			} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
+				result.Facets = addFacetCounts(result.Facets, facets)
+			} else {
+				result.Facets = addFacetCounts(result.Facets, req.Facets(c.rowMessage(row)))
+			}
+		}
+
+		matched = append(matched, row)
+	}
+
+	c.mergeNameCounts(&result.Facets, byName)
+
+	selected := make([]models.Message, 0, len(matched))
+	bytes := 0
+	for i := len(matched) - 1; i >= 0; i-- {
+		if req.Limit > 0 && len(selected) >= req.Limit {
+			result.Truncated = true
+			break
+		}
+		msg := c.rowMessage(matched[i])
+		size := messagePayloadSize(msg)
+		if req.Bytes > 0 && len(selected) > 0 && bytes+size > req.Bytes {
+			result.Truncated = true
+			break
+		}
+		selected = append(selected, msg)
+		bytes += size
+	}
+
+	reverseMessages(selected)
+
+	result.Items = selected
+	result.Scanned = scanned
+	if len(selected) > 0 {
+		result.NextSeq = selected[len(selected)-1].Seq
+	}
+
+	return result, nil
+}
+
+// mergeNameCounts folds the name-id indexed counts into the result. Callers
+// hold ringMu. A name can already have counts from stale-epoch rows, so the
+// merge adds instead of replacing.
+func (c *ClientsStruct) mergeNameCounts(counts *map[string]map[string]int, byName []map[string]int) {
+	if byName == nil {
+		return
+	}
+	for id, values := range byName {
+		if len(values) == 0 {
+			continue
+		}
+		entry := *counts
+		if entry == nil {
+			entry = map[string]map[string]int{}
+			*counts = entry
+		}
+		name := c.facets.nameOf(uint16(id))
+		existing := entry[name]
+		if existing == nil {
+			entry[name] = values
+			continue
+		}
+		for value, n := range values {
+			existing[value] += n
+		}
 	}
 }
 
@@ -362,15 +560,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		// the name-id counts become the name-keyed result
 		if byName != nil {
 			c.ringMu.RLock()
-			for id, values := range byName {
-				if len(values) == 0 {
-					continue
-				}
-				if result.Facets == nil {
-					result.Facets = map[string]map[string]int{}
-				}
-				result.Facets[c.facets.nameOf(uint16(id))] = values
-			}
+			c.mergeNameCounts(&result.Facets, byName)
 			c.ringMu.RUnlock()
 		}
 
