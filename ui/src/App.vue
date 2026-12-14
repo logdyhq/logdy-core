@@ -50,7 +50,6 @@ const store = useMainStore()
 const table = ref<HTMLElement>()
 
 const columns = ref<Column[]>([])
-const sampleLineIndex = ref<number>(0)
 const traceResolution = ref<number>(20)
 const searchbar = ref<string>("")
 
@@ -171,12 +170,6 @@ const columnEdited = (col: Column) => {
 
 const layoutLoaded = (lt: Layout) => {
   store.layout = lt
-  persistLayout()
-  void render()
-}
-
-const columnRemoved = (colId: string) => {
-  store.layout.removeColumn(colId)
   persistLayout()
   void render()
 }
@@ -470,11 +463,6 @@ const initWs = async (): Promise<boolean> => {
   return true
 }
 
-const reorderColumns = (colId: string, diff: number) => {
-  store.layout.move(colId, diff)
-  void render()
-}
-
 // The table is a virtual list over the loaded rows: only the rows around the
 // viewport are in the DOM, so a 20k row window scrolls like a 40 row one.
 const ROW_HEIGHT = 20
@@ -651,14 +639,6 @@ const changeDemoMode = (mode: "json" | "string") => {
   renderDemoMode()
 }
 
-const sampleLine = computed(() => {
-  return store.rows && store.rows[sampleLineIndex.value] && store.rows[sampleLineIndex.value].msg
-})
-
-const updateSampleLine = () => {
-  sampleLineIndex.value = Math.floor(Math.random() * store.rows.length)
-}
-
 </script>
 
 <template>
@@ -675,8 +655,7 @@ const updateSampleLine = () => {
   <Confirm />
 
   <SettingsDrawer v-if="store.settingsDrawer" @close="store.settingsDrawer = false" :layout="(store.layout as Layout)"
-    @edit="columnEdited" @remove="columnRemoved" @move="reorderColumns" @settings-update="settingsUpdate"
-    @update-sample-line="updateSampleLine" :sampleLine="sampleLine" />
+    @settings-update="settingsUpdate" />
   <UpdateBar v-if="useNotificationBarStore().display" />
   <DemoBar v-if="store.demoMode && !store.embedMode" @start="store.demoStatus = 'started'"
     @stop="store.demoStatus = 'stopped'" @mode="changeDemoMode" @add="addDemoData(100)" />
@@ -806,9 +785,7 @@ const updateSampleLine = () => {
               connected</strong></div>
 
           <template v-else>
-            No columns defined, open <span class="clickable" @click="store.settingsDrawer = true">Settings</span> and
-            add
-            columns<br />
+            No columns yet — load your files in <strong>Log sources</strong> and pick the columns there<br />
             or <span class="clickable" @click="addRawColumn">add column with raw content now</span>.
           </template>
         </div>

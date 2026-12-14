@@ -11,6 +11,7 @@ const { mainStore, api } = vi.hoisted(() => ({
         changeReceiveStatus: vi.fn(),
         refreshBufferStats: vi.fn(),
         bufferStats: { records: 10, bytes: 0, records_limit: 100000, bytes_limit: 0, dropped_total: 0 },
+        layout: undefined as any,
     },
     api: {
         client: {
@@ -19,6 +20,7 @@ const { mainStore, api } = vi.hoisted(() => ({
             sourcesAttach: vi.fn(),
             sourcesDetach: vi.fn(),
             bufferLimits: vi.fn(),
+            configSave: vi.fn(async () => ({ status: 200, json: {} })),
         },
     },
 }))
@@ -858,6 +860,57 @@ describe("the columns wizard", () => {
         await flushPromises()
 
         expect(wrapper.find(".wizard-error").text()).toBeTruthy()
+    })
+})
+
+describe("editing the current load's columns", () => {
+    it("reopens the columns step on the loaded files and applies without a reload", async () => {
+        api.client.sourcesAttach.mockClear()
+        mainStore.layout = {
+            columns: [
+                { from: "ts", type: "timestamp" },
+                { from: "message", type: "string" },
+            ],
+        }
+        api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
+        api.client.sourcesSample.mockImplementation(async (_password: string, source: string, ids: string[]) => ({
+            status: 200,
+            json: {
+                source,
+                samples: ids.map(id => ({
+                    item: id,
+                    lines: ['{"ts":"2026-12-14T10:00:00Z","message":"x"}'],
+                    fields: [
+                        { path: "ts", kind: "timestamp", sample: "2026-12-14T10:00:00Z" },
+                        { path: "message", kind: "text", sample: "x" },
+                    ],
+                })),
+            },
+        }))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await buttonByText(wrapper, "Edit columns").trigger("click")
+        await flushPromises()
+
+        // the loaded file is the sample scope
+        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "nginx",
+            ["/var/log/nginx/access.log"], 20)
+
+        // the current layout is the proposal: exact matches pre-ticked with
+        // their own types, the timestamp required
+        const picked = wrapper.findAll(".wizard-field input[type=checkbox]")
+            .filter(c => (c.element as HTMLInputElement).checked)
+        expect(picked).toHaveLength(2)
+        expect(wrapper.find(".wizard-foot button").text()).toContain("Apply columns")
+
+        await wrapper.find(".wizard-foot button").trigger("click")
+        await flushPromises()
+
+        expect(wrapper.emitted()["replace-columns"]).toBeTruthy()
+        expect(api.client.sourcesAttach).not.toHaveBeenCalled()
+        mainStore.layout = undefined
     })
 })
 

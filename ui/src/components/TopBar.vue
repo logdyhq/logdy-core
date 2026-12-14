@@ -70,7 +70,7 @@ const clearTimeframe = () => {
             v-tooltip="'Pick the log sources to read (docker, journald, pm2, nginx, …)'">
             <Sources width="17" height="17" />
         </button>
-        <button @click="store.settingsDrawer = true" class="ctrl-btn" v-tooltip="'Settings'">
+        <button @click="store.settingsDrawer = true" class="ctrl-btn" v-tooltip="'Preferences'">
             <Cog width="17" height="17" />
         </button>
     </div>

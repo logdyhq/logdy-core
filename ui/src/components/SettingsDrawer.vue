@@ -5,14 +5,12 @@ import * as monaco from 'monaco-editor';
 
 import jsWorker from 'monaco-editor/esm/vs/language/typescript/ts.worker?worker';
 import editorWorker from 'monaco-editor/esm/vs/editor/editor.worker?worker';
-import { Column, Settings, Middleware, Message } from "../types";
+import { Settings, Middleware } from "../types";
 import { momentdts } from "../moment.lib.ts";
 import { LIB_ES5_D_LIB } from "../lib_es5";
 import { LIB_ES2015_PROMISE_LIB } from "../lib_es2015.promise";
 import { LIB_ES5_CORE_LIB } from "../lib_es2015_core";
 import { useMainStore } from "../store";
-import VueJsonPretty from 'vue-json-pretty';
-import 'vue-json-pretty/lib/styles.css';
 import { themeHandler } from "../theme.ts";
 import Sun from "./icon/Sun.vue";
 import Moon from "./icon/Moon.vue";
@@ -31,9 +29,6 @@ self.MonacoEnvironment = {
     }
 };
 
-const EMPTY_COL = `(line: Message): CellHandler => {
-    return { text: "-" }
-}`
 const EMPTY_MIDDLEWARE = `(line: Message): Message | void => {
     return line;
 }`
@@ -179,30 +174,21 @@ type Facet = {
 }
 `
 
-let editor: monaco.editor.IStandaloneCodeEditor;
 let editorMiddleware: monaco.editor.IStandaloneCodeEditor;
-let models: Record<string, monaco.editor.ITextModel> = {};
 const settingsChanged = ref<boolean>(false)
+let models: Record<string, monaco.editor.ITextModel> = {};
 
-let selectedColumn = ref<Column>()
-let sampleLineVisible = ref<boolean>(true)
 let selectedMiddleware = ref<Middleware>()
 let settings = ref<Settings>({ leftColWidth: 200, drawerColWidth: 900, maxMessages: 1000, middlewares: [], entriesOrder: "desc"})
-let saveColumnError = ref<string | null>(null)
 let saveSettingsError = ref<string | null>(null)
 
 const props = defineProps<{
     layout: Layout,
-    sampleLine?: Message
 }>()
 
 const emit = defineEmits<{
     (e: 'close'): void
-    (e: 'edit', column: Column): void
     (e: 'settings-update', settings: Settings): void
-    (e: 'remove', columnId: string): void
-    (e: 'move', columnId: string, diff: number): void
-    (e: 'update-sample-line'): void
 }>()
 
 const createEditor = (elId: string): monaco.editor.IStandaloneCodeEditor => {
@@ -232,7 +218,6 @@ const createEditor = (elId: string): monaco.editor.IStandaloneCodeEditor => {
 }
 
 onMounted(() => {
-    editor = createEditor('editor')
     editorMiddleware = createEditor('middleware-editor')
 
     cancelSettings()
@@ -259,83 +244,6 @@ onUnmounted(() => {
         m.dispose()
     })
 })
-
-const edit = (id: string) => {
-    selectedColumn.value = { ...props.layout.getColumn(id) }
-    codeMode.value = !!selectedColumn.value.handlerTsCode && !selectedColumn.value.from
-
-    if (codeMode.value) {
-        if (!models[id]) {
-            models[id] = monaco.editor.createModel(props.layout.getColumn(id).handlerTsCode!, "typescript", monaco.Uri.parse("ts:" + id + ".ts"))
-        } else {
-            // load the latest value
-            models[id].setValue(props.layout.getColumn(id).handlerTsCode!)
-        }
-        loadModel(editor, models[id], 'editor')
-    }
-}
-
-/** Switch between the declaration form and the code editor. */
-const toggleCodeMode = () => {
-    if (!selectedColumn.value) {
-        return
-    }
-    codeMode.value = !codeMode.value
-    if (codeMode.value && !selectedColumn.value.handlerTsCode) {
-        const path = (selectedColumn.value.from || "field").replace(/"/g, '\\"')
-        selectedColumn.value.handlerTsCode = `(line: Message): CellHandler => {
-    // computed column: read the record and return a cell
-    return { text: String((line.json_content as any)?.["${path}"] ?? "") }
-}`
-    }
-    if (codeMode.value) {
-        const id = selectedColumn.value.id
-        if (!models[id]) {
-            models[id] = monaco.editor.createModel(selectedColumn.value.handlerTsCode || "", "typescript", monaco.Uri.parse("ts:" + id + ".ts"))
-        } else {
-            models[id].setValue(selectedColumn.value.handlerTsCode || "")
-        }
-        loadModel(editor, models[id], 'editor')
-    }
-}
-
-const save = () => {
-    if (!selectedColumn.value) {
-        throw new Error("Failed to update")
-    }
-
-    if (!codeMode.value) {
-        // a declaration needs a path; the code editor is not involved
-        if (!selectedColumn.value.from) {
-            saveColumnError.value = "Pick the field path this column reads (for example context.duration)."
-            return
-        }
-        saveColumnError.value = null
-        selectedColumn.value.handlerTsCode = ""
-        emit('edit', selectedColumn.value)
-        selectedColumn.value = undefined
-        return
-    }
-
-    let uri = monaco.Uri.parse("ts:" + selectedColumn.value!.id + ".ts")
-    let markers = monaco.editor.getModelMarkers({ resource: uri }).filter(m=>m.severity === monaco.MarkerSeverity.Error)
-
-    if (markers.length > 0) {
-        saveColumnError.value = markers.map(m => {
-            return "- " + m.message
-        }).join("\n")
-        return
-    } else {
-        saveColumnError.value = null
-    }
-
-    selectedColumn.value.handlerTsCode = monaco.editor.getModels().find(m => {
-        return m.uri.toString() === uri.toString()
-    })!.getValue()
-    selectedColumn.value.from = ""
-    emit('edit', selectedColumn.value)
-    selectedColumn.value = undefined
-}
 
 const saveSettings = () => {
     emit('settings-update', { ...settings.value! })
@@ -370,90 +278,6 @@ const loadModel = (editor: monaco.editor.IStandaloneCodeEditor, model: monaco.ed
             height: newh
         })
     })
-}
-
-const codeMode = ref(false)
-
-const columnTypeOf = (col: any): string => col.type || "string"
-
-const kindOfValue = (value: unknown): string => {
-    if (typeof value === "number") {
-        return "number"
-    }
-    if (typeof value === "boolean") {
-        return "bool"
-    }
-    if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}[T ]/.test(value)) {
-        return "timestamp"
-    }
-    return "string"
-}
-
-const add = () => {
-    // a column is a declaration (a path and a type) before it is ever code
-    codeMode.value = false
-    selectedColumn.value = {
-        id: "new",
-        name: "",
-        from: "",
-        type: "string",
-        handlerTsCode: "",
-        faceted: false
-    }
-
-    if (!models['new']) {
-        models['new'] = monaco.editor.createModel(EMPTY_COL, "typescript", monaco.Uri.parse("ts:new.ts"))
-    }
-
-    loadModel(editor, models['new'], 'editor')
-}
-
-const autoGenerate = () => {
-    if (!props.sampleLine || !props.sampleLine.json_content) {
-        return
-    }
-
-    // one declaration per field of the sample line — no code per column
-    const seen = new Set<string>()
-    const walk = (value: any, prefix: string) => {
-        if (value !== null && typeof value === "object") {
-            for (const [key, child] of Object.entries(value)) {
-                walk(child, prefix ? `${prefix}.${key}` : key)
-            }
-            return
-        }
-        if (prefix === "" || seen.has(prefix)) {
-            return
-        }
-        seen.add(prefix)
-        emit('edit', {
-            id: "new",
-            name: prefix,
-            from: prefix,
-            type: kindOfValue(value),
-            handlerTsCode: "",
-            faceted: false,
-        })
-    }
-    walk(props.sampleLine.json_content, "")
-}
-
-const toggleColumnFaceted = (colId: string) => {
-    selectedColumn.value = { ...props.layout.getColumn(colId) }
-    selectedColumn.value.faceted = !selectedColumn.value.faceted
-    emit('edit', selectedColumn.value)
-    selectedColumn.value = undefined
-}
-
-const toggleView = (colId: string) => {
-    selectedColumn.value = { ...props.layout.getColumn(colId) }
-    selectedColumn.value.hidden = !selectedColumn.value.hidden
-    emit('edit', selectedColumn.value)
-    selectedColumn.value = undefined
-}
-
-const removeCol = (colId: string) => {
-    emit('remove', colId)
 }
 
 const editMiddleware = (id: string) => {
@@ -539,8 +363,8 @@ const addMiddleware = () => {
                     v-tooltip="settingsChanged ? 'Save or discard settings first' : null">Close</button>
             </div>
 
-            <div class="settings" v-if="settings" :style="{display: selectedColumn ? 'none': 'block'}">
-                <h2>Settings
+            <div class="settings" v-if="settings">
+                <h2>Preferences
                 </h2>
                 <div class="block">
                     Order of entries
@@ -604,126 +428,6 @@ const addMiddleware = () => {
                     <button :disabled="!settingsChanged" @click="cancelSettings" class="btn-sm">Cancel</button>
                 </div>
                 <hr />
-            </div>
-            <div v-if="!selectedColumn" style="margin: 10px 0;">
-                <h2>Columns
-                    <button class="btn-sm" @click="add">Add</button>
-                    <button class="btn-sm" @click="autoGenerate">Auto-generate</button>
-                </h2>
-            </div>
-            <div class="column-edit">
-                <div v-if="!selectedColumn" v-for="col, k in layout.columns" :id="'container_' + col.name"
-                    style="margin-top:10px" class="col-row">
-                    <div class="name">{{ col.name }}
-                        <div class="col-nature muted" v-if="col.from">{{ col.from }} → {{ columnTypeOf(col) }}</div>
-                        <div class="col-nature" v-else><span class="tag">code</span></div>
-                    </div>
-                    <div class="controls">
-                        <button @click="edit(col.id)" class="btn-sm">Edit</button>
-                        <button @click="toggleView(col.id)" class="btn-sm"
-                            :class="{ active: !col.hidden }">Toggle</button>
-                        <button @click="toggleColumnFaceted(col.id)" :class="{ 'active': col.faceted }"
-                            class="btn-sm">Faceted</button>
-                        <button @click="removeCol(col.id)" class="btn-sm btn-danger">Remove</button>
-                        <button :disabled="k === 0" @click="$emit('move', col.id, -1)" class="btn-sm">Move up</button>
-                        <button :disabled="k === layout.columns.length - 1" @click="$emit('move', col.id, 1)"
-                            class="btn-sm">Move
-                            down</button>
-                    </div>
-                </div>
-                <div v-if="selectedColumn">
-                    <div class="row">
-                        <div>Name</div>
-                        <div>
-                            <input class="input" v-model="selectedColumn.name" type="text" />
-                        </div>
-                    </div>
-                    <div class="row" v-if="!codeMode">
-                        <div>Field path</div>
-                        <div>
-                            <input class="input" v-model="selectedColumn.from" type="text"
-                                placeholder="context.duration" />
-                        </div>
-                    </div>
-                    <div class="row" v-if="!codeMode">
-                        <div>Type</div>
-                        <div>
-                            <select class="input" v-model="selectedColumn.type">
-                                <option>string</option>
-                                <option>number</option>
-                                <option>bool</option>
-                                <option>timestamp</option>
-                                <option>json</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="row" v-if="!codeMode && selectedColumn.type === 'timestamp'">
-                        <div>Date format</div>
-                        <div>
-                            <input class="input" v-model="selectedColumn.dateFormat" type="text"
-                                placeholder="optional, e.g. 2006-01-02 15:04:05" />
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div>Column hidden</div>
-                        <div>
-                            <input v-model="selectedColumn.hidden" type="checkbox" />
-                        </div>
-                    </div>
-                    <div class="row">
-                        <div>Column width</div>
-                        <div>
-                            <input class="input" v-model="selectedColumn.width" type="number" />
-                        </div>
-                    </div>
-                    <div class="row" v-if="!codeMode">
-                        <div>Computed?</div>
-                        <div>
-                            <button class="btn-sm" @click="toggleCodeMode">edit as code</button>
-                            <span class="muted"> only for values that need logic</span>
-                        </div>
-                    </div>
-                    <div class="row" v-else>
-                        <div>Code column</div>
-                        <div>
-                            <button class="btn-sm" @click="toggleCodeMode">back to fields</button>
-                            <span class="muted"> JavaScript handler — the advanced path</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div style="margin:10px 0;" :style="{ 'display': (selectedColumn && codeMode) ? 'block' : 'none' }"
-                    id="editor">
-                </div>
-                <div v-if="saveColumnError" class="save-error error-bg" style="padding:10px">{{ saveColumnError }}</div>
-                <div style="margin-top:10px" v-if="selectedColumn">
-                    <button @click="save()">Save</button>
-                    <button @click="selectedColumn = undefined; saveColumnError = null">Cancel</button>
-                </div>
-            </div>
-            <div class="sample-line">
-                <hr />
-                <h2>Sample line preview
-                    <button class="btn-sm" @click="sampleLineVisible = !sampleLineVisible">Toggle sample line</button>
-                    <button class="btn-sm" v-if="sampleLineVisible" @click="$emit('update-sample-line')">Change
-                        line</button>
-
-                </h2>
-                <div v-if="sampleLineVisible">
-                    <div v-if="sampleLine">
-                        <h4>Field: content</h4>
-                        <pre>{{ sampleLine?.content }}</pre>
-                        <h4>Field: is_json</h4>
-                        <pre>{{ sampleLine?.is_json }}</pre>
-                        <h4>Field: json_content</h4>
-                        <pre>
-                            <VueJsonPretty :theme="'dark'" :data="sampleLine?.json_content"></VueJsonPretty>
-                        </pre>
-                    </div>
-                    <div v-else>
-                        <pre>No sample line provided</pre>
-                    </div>
-                </div>
             </div>
         </div>
     </div>

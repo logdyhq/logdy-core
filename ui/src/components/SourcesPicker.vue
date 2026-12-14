@@ -134,6 +134,9 @@ type PendingLoad = {
     scope: Array<{ source: string, item: SourceItem }>
 }
 const pendingLoad = ref<PendingLoad | null>(null)
+/** Editing the current load's columns: the wizard reopens on the loaded
+ *  files, applying replaces the layout and keeps the buffer. */
+const editing = ref(false)
 
 /** The per-line parser, for plain-text files: a JS function returning an
  *  object of fields. Code text + the fields its last run produced. */
@@ -275,14 +278,18 @@ const isPrevious = (path: string): boolean => previousPaths.value.has(path)
 /** Picks the columns a fresh wizard starts with: exact matches of the
  *  previous layout, then the mandatory timestamp field. */
 const selectDefaults = () => {
-    const previous = new Set(
-        ((store.layout?.columns ?? []) as Array<{ from?: string }>).map(c => c.from).filter(Boolean) as string[])
+    const previous = new Map<string, string>()
+    for (const col of ((store.layout?.columns ?? []) as Array<{ from?: string, type?: string }>)) {
+        if (col.from) {
+            previous.set(col.from, col.type || "string")
+        }
+    }
 
     const fields = wizardFields.value
     for (const field of fields) {
         if (previous.has(field.path)) {
             wizardSelected.value[field.path] = true
-            wizardTypes.value[field.path] = wizardType(field.kind)
+            wizardTypes.value[field.path] = previous.get(field.path)!
         }
     }
 
@@ -353,6 +360,14 @@ const openWizard = async () => {
 
     wizardLoading.value = false
     wizardSamples.value = samples
+
+    // a parser layout reopened for editing: its code, not a starter
+    if (editing.value && store.layout?.parser?.tsCode) {
+        wizardMode.value = "parser"
+        parserCode.value = store.layout.parser.tsCode
+        runParser()
+        return
+    }
 
     // no JSON fields: these are plain-text lines and need a per-line parser
     if (wizardMerged.value.length === 0) {
@@ -447,6 +462,9 @@ const loadReady = computed(() =>
  *  there are no files to weigh. */
 const loadLabel = computed(() => {
     const load = pendingLoad.value
+    if (editing.value) {
+        return "Apply columns"
+    }
     if (!load) {
         return "Load"
     }
@@ -495,6 +513,10 @@ const applyWizard = async () => {
         // the attach still runs: the local copy holds the layout
     }
     closeWizard()
+    if (editing.value) {
+        editing.value = false
+        return
+    }
     await attach(load.sources, load.items, true, load.follow)
 }
 
@@ -820,6 +842,36 @@ const loadedSummary = computed(() => {
 
 const stopping = ref(false)
 
+/** Reopens the columns step for the current load: the loaded files are the
+ *  sample scope and the current layout is the proposal. */
+const editColumns = async () => {
+    const scope: Array<{ source: string, item: SourceItem }> = []
+    let bytes = 0
+    for (const attachment of attachments.value) {
+        const detection = detections.value.find(d => d.source === attachment.source)
+        const items = detection?.items ?? []
+        const loaded = attachment.items && attachment.items.length > 0
+            ? items.filter(i => attachment.items!.includes(i.id))
+            : items.filter(i => i.kind === "file")
+        for (const item of loaded) {
+            if (item.kind !== "file") {
+                continue
+            }
+            scope.push({ source: attachment.source, item })
+            bytes += item.size || 0
+        }
+    }
+    editing.value = true
+    pendingLoad.value = {
+        sources: attachments.value.map(a => a.source),
+        follow: followNew.value,
+        fileCount: scope.length,
+        bytes,
+        scope,
+    }
+    await openWizard()
+}
+
 /** Stops following new lines: every attached source detaches; the buffer
  *  keeps what it holds until the next load replaces it. */
 const stopAll = async () => {
@@ -1002,6 +1054,7 @@ const startLoad = (sources: string[], items?: Record<string, string[]>) => {
         }
     }
 
+    editing.value = false
     pendingLoad.value = {
         sources,
         items: items && Object.keys(items).length > 0 ? items : undefined,
@@ -1071,9 +1124,12 @@ onMounted(() => {
                     · {{ loadedSummary.sources }} {{ loadedSummary.sources === 1 ? "source" : "sources" }}
                 </span>
             </div>
-            <button class="btn-sm" @click="stopAll" :disabled="stopping">
-                {{ stopping ? "Stopping…" : "Stop following new lines" }}
-            </button>
+            <span class="loaded-summary-actions">
+                <button class="btn-sm" @click="editColumns">Edit columns</button>
+                <button class="btn-sm" @click="stopAll" :disabled="stopping">
+                    {{ stopping ? "Stopping…" : "Stop following new lines" }}
+                </button>
+            </span>
         </div>
         <p class="hint" v-else-if="!unavailable">
             Pick the sources — and the files or services under them — to load into Logdy's buffer.
@@ -1327,7 +1383,8 @@ onMounted(() => {
                         <template v-if="loadReady">{{ loadLabel }}</template>
                         <template v-else>Pick a timestamp column</template>
                     </button>
-                    <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }} · the load replaces the buffer</span>
+                    <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }} ·
+                        {{ editing ? "the buffer keeps its records" : "the load replaces the buffer" }}</span>
                     <span class="muted" v-else>the timestamp column is required — the chart is built on it</span>
                 </div>
             </template>
