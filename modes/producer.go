@@ -10,7 +10,6 @@ import (
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/utils"
 	"github.com/sirupsen/logrus"
-	"github.com/valyala/fastjson"
 )
 
 var FallthroughGlobal = false
@@ -54,7 +53,7 @@ func ProduceMessageStringTimestamped(ch chan models.Message, line string, mt mod
 		ts = fromLine
 	}
 
-	produceLine(ch, line, mt, mo, ts, models.ContentRef{}, false, false)
+	produceLine(ch, line, mt, mo, ts, models.ContentRef{})
 }
 
 // ProduceMessageParsedLine produces a line the sources pipeline already
@@ -66,21 +65,29 @@ func ProduceMessageParsedLine(ch chan models.Message, line string, mt models.Log
 		line = utils.StripAnsi(line)
 	}
 
-	produceLine(ch, line, mt, mo, ts, ref, false, false)
+	produceLine(ch, line, mt, mo, ts, ref)
 }
 
-// ProduceMessageParsedLineValidated is ProduceMessageParsedLine for a line the
-// caller already stripped (or knows to be clean) and validated: the producer
-// skips both, so a caller that parses a line once does not pay for the check
-// twice.
-func ProduceMessageParsedLineValidated(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef, validJSON bool) {
-	produceLine(ch, line, mt, mo, ts, ref, validJSON, true)
-}
-
-func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef, validJSON, known bool) {
-	if !known {
-		validJSON = fastjson.Validate(line) == nil
+// looksLikeJSON is the ingest's JSON test: the line opens like a JSON
+// container. The sources are trusted, so no parse is spent proving the whole
+// line valid — a malformed one yields what the byte readers can extract, and
+// the delivery path (not the ingest) guards what it puts on the wire.
+func looksLikeJSON(line string) bool {
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case ' ', '\t', '\n', '\r':
+			continue
+		case '{', '[':
+			return true
+		default:
+			return false
+		}
 	}
+	return false
+}
+
+func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef) {
+	validJSON := looksLikeJSON(line)
 	var cs json.RawMessage
 	if validJSON {
 		// the payload is the content itself: a read-only view (nobody writes

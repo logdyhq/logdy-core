@@ -118,13 +118,6 @@ func facetData(msg models.Message) []byte {
 // false when the value shapes need the decoded path (an object or array read
 // as a string: the decoded rendering prints the Go value).
 func (s *Set) facetsFastLocked(data []byte) ([]models.Facet, bool) {
-	// EachKeyErr is permissive: a truncated or padded document still yields
-	// the fields it walked past. The decoded path validates through
-	// json.Unmarshal, so the byte pass only takes whole objects.
-	if !looksLikeJSONObject(data) {
-		return nil, false
-	}
-
 	vals := s.facetVals
 	for i := range vals {
 		vals[i] = facetFastVal{}
@@ -167,14 +160,6 @@ func (s *Set) facetsFastLocked(data []byte) ([]models.Facet, bool) {
 		return nil, true
 	}
 	return out, true
-}
-
-// looksLikeJSONObject reports whether the trimmed data starts with '{' and
-// ends with '}': the whole-object shape the byte pass assumes.
-func looksLikeJSONObject(data []byte) bool {
-	trimmed := bytes.TrimSpace(data)
-
-	return len(trimmed) >= 2 && trimmed[0] == '{' && trimmed[len(trimmed)-1] == '}'
 }
 
 // renderFacetFast renders one matched value the way the decoded path does:

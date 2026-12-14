@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"sync"
@@ -1342,6 +1343,12 @@ func (c *ClientsStruct) Start() {
 			// formats it, the buffer keeps the int64
 			if msg.Id == "" && msg.IdMicros != 0 {
 				msg.Id = strconv.FormatInt(msg.IdMicros, 10)
+			}
+			// the ingest trusts its sources and does not prove a payload
+			// valid; the wire does (a malformed json_content would fail the
+			// whole batch's marshal, not just its own record)
+			if msg.IsJson && len(msg.JsonContent) > 0 && !json.Valid(msg.JsonContent) {
+				msg.JsonContent = nil
 			}
 			// Rendering happens only when somebody is listening: an instance used
 			// purely through the API pays nothing for the UI's layout.

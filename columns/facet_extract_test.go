@@ -130,8 +130,10 @@ func declarativeFacetCases() []facetCase {
 			want: nil,
 		},
 		{
-			name: "a broken line has no facets", layout: two, line: `{"level":"x",`,
-			want: nil,
+			// the ingest trusts its sources: no pass proves the line valid, so
+			// a broken line yields the fields its prefix carries
+			name: "a broken line yields its prefix", layout: two, line: `{"level":"x",`,
+			want: []models.Facet{{Name: "Level", Value: "x"}},
 		},
 		{
 			name: "a layout without faceted columns has none", layout: `{"name":"t","columns":[

@@ -20,8 +20,9 @@ var (
 // sources manager does before the funnel sees the record.
 const benchJSONLine = `{"ts":"2026-12-14T10:04:30.123Z","diff_ms":30012,"level":"debug","msg":"Binance request","data":{"n":1,"price":1.25}}`
 
-// The JSON ingest path per line: the validation, the wanted-fields scan, the
-// timestamp, the labels and the origin.
+// The JSON ingest path per line: the wanted-fields scan, the timestamp, the
+// labels and the origin (the line's validation is gone: the sources are
+// trusted).
 func BenchmarkJSONLineFast(b *testing.B) {
 	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
 	if err != nil {
@@ -33,8 +34,7 @@ func BenchmarkJSONLineFast(b *testing.B) {
 	b.ReportAllocs()
 	b.SetBytes(int64(len(benchJSONLine)))
 	for i := 0; i < b.N; i++ {
-		valid := fastjson.Validate(benchJSONLine) == nil
-		jf.scan(benchJSONLine, valid)
+		jf.scan(benchJSONLine)
 		ts, _ := jf.timestamp()
 		file := jf.fileFieldsFor(path)
 		labs := jf.labels(file)
@@ -116,7 +116,8 @@ func BenchmarkParseTsValue(b *testing.B) {
 	}
 }
 
-// Where the per-line JSON ingest time goes, stage by stage.
+// Where the per-line JSON ingest time goes, stage by stage. The validation
+// stages are not on the path: they are measured for the record.
 func BenchmarkJSONLineStages(b *testing.B) {
 	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
 	if err != nil {
@@ -126,24 +127,26 @@ func BenchmarkJSONLineStages(b *testing.B) {
 	path := "/var/log/trader-out.log"
 	raw := []byte(benchJSONLine)
 
-	b.Run("validate-fastjson", func(b *testing.B) {
+	// the validation this ingest used to pay for, for comparison: the sources
+	// are trusted and the ingest no longer runs it
+	b.Run("validate-fastjson-removed", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			sinkValid = fastjson.Validate(benchJSONLine) == nil
 		}
 	})
-	b.Run("validate-encoding-json", func(b *testing.B) {
+	b.Run("validate-encoding-json-removed", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			sinkValid = json.Valid(raw)
 		}
 	})
-	jf.scan(benchJSONLine, true)
+	jf.scan(benchJSONLine)
 	file := jf.fileFieldsFor(path)
 	b.Run("scan", func(b *testing.B) {
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
-			jf.scan(benchJSONLine, true)
+			jf.scan(benchJSONLine)
 		}
 	})
 	b.Run("timestamp", func(b *testing.B) {

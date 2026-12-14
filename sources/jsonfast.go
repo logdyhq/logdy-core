@@ -13,7 +13,6 @@ import (
 	"github.com/buger/jsonparser"
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/modes"
-	"github.com/valyala/fastjson"
 )
 
 // The JSON ingest path reads only the fields a source's labels and timestamp
@@ -335,15 +334,14 @@ func lineBytes(s string) []byte {
 	return unsafe.Slice(unsafe.StringData(s), len(s))
 }
 
-// scan reads the wanted fields from one line into jf.vals. Only a line the
-// caller validated as JSON is read: EachKeyErr is permissive, so an unvalidated
-// read would extract fields from a line the flattened field map rejects as a
-// whole (a truncated object would keep the labels its prefix carries).
-func (jf *jsonFast) scan(line string, valid bool) {
+// scan reads the wanted fields from one line into jf.vals. The sources are
+// trusted: no pass validates the line first, so a malformed one yields the
+// fields its prefix carries (the byte readers stop at the break).
+func (jf *jsonFast) scan(line string) {
 	for i := range jf.vals {
 		jf.vals[i] = refVal{}
 	}
-	if !valid || len(jf.paths) == 0 {
+	if len(jf.paths) == 0 {
 		return
 	}
 
@@ -760,12 +758,13 @@ func (jf *jsonFast) unescape(b []byte) ([]byte, bool) {
 func (r *run) handleJSONLine(m *Manager, ev lineEvent) {
 	jf := r.jsonFast
 	line := ev.raw
-	// a raw ANSI escape inside the line makes it invalid JSON, so a clean line
-	// is the only one worth validating; the producer reuses the verdict (and
-	// skips its own validate) when nothing stripped the line
+	// a raw ANSI escape inside the line cannot be JSON: nothing to read there
 	clean := strings.IndexByte(line, 0x1b) < 0
-	valid := clean && fastjson.Validate(line) == nil
-	jf.scan(line, valid)
+	if clean {
+		jf.scan(line)
+	} else {
+		jf.scan("")
+	}
 
 	ts := time.Now()
 	if ev.tsOK {
@@ -813,9 +812,6 @@ func (r *run) handleJSONLine(m *Manager, ev lineEvent) {
 		m.Sources.Release(uint32(-int(ev.srcRef.Seg)))
 	}
 
-	if stripped {
-		modes.ProduceMessageParsedLineValidated(m.ch, line, LogType(labs.Level), origin, ts, srcRef, valid)
-		return
-	}
+	_ = stripped
 	modes.ProduceMessageParsedLine(m.ch, line, LogType(labs.Level), origin, ts, srcRef)
 }

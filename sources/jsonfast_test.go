@@ -55,7 +55,7 @@ func jsonFastResult(t *testing.T, d *Descriptor, path, line string) (time.Time, 
 	t.Helper()
 
 	jf := newJSONFast(d)
-	jf.scan(line, json.Valid([]byte(line)))
+	jf.scan(line)
 	ts, tsOK := jf.timestamp()
 	file := jf.fileFieldsFor(path)
 	labs := jf.labels(file)
@@ -179,6 +179,13 @@ func TestJSONFastMatchesTheFieldMap(t *testing.T) {
 	for name, d := range descs {
 		for _, path := range paths {
 			for _, line := range lines {
+				// a malformed line is the one place the fast path deliberately
+				// differs: the ingest trusts its sources and does not validate,
+				// so it takes the fields the prefix carries (see
+				// TestJSONFastTrustsTheSource)
+				if !json.Valid([]byte(line)) {
+					continue
+				}
 				refTs, refOK, refLabs, refOrigin := referenceJSON(t, d, path, line)
 				fastTs, fastOK, fastLabs, fastOrigin := jsonFastResult(t, d, path, line)
 
@@ -192,6 +199,49 @@ func TestJSONFastMatchesTheFieldMap(t *testing.T) {
 			}
 		}
 	}
+}
+
+// The ingest trusts its sources: no pass proves a line valid. A broken line
+// therefore keeps the fields its prefix carries — where the field-map parser
+// rejected the whole line — and the readers stop at the break.
+func TestJSONFastTrustsTheSource(t *testing.T) {
+	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
+	require.NoError(t, err)
+	d.Parse.TsField = ""
+	const errPath = "/var/log/worker-error.log" // stream=error: the fallback level
+
+	// sanity: the reference rejects each of these outright
+	for _, line := range []string{
+		`{"level":"debug",`,
+		`{"timestamp":"2026-12-11T20:12:12.311Z","level":"debug",`,
+		`{"level":"debug"} trailing junk`,
+	} {
+		_, ok, _, _ := referenceJSON(t, d, errPath, line)
+		require.False(t, ok)
+	}
+
+	// the prefix's own fields win over the stream fallback
+	_, _, labs, _ := jsonFastResult(t, d, errPath, `{"level":"debug",`)
+	assert.Equal(t, "debug", labs.Level)
+
+	// the timestamp in the prefix is read, without waiting for the frame
+	ts, ok, _, _ := jsonFastResult(t, d, errPath,
+		`{"timestamp":"2026-12-11T20:12:12.311Z","level":"debug",`)
+	require.True(t, ok)
+	assert.Equal(t, time.Date(2026, 12, 11, 20, 12, 12, 311_000_000, time.UTC).UnixMilli(), ts.UnixMilli())
+
+	// trailing bytes after the object do not discard what came before it
+	_, _, labs, _ = jsonFastResult(t, d, errPath, `{"level":"debug"} trailing junk`)
+	assert.Equal(t, "debug", labs.Level)
+
+	// a break inside a value: nothing of the line is taken, the filename
+	// fields still label it
+	_, _, labs, _ = jsonFastResult(t, d, errPath, `{"level":"deb`)
+	assert.Equal(t, "error", labs.Level, "the scan stopped mid-value: the stream decides")
+
+	// and a line that never opens like JSON reads nothing at all
+	_, _, labs, _ = jsonFastResult(t, d, errPath, `not json at all`)
+	assert.Equal(t, "error", labs.Level)
 }
 
 func TestJSONFastSampling(t *testing.T) {
