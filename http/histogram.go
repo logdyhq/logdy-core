@@ -299,6 +299,48 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			c.dropHistState(req.CacheKey)
 		}
 
+		// The axis follows the records that actually get bucketed. The cache
+		// remembers matches from earlier scan windows too; bucketing them
+		// against the narrower current window clamped every older match into
+		// the first bar (one 125k-record spike at the left edge).
+		first, last = 0, 0
+		found = false
+		for _, m := range state.matched {
+			if !inWindow(m.ts) {
+				continue
+			}
+			if !found {
+				first, last = m.ts, m.ts
+				found = true
+				continue
+			}
+			if m.ts < first {
+				first = m.ts
+			}
+			if m.ts > last {
+				last = m.ts
+			}
+		}
+		if !found {
+			first, last = req.FromTs, req.ToTs
+			if first == 0 {
+				first = last
+			}
+			if last == 0 {
+				last = first
+			}
+		}
+		result.FirstTs = first
+		result.LastTs = last
+		bucketMs = int64(1)
+		if last > first {
+			bucketMs = (last - first) / int64(buckets)
+			if bucketMs < 1 {
+				bucketMs = 1
+			}
+		}
+		result.BucketMs = bucketMs
+
 		matched := 0
 		for _, m := range state.matched {
 			if !inWindow(m.ts) {
@@ -533,7 +575,9 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 
 		if raw := query.Get("scan"); raw != "" {
 			scan, err := strconv.Atoi(raw)
-			if err != nil || scan <= 0 {
+			// zero means "no cap": an unfiltered chart describes the whole
+			// buffer instead of silently dropping the older half of it
+			if err != nil || scan < 0 {
 				httpError(fmt.Sprintf("invalid scan %q", raw), w, http.StatusBadRequest)
 				return
 			}

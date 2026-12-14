@@ -542,3 +542,71 @@ func TestHistogramGroupsByOrigin(t *testing.T) {
 		"origin_na":                     1,
 	}, totals)
 }
+
+// The incremental cache remembers matches from earlier scan windows; the axis
+// must cover those too, or every older match clamps into the first bar.
+func TestHistogramAxisFollowsCachedMatches(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+
+	base := int64(1700000000000)
+	push := func(from, to int) {
+		for i := from; i < to; i++ {
+			f.ch <- Message{Id: fmt.Sprint(i), Content: `{"level":"info"}`, JsonContent: []byte(`{"level":"info"}`),
+				IsJson: true, Ts: base + int64(i)*1000}
+		}
+	}
+
+	push(0, 100)
+	waitForTotal(t, f.clients, 100)
+
+	ask := func(scan int) HistogramResult {
+		r, err := f.clients.Histogram(HistogramRequest{CacheKey: "q", Buckets: 10, Scan: scan})
+		require.NoError(t, err)
+		return r
+	}
+
+	// first read only sees the newest ten records and caches them
+	first := ask(10)
+	require.Equal(t, base+99_000, first.LastTs)
+
+	// more records arrive; the next scan window is the next ten
+	push(100, 110)
+	waitForTotal(t, f.clients, 110)
+	second := ask(10)
+
+	// the cache holds matches 90..109: the axis must start at the oldest of
+	// them, not at the window the scan happened to cover
+	assert.Equal(t, base+90_000, second.FirstTs, "the axis covers every bucketed match")
+	assert.Equal(t, base+109_000, second.LastTs)
+
+	// and no bar swallows the records the window would have excluded
+	total := 0
+	for _, c := range second.Counts {
+		total += c
+	}
+	assert.Equal(t, 20, total)
+	assert.LessOrEqual(t, second.Counts[0], 10, "the older matches spread over the axis, not into the first bar")
+}
+
+// scan=0 asks for the whole window: an unfiltered chart must not silently
+// drop the older half of a big buffer.
+func TestHistogramScanZeroIsUncapped(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	base := int64(1700000000000)
+	for i := 0; i < 300; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: `{"level":"info"}`, IsJson: true, Ts: base + int64(i)*1000}
+	}
+	waitForTotal(t, f.clients, 300)
+
+	rec := httptest.NewRecorder()
+	handleV1Histogram(f.clients)(rec, httptest.NewRequest(http.MethodGet, "/api/v1/histogram?buckets=10&scan=0", nil))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var out HistogramResult
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	total := 0
+	for _, c := range out.Counts {
+		total += c
+	}
+	assert.Equal(t, 300, total, "scan=0 counts the whole window")
+}
