@@ -97,6 +97,10 @@ type run struct {
 	parser  LineParser
 	labeler *Labeler
 	fileRe  *regexp.Regexp
+	// jsonFast is the wanted-fields JSON ingest path (nil for other parse
+	// types): the labels, the timestamp and the origin without the full field
+	// map, which only the field inventory's sample needs.
+	jsonFast *jsonFast
 }
 
 // NewManager builds a manager over a registry. The channel is the same one
@@ -418,6 +422,9 @@ func (m *Manager) AttachItems(source string, ids []string, follow bool) (*Attach
 	}
 	r.parser = parser
 	r.labeler = NewLabeler(d.Map)
+	if d.Parse.Type == ParseJSON {
+		r.jsonFast = newJSONFast(d)
+	}
 	if d.Parse.FilePattern != "" {
 		if re, reErr := regexp.Compile(d.Parse.FilePattern); reErr == nil {
 			r.fileRe = re
@@ -560,6 +567,10 @@ type lineEvent struct {
 // record into the message channel. It is the single funnel every reader type
 // goes through — the plan's "same pipeline, new readers" rule.
 func (r *run) handleLine(m *Manager, ev lineEvent) {
+	if r.jsonFast != nil && len(ev.fields) == 0 {
+		r.handleJSONLine(m, ev)
+		return
+	}
 	parsedReleased := false
 	releaseParsed := func() {}
 	parsed := r.parser(ev.raw)

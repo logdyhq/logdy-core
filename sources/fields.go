@@ -952,3 +952,196 @@ func parseWith(spec ParseSpec) (LineParser, error) {
 		return nil, fmt.Errorf("unknown parse type %q", spec.Type)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// byte-level timestamp parsing (the JSON ingest path)
+// ---------------------------------------------------------------------------
+
+// parseTsBytes parses one timestamp value from its bytes: the same shapes
+// and formats as parseTsValue, with the common ISO/RFC3339 and numeric epoch
+// forms parsed in place (no string copy); anything else falls back to the
+// string parser.
+func parseTsBytes(b []byte, tsFormat string) (time.Time, bool) {
+	if tsFormat != "" {
+		t, err := time.ParseInLocation(tsFormat, string(b), time.Local)
+		if err != nil {
+			return time.Time{}, false
+		}
+		return t, true
+	}
+	if t, ok := parseIsoBytes(b); ok {
+		return t, true
+	}
+	if t, ok := parseEpochBytes(b); ok {
+		return t, true
+	}
+	return parseAutoTs(string(b))
+}
+
+// parseIsoBytes parses the ISO/RFC3339 shapes the auto layouts cover:
+// "2006-01-02T15:04:05[.frac][Z|±hh:mm]" and the space-separated form without
+// a zone. A named (" MST") or spaced zone, or anything out of range, is left
+// to the string parser so the accepted set stays exactly the same.
+func parseIsoBytes(b []byte) (time.Time, bool) {
+	// the smallest shape is 19 bytes: 2006-01-02T15:04:05
+	if len(b) < 19 {
+		return time.Time{}, false
+	}
+	digits := func(lo, hi int) (int, bool) {
+		n := 0
+		for i := lo; i < hi; i++ {
+			c := b[i]
+			if c < '0' || c > '9' {
+				return 0, false
+			}
+			n = n*10 + int(c-'0')
+		}
+		return n, true
+	}
+
+	year, ok1 := digits(0, 4)
+	month, ok2 := digits(5, 7)
+	day, ok3 := digits(8, 10)
+	hour, ok4 := digits(11, 13)
+	minute, ok5 := digits(14, 16)
+	second, ok6 := digits(17, 19)
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+		return time.Time{}, false
+	}
+	if b[4] != '-' || b[7] != '-' || (b[10] != 'T' && b[10] != ' ') || b[13] != ':' || b[16] != ':' {
+		return time.Time{}, false
+	}
+	if month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 || second > 59 {
+		return time.Time{}, false
+	}
+
+	i := 19
+	nanos := 0
+	if i < len(b) && b[i] == '.' {
+		i++
+		start := i
+		for i < len(b) && b[i] >= '0' && b[i] <= '9' {
+			i++
+		}
+		n := i - start
+		if n == 0 || n > 9 {
+			return time.Time{}, false
+		}
+		scale := 100_000_000
+		for k := 0; k < n; k++ {
+			nanos += int(b[start+k]-'0') * scale
+			scale /= 10
+		}
+	}
+
+	loc := time.Local
+	switch {
+	case i == len(b):
+		// no zone: the auto layouts parse it in the local zone
+	case b[i] == 'Z' && i+1 == len(b):
+		loc = time.UTC
+	case (b[i] == '+' || b[i] == '-') && i+6 == len(b) && b[i+3] == ':':
+		off, ok := digits(i+1, i+3)
+		if !ok {
+			return time.Time{}, false
+		}
+		mins, ok := digits(i+4, i+6)
+		if !ok || off > 23 || mins > 59 {
+			return time.Time{}, false
+		}
+		total := (off*60 + mins) * 60
+		if b[i] == '-' {
+			total = -total
+		}
+		loc = time.FixedZone("", total)
+	default:
+		// a spaced or named zone: the string parser handles those layouts
+		return time.Time{}, false
+	}
+
+	return time.Date(year, time.Month(month), day, hour, minute, second, nanos, loc), true
+}
+
+// parseEpochBytes parses a numeric epoch (seconds with an optional fraction,
+// or milliseconds/microseconds/nanoseconds by magnitude) like epochToTime.
+func parseEpochBytes(b []byte) (time.Time, bool) {
+	if len(b) == 0 || b[0] < '0' || b[0] > '9' {
+		return time.Time{}, false
+	}
+	fracStart := -1
+	for i := 0; i < len(b); i++ {
+		c := b[i]
+		if c >= '0' && c <= '9' {
+			continue
+		}
+		if c == '.' && fracStart < 0 {
+			fracStart = i
+			continue
+		}
+		return time.Time{}, false
+	}
+	// more than one dot
+	if fracStart >= 0 {
+		for i := fracStart + 1; i < len(b); i++ {
+			if b[i] == '.' {
+				return time.Time{}, false
+			}
+		}
+	}
+
+	intPart := b
+	if fracStart >= 0 {
+		intPart = b[:fracStart]
+		if fracStart == len(b)-1 {
+			// "123." is not an epoch the string parser accepts
+			return time.Time{}, false
+		}
+	}
+	sec, ok := atoiBytes(intPart)
+	if !ok {
+		return time.Time{}, false
+	}
+
+	var nanos int64
+	if fracStart >= 0 {
+		frac := b[fracStart+1:]
+		if len(frac) > 9 {
+			frac = frac[:9]
+		}
+		// scale "5" to 500000000 without allocating
+		for k := 0; k < len(frac); k++ {
+			nanos = nanos*10 + int64(frac[k]-'0')
+		}
+		for k := len(frac); k < 9; k++ {
+			nanos *= 10
+		}
+	}
+
+	switch {
+	case sec > 1e17:
+		return time.Unix(0, sec), true
+	case sec > 1e14:
+		return time.Unix(0, sec*1000), true
+	case sec > 1e11:
+		return time.Unix(0, sec*1_000_000), true
+	default:
+		return time.Unix(sec, nanos), true
+	}
+}
+
+// daysInMonth is the calendar check the ISO fast path makes so it never
+// accepts a date the string parser would reject.
+func daysInMonth(year, month int) int {
+	switch month {
+	case 1, 3, 5, 7, 8, 10, 12:
+		return 31
+	case 4, 6, 9, 11:
+		return 30
+	case 2:
+		if year%4 == 0 && (year%100 != 0 || year%400 == 0) {
+			return 29
+		}
+		return 28
+	}
+	return 0
+}

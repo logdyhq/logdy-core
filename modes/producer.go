@@ -54,7 +54,7 @@ func ProduceMessageStringTimestamped(ch chan models.Message, line string, mt mod
 		ts = fromLine
 	}
 
-	produceLine(ch, line, mt, mo, ts, models.ContentRef{})
+	produceLine(ch, line, mt, mo, ts, models.ContentRef{}, false, false)
 }
 
 // ProduceMessageParsedLine produces a line the sources pipeline already
@@ -66,13 +66,23 @@ func ProduceMessageParsedLine(ch chan models.Message, line string, mt models.Log
 		line = utils.StripAnsi(line)
 	}
 
-	produceLine(ch, line, mt, mo, ts, ref)
+	produceLine(ch, line, mt, mo, ts, ref, false, false)
 }
 
-func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef) {
-	validJson := fastjson.Validate(line)
+// ProduceMessageParsedLineValidated is ProduceMessageParsedLine for a line the
+// caller already stripped (or knows to be clean) and validated: the producer
+// skips both, so a caller that parses a line once does not pay for the check
+// twice.
+func ProduceMessageParsedLineValidated(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef, validJSON bool) {
+	produceLine(ch, line, mt, mo, ts, ref, validJSON, true)
+}
+
+func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time, ref models.ContentRef, validJSON, known bool) {
+	if !known {
+		validJSON = fastjson.Validate(line) == nil
+	}
 	var cs json.RawMessage
-	if validJson == nil {
+	if validJSON {
 		cs = json.RawMessage(line)
 	}
 
@@ -108,7 +118,7 @@ func produceLine(ch chan models.Message, line string, mt models.LogType, mo *mod
 		Mtype:       mt,
 		Content:     line,
 		JsonContent: cs,
-		IsJson:      validJson == nil,
+		IsJson:      validJSON,
 		BaseMessage: models.BaseMessage{MessageType: "log"},
 		Origin:      mo,
 		Ts:          ts.UnixMilli(),
