@@ -41,6 +41,44 @@ func parseFacetSelection(raw []string) map[string]map[string]bool {
 	return selection
 }
 
+// rowMatchesFacets reports whether a buffered row carries the selected facet
+// values, reading the indexed facets: the arena for rows the current layout
+// indexed, the memo for rows a layout change left stale — so a facet-only
+// filter never materialises a message.
+func (c *ClientsStruct) rowMatchesFacets(row models.Row, selection map[string]map[string]bool) bool {
+	if len(selection) == 0 {
+		return true
+	}
+
+	epoch := uint64(0)
+	if set := c.currentSet(); set != nil {
+		epoch = set.Epoch()
+	}
+
+	if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
+		matched := true
+		for name, values := range selection {
+			hit := false
+			c.facets.each(row.FacetBase, row.FacetCount, func(facetName, value string) {
+				if facetName == name && values[value] {
+					hit = true
+				}
+			})
+			if !hit {
+				matched = false
+				break
+			}
+		}
+		return matched
+	}
+
+	if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
+		return messageMatchesFacets(facets, selection)
+	}
+
+	return messageMatchesFacets(c.FacetsFor(c.rowMessage(row)), selection)
+}
+
 // messageMatchesFacets reports whether a record carries at least one selected
 // value for every selected facet.
 func messageMatchesFacets(facets []models.Facet, selection map[string]map[string]bool) bool {

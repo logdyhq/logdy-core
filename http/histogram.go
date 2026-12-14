@@ -25,6 +25,9 @@ const (
 type HistogramRequest struct {
 	// Filter decides whether a record is counted. Nil counts every record.
 	Filter func(models.Message) (bool, error)
+	// FacetMatch is the facet selection (name to allowed values; AND across
+	// names, OR within one), checked against the indexed facets — no body.
+	FacetMatch map[string]map[string]bool
 	// Buckets is how many bars the range is divided into.
 	Buckets int
 	// CacheKey names the question for incremental evaluation: the same key
@@ -248,7 +251,10 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				state.evaluated++
 
 				ok := true
-				if req.Filter != nil {
+				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(msg, req.FacetMatch) {
+					ok = false
+				}
+				if ok && req.Filter != nil {
 					var err error
 					ok, err = req.Filter(c.materialize(c.rowMessage(msg)))
 					if err != nil {
@@ -400,6 +406,9 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 
+			if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(msg, req.FacetMatch) {
+				continue
+			}
 			if req.Filter != nil {
 				ok, err := req.Filter(c.materialize(c.rowMessage(msg)))
 				if err != nil {
@@ -598,20 +607,9 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 			return
 		}
 
-		if selection := parseFacetSelection(query["facet"]); len(selection) > 0 {
-			base := filter
-			filter = func(msg models.Message) (bool, error) {
-				if base != nil {
-					ok, err := base(msg)
-					if err != nil || !ok {
-						return ok, err
-					}
-				}
-
-				return messageMatchesFacets(clients.FacetsFor(msg), selection), nil
-			}
-		}
-
+		// Facet selections are checked against the indexed facets, not the
+		// body: only the query filter materialises.
+		req.FacetMatch = parseFacetSelection(query["facet"])
 		req.Filter = filter
 
 		// The chart asks this question every tick; the key lets the engine

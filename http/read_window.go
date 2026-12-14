@@ -51,6 +51,11 @@ type ReadWindowRequest struct {
 	// the facet scan may then read the arena in place instead of
 	// materialising every message.
 	LayoutFacets bool
+	// FacetMatch is the UI's facet selection (name to allowed values; AND
+	// across names, OR within one). It is checked against the indexed facets —
+	// the arena or the memo — so a facet-only filter never materialises a
+	// record. Only Filter (the expression query) needs the body.
+	FacetMatch map[string]map[string]bool
 }
 
 // ReadWindowResult is one bounded read plus what a client needs to page on.
@@ -124,7 +129,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 	lo, hi := c.tsBoundsLocked(req)
 
 	bound := req.Limit
-	if req.Filter != nil || req.Facets != nil {
+	if req.Filter != nil || req.Facets != nil || len(req.FacetMatch) > 0 {
 		// A facet count describes the whole examined window, so the window has to
 		// be the scan budget rather than the page size.
 		bound = req.Scan
@@ -332,6 +337,10 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 					break
 				}
 				scanned++
+				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(row, req.FacetMatch) {
+					c.tickScan("facets", false)
+					continue
+				}
 				matched++
 				c.tickScan("facets", true)
 				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
@@ -373,7 +382,10 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 	matched := 0
 	for _, msg := range candidates {
 		ok := true
-		if req.Filter != nil {
+		if len(req.FacetMatch) > 0 && !messageMatchesFacets(c.FacetsFor(msg), req.FacetMatch) {
+			ok = false
+		}
+		if ok && req.Filter != nil {
 			var err error
 			ok, err = req.Filter(c.materialize(msg))
 			if err != nil {
@@ -422,7 +434,10 @@ func (c *ClientsStruct) applyReadFilter(result ReadWindowResult, candidates []mo
 		lastSeq = msg.Seq
 
 		matched := true
-		if req.Filter != nil {
+		if len(req.FacetMatch) > 0 && !messageMatchesFacets(c.FacetsFor(msg), req.FacetMatch) {
+			matched = false
+		}
+		if matched && req.Filter != nil {
 			ok, err := req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
@@ -511,6 +526,12 @@ func (c *ClientsStruct) applyTailFilter(result ReadWindowResult, candidates []mo
 			continue
 		}
 		scanned++
+
+		// the facet selection reads the indexed facets; only the query
+		// filter below pays for the body
+		if len(req.FacetMatch) > 0 && !messageMatchesFacets(c.FacetsFor(msg), req.FacetMatch) {
+			continue
+		}
 
 		if req.Filter != nil {
 			ok, err := req.Filter(c.materialize(msg))

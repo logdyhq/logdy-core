@@ -328,21 +328,9 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			return
 		}
 
-		// Facet selections narrow the counts exactly as they narrow the records.
-		if selection := parseFacetSelection(query["facet"]); len(selection) > 0 {
-			base := filter
-			filter = func(msg models.Message) (bool, error) {
-				if base != nil {
-					ok, err := base(msg)
-					if err != nil || !ok {
-						return ok, err
-					}
-				}
-
-				return messageMatchesFacets(clients.FacetsFor(msg), selection), nil
-			}
-		}
-
+		// Facet selections narrow the counts exactly as they narrow the records:
+		// checked against the indexed facets, never by materialising a message.
+		req.FacetMatch = parseFacetSelection(query["facet"])
 		req.Filter = filter
 		req.Facets = clients.FacetsFor
 		req.LayoutFacets = true
@@ -441,20 +429,8 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 
 		// Facet selections filter on the values the layout produced, not on JSON
 		// fields, so they are applied against the facet index rather than as a
-		// query expression.
-		if selection := parseFacetSelection(query["facet"]); len(selection) > 0 {
-			base := req.Filter
-			req.Filter = func(msg models.Message) (bool, error) {
-				if base != nil {
-					ok, err := base(msg)
-					if err != nil || !ok {
-						return ok, err
-					}
-				}
-
-				return messageMatchesFacets(clients.FacetsFor(msg), selection), nil
-			}
-		}
+		// query expression — no body, no materialisation.
+		req.FacetMatch = parseFacetSelection(query["facet"])
 
 		started := time.Now()
 		result, err := clients.ReadWindow(req)

@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"testing"
@@ -276,4 +277,29 @@ func TestFacetSelectionIsIgnoredWhenMalformed(t *testing.T) {
 	_, body := f.records(t, "limit=100&facet=nonsense&facet=:value&order=desc")
 
 	assert.Len(t, body.Items, 20, "a malformed selection must not filter everything out")
+}
+
+// A facet selection is checked against the indexed facets: a record whose body
+// is gone still matches its facets — the expression query is the only filter
+// that reads a body.
+func TestFacetSelectionNeedsNoBody(t *testing.T) {
+	f := facetFixture(t, 20)
+
+	// a lost body store: the inline table the rows point at is gone, so every
+	// record's content and JSON payload can no longer be read
+	f.clients.ringMu.Lock()
+	f.clients.inline = nil
+	f.clients.ringMu.Unlock()
+
+	_, body := f.records(t, "limit=100&facets=1&facet=Level:error")
+
+	require.Len(t, body.Items, 10, "the selection filters record by record")
+	for _, item := range body.Items {
+		assert.Empty(t, item.Content, "the body is not there to read")
+	}
+	assert.Equal(t, map[string]int{"error": 10}, facetCount(body, "Level"))
+
+	_, facets := f.facetsOf(t, url.Values{"facet": {"Level:error"}})
+	assert.Equal(t, 10, facets.FacetRecords)
+	assert.Equal(t, map[string]int{"error": 10}, countsOf(facets, "Level"))
 }
