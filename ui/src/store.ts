@@ -788,9 +788,15 @@ export const useMainStore = defineStore("main", () => {
         }
 
         // Matching outside the column data must see every record: a query is
-        // a full scan, and its progress is shown while it walks.
-        if (effectiveQuery.value) {
+        // a full scan, and its progress is shown while it walks. A facet
+        // selection reads the index, so it is a full scan too — a scan budget
+        // here hid the older records a selection matched (the facet count
+        // said 59.9K while the read returned a handful).
+        const hasFacetSelection = Object.keys(selectedFacetValues()).length > 0
+        if (effectiveQuery.value || hasFacetSelection) {
             query.fullScan = true
+        }
+        if (effectiveQuery.value) {
             startScanPolling()
         }
 

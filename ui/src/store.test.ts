@@ -800,6 +800,14 @@ describe("row marks", () => {
         await store.loadPage()
         expect(calls[calls.length - 1].fullScan).toBeFalsy()
 
+        // a facet selection reads the index: it scans the whole buffer too
+        store.facets = {
+            Level: { name: "Level", toggled: true, items: [{ label: "error", count: 1, selected: true }] },
+        } as any
+        await store.loadPage()
+        expect(calls[calls.length - 1].fullScan).toBe(true)
+        store.facets = {}
+
         // while a scan walks, the status endpoint feeds the progress
         store.applySearchQuery('raw == "needle"')
         ;(source as any).fetchScanStatus.mockResolvedValueOnce({
