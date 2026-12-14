@@ -660,6 +660,19 @@ type facetCacheEntry struct {
 // growing with a buffer that recycles.
 const facetCacheCap = 200_000
 
+// cachedRowFacets returns the memoised facets of a row for the given epoch
+// without building the message: a stale-epoch count reads them per row and
+// the message copy was the bulk of the hit cost.
+func (c *ClientsStruct) cachedRowFacets(seq uint64, epoch uint64) ([]models.Facet, bool) {
+	c.facetCacheMu.Lock()
+	entry, ok := c.facetCache[seq]
+	c.facetCacheMu.Unlock()
+	if ok && entry.epoch == epoch {
+		return entry.facets, true
+	}
+	return nil, false
+}
+
 // facetCacheCeiling returns the memo's entry ceiling: the static cap, raised
 // to the size of the scanned window when a scan knows it is larger. A layout
 // change makes every row's indexed facets stale, and a ceiling below the row

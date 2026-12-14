@@ -348,10 +348,12 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 						}
 						values[value]++
 					})
+				} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
+					// the memo already holds the re-evaluated facets: no
+					// message copy, no slice per facet
+					result.Facets = addFacetCounts(result.Facets, facets)
 				} else {
-					for _, facet := range req.Facets(c.rowMessage(row)) {
-						result.Facets = addFacetCounts(result.Facets, []models.Facet{facet})
-					}
+					result.Facets = addFacetCounts(result.Facets, req.Facets(c.rowMessage(row)))
 				}
 			}
 			c.ringMu.RUnlock()
