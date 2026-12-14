@@ -983,8 +983,9 @@ export const useMainStore = defineStore("main", () => {
 
         try {
             const wholeBuffer = viewRange.value === null
-            const filtered = breserQuery.value.trim().length > 0 ||
-                Object.keys(selectedFacetValues()).length > 0
+            // a facet selection reads the index: only the expression query
+            // materialises records and needs the scan budget
+            const filtered = breserQuery.value.trim().length > 0
 
             const next = await dataSource.value.fetchHistogram({
                 query: breserQuery.value,
@@ -1253,7 +1254,10 @@ export const useMainStore = defineStore("main", () => {
             const result = await dataSource.value.fetchFacets({
                 query: effectiveQuery.value,
                 facets: selectedFacetValues(),
-                scan: DEFAULT_SCAN,
+                // the whole buffer unless an expression query runs: a facet
+                // selection reads the index (no bodies), so it needs no
+                // budget — a cap here hid the older records behind a 200k cut
+                scan: effectiveQuery.value ? DEFAULT_SCAN : 0,
                 timeFrom: datepicker.value.from > 0 ? datepicker.value.from * 1000 : undefined,
                 timeTo: readTimeTo(),
             })

@@ -5,7 +5,7 @@ import { nextTick } from "vue"
 
 import { useMainStore } from "./store"
 import { useFilterStore } from "./stores/filter"
-import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage } from "./data"
+import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage, DEFAULT_SCAN } from "./data"
 import type { Message } from "./types"
 
 const message = (seq: number, overrides: Partial<Message> = {}): Message => ({
@@ -538,6 +538,32 @@ describe("facet counts", () => {
 
         expect(countOf("Level", "error")).toBe(2)
         expect(store.facetRecords).toBe(3)
+    })
+
+    it("counts the whole buffer unless an expression query runs", async () => {
+        const { source } = fakeSource(async () => page())
+        source.fetchFacets = vi.fn(async () => facetPage(3, 1))
+        store.setDataSource(source)
+        await store.loadPage()
+        await store.loadFacets(true)
+
+        const scanOf = () => ((source.fetchFacets as ReturnType<typeof vi.fn>).mock.calls.at(-1)![0] as RecordsQuery).scan
+
+        // no query: the count describes the whole buffer (a scan cap hid the
+        // older records behind a 200k cut)
+        expect(scanOf()).toBe(0)
+
+        // a facet selection reads the index — still no budget
+        store.facets = {
+            Level: { name: "Level", toggled: true, items: [{ label: "error", count: 3, selected: true }] },
+        } as any
+        await store.loadFacets(true)
+        expect(scanOf()).toBe(0)
+
+        // the expression query materialises records: the budget applies
+        store.applySearchQuery('level == "error"')
+        await store.loadFacets(true)
+        expect(scanOf()).toBe(DEFAULT_SCAN)
     })
 
     it("is read from the facet source, over the whole buffer", async () => {
