@@ -85,6 +85,20 @@ type Set struct {
 	// faceted counts the columns that produce facets. Without any, a buffer has
 	// nothing to index and paying for a JS call per record would be waste.
 	faceted int
+	// facetJS counts the faceted JavaScript handlers: only those need the goja
+	// line object built at ingest (a JS column that is not faceted runs at
+	// read time, not here).
+	facetJS int
+	// facetFast is the one-pass byte extraction for declarative faceted
+	// columns: the compiled columns, their unique paths and the scratch the
+	// pass works in. facetFastOK says every faceted column qualifies.
+	facetFast      []facetFastCol
+	facetFastPaths [][]string
+	facetFastOK    bool
+	facetVals      []facetFastVal
+	facetOut       []models.Facet
+	facetIntern    map[string]string
+	unescapeBuf    []byte
 }
 
 var setEpoch atomic.Uint64
@@ -206,6 +220,8 @@ func Compile(layoutJSON []byte) (*Set, error) {
 		set.hasJS = true
 	}
 
+	facetFastOK := true
+
 	for _, col := range parsed.Columns {
 		id := col.ID
 		if id == "" {
@@ -220,6 +236,9 @@ func Compile(layoutJSON []byte) (*Set, error) {
 			}
 			if col.Faceted {
 				set.faceted++
+				if !set.addFacetFast(col.Name, extract) {
+					facetFastOK = false
+				}
 			}
 			set.columns = append(set.columns, Column{ID: id, Name: col.Name})
 			if col.Type == "timestamp" && set.tsExtract == nil {
@@ -249,6 +268,8 @@ func Compile(layoutJSON []byte) (*Set, error) {
 
 		if col.Faceted {
 			set.faceted++
+			set.facetJS++
+			facetFastOK = false
 		}
 
 		set.hasJS = true
@@ -258,6 +279,12 @@ func Compile(layoutJSON []byte) (*Set, error) {
 			faceted: col.Faceted,
 			fn:      fn,
 		})
+	}
+
+	set.facetFastOK = facetFastOK && set.faceted > 0 && len(set.facetFast) == set.faceted
+	if set.facetFastOK {
+		set.facetVals = make([]facetFastVal, len(set.facetFastPaths))
+		set.facetOut = make([]models.Facet, 0, len(set.facetFast))
 	}
 
 	for _, mw := range parsed.Settings.Middlewares {
@@ -543,6 +570,25 @@ func (s *Set) SetTimeout(timeout time.Duration) {
 // only part of a record that has to be computed for every record; cells are a
 // presentation detail and stay lazy.
 func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
+	if s == nil || !s.HasFaceted() {
+		return nil, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	// The declarative faceted columns read the record's JSON bytes in one
+	// pass: no decode into a map, no per-value strings beyond the interned
+	// ones. Value shapes the byte pass cannot render (an object printed as a
+	// string) fall through to the decoded path below.
+	if s.facetFastOK {
+		if data := facetData(msg); data != nil {
+			if facets, ok := s.facetsFastLocked(data); ok {
+				return facets, nil
+			}
+		}
+	}
+
 	// one decode serves every declarative column of this record
 	var payload any
 	payloadDecoded := false
@@ -555,15 +601,9 @@ func (s *Set) EvaluateFacets(msg models.Message) ([]models.Facet, error) {
 		}
 		return payload
 	}
-	if !s.HasFaceted() {
-		return nil, nil
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
 
 	var line *goja.Object
-	if s.hasJS {
+	if s.facetJS > 0 {
 		var err error
 		line, err = lineObject(s.vm, msg)
 		if err != nil {
