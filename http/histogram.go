@@ -228,7 +228,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		// that arrived since are evaluated. The remembered matches are then
 		// bucketed — no message touched, no filter run.
 		c.histMu.Lock()
-		state := c.histStateFor(req.CacheKey)
+		state := c.histStateFor(req.CacheKey, int(window.Count))
 		c.histMu.Unlock()
 
 		c.beginScan("histogram", int64(examined))
@@ -260,11 +260,18 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 					continue
 				}
 
-				message := c.rowMessage(msg)
+				// groups are only computed when the chart splits by a
+				// facet: ungrouped charts paid two facet-slice copies and a
+				// materialisation per row for nothing
+				var groups []string
+				if req.Group != "" {
+					message := c.rowMessage(msg)
+					groups = groupValues(c.FacetsFor(message), message, req.Group)
+				}
 				state.matched = append(state.matched, histMatch{
 					seq:    msg.Seq,
 					ts:     msg.Ts,
-					groups: groupValues(c.FacetsFor(message), message, req.Group),
+					groups: groups,
 				})
 			}
 			return true
@@ -285,10 +292,10 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			}
 		}
 
-		// a question whose cache outgrew its budget is dropped whole: the
-		// next evaluation goes cold instead of remembering half the buffer
-		// in a hash map
-		if len(state.matched) > histStateEntryCap {
+		// the cache is bounded by the buffer itself: one entry per record is
+		// the natural ceiling, so a full-buffer question stays warm instead
+		// of being dropped on every tick (which made every chart read cold)
+		if window.Count > 0 && len(state.matched) > int(window.Count) {
 			c.dropHistState(req.CacheKey)
 		}
 
@@ -382,6 +389,9 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 			// A record can carry several values of the same facet (a tag list): each
 			// one gets the record, so a stacked bar can total more than the plain one.
+			if req.Group == "" {
+				continue
+			}
 			message := c.rowMessage(msg)
 			for _, value := range groupValues(c.FacetsFor(message), message, req.Group) {
 				group, ok := series[value]

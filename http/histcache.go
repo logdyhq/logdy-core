@@ -34,10 +34,6 @@ const histStateCap = 4
 // full matches of a 200k buffer cost ~100MB of live heap.
 const histEntryCap = 250_000
 
-// histStateEntryCap bounds ONE question: the delta path grows a state's map
-// record by record as a live tail feeds it, so a create-time budget alone
-// is no bound at all.
-const histStateEntryCap = 150_000
 
 // dropHistState forgets a question's cache (it outgrew its budget).
 func (c *ClientsStruct) dropHistState(key string) {
@@ -51,8 +47,10 @@ func (c *ClientsStruct) dropHistState(key string) {
 }
 
 // histStateFor returns the state for one question, creating or evicting as
-// needed. Callers hold histMu.
-func (c *ClientsStruct) histStateFor(key string) *histState {
+// needed. Callers hold histMu. bufferCount is the current record count: the
+// cache budget scales with it, because one entry per record is the natural
+// ceiling and anything smaller would make a full-buffer chart cold forever.
+func (c *ClientsStruct) histStateFor(key string, bufferCount int) *histState {
 	if c.histStates == nil {
 		c.histStates = map[string]*histState{}
 	}
@@ -66,7 +64,11 @@ func (c *ClientsStruct) histStateFor(key string) *histState {
 	for _, s := range c.histStates {
 		total += len(s.matched)
 	}
-	for len(c.histOrder) > 0 && total+c.ring.Len() > histEntryCap {
+	budget := histEntryCap
+	if bufferCount*2 > budget {
+		budget = bufferCount * 2
+	}
+	for len(c.histOrder) > 0 && total+bufferCount > budget {
 		oldest := c.histOrder[0]
 		c.histOrder = c.histOrder[1:]
 		if s, ok := c.histStates[oldest]; ok {

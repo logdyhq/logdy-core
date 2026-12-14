@@ -971,36 +971,52 @@ export const useMainStore = defineStore("main", () => {
         void loadHistogram()
     }
 
+    // The latest chart read wins: live ticks and width changes can overlap,
+    // and a slow response landing late used to overwrite a newer one.
+    let histogramSeq = 0
+
     const loadHistogram = async () => {
         if (!dataSource.value) {
             return
         }
 
+        const seq = ++histogramSeq
         histogramLoading.value = true
         startScanPolling()
 
         try {
             const wholeBuffer = viewRange.value === null
+            const filtered = breserQuery.value.trim().length > 0 ||
+                Object.keys(selectedFacetValues()).length > 0
 
-            histogram.value = await dataSource.value.fetchHistogram({
+            const next = await dataSource.value.fetchHistogram({
                 query: breserQuery.value,
                 facets: selectedFacetValues(),
-                scan: DEFAULT_SCAN,
+                // an unfiltered chart describes the whole buffer: capping the
+                // scan would silently drop the older half of a big buffer
+                scan: filtered ? DEFAULT_SCAN : 0,
                 buckets: histogramBuckets.value,
                 fromTs: viewRange.value?.from,
                 toTs: viewRange.value?.to,
                 group: groupBy.value ?? undefined,
             })
 
-            if (wholeBuffer && histogram.value.lastTs > histogram.value.firstTs) {
-                bufferRange.value = { from: histogram.value.firstTs, to: histogram.value.lastTs }
+            if (seq !== histogramSeq) {
+                return
+            }
+            histogram.value = next
+
+            if (wholeBuffer && next.lastTs > next.firstTs) {
+                bufferRange.value = { from: next.firstTs, to: next.lastTs }
             }
         } catch {
-            // A bad query already shows its error in the search bar; the chart is
-            // not the place to report it twice.
-            histogram.value = null
+            // A bad query already shows its error in the search bar; a
+            // transient failure must not blank the chart — the last data
+            // stays on screen until a read lands.
         } finally {
-            histogramLoading.value = false
+            if (seq === histogramSeq) {
+                histogramLoading.value = false
+            }
         }
     }
 
