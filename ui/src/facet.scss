@@ -42,7 +42,11 @@
             padding: 4px 4px;
 
             &.facet-selected {
-                background: var(--hl-bg2);
+                /* --hl-bg2 sits a hair above the panel background: a selected
+                   facet has to read at a glance, so the accent bar and tint
+                   carry it */
+                background: color-mix(in srgb, var(--info) 34%, transparent);
+                box-shadow: inset 3px 0 0 var(--info);
                 font-weight: 600;
             }
         }
