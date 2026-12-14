@@ -34,7 +34,6 @@ const histStateCap = 4
 // full matches of a 200k buffer cost ~100MB of live heap.
 const histEntryCap = 250_000
 
-
 // dropHistState forgets a question's cache (it outgrew its budget).
 func (c *ClientsStruct) dropHistState(key string) {
 	delete(c.histStates, key)
