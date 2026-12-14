@@ -801,11 +801,11 @@ onMounted(() => {
         <div class="loaded-summary" v-if="readingCount > 0">
             <div class="loaded-summary-line">
                 <span class="loaded-dot">●</span>
-                Loaded {{ loadedSummary.files }} file(s) ·
+                Loaded {{ loadedSummary.files }} {{ loadedSummary.files === 1 ? "file" : "files" }} ·
                 {{ formatSize(loadedSummary.bytes) }} ·
-                {{ loadedSummary.records.toLocaleString() }} records
+                {{ loadedSummary.records.toLocaleString() }} {{ loadedSummary.records === 1 ? "record" : "records" }}
                 <span class="muted" v-if="loadedSummary.sources !== loadedSummary.files">
-                    · {{ loadedSummary.sources }} source(s)
+                    · {{ loadedSummary.sources }} {{ loadedSummary.sources === 1 ? "source" : "sources" }}
                 </span>
             </div>
             <button class="btn-sm" @click="stopAll" :disabled="stopping">
