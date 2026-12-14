@@ -85,7 +85,6 @@ func (m Message) Row() Row {
 	return r
 }
 
-
 // SizeofRow is the row's storage footprint (it is pointer-free by design:
 // the buffer keeps it in a byte arena).
 var SizeofRow = int(unsafe.Sizeof(Row{}))

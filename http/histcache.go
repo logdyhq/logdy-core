@@ -23,7 +23,7 @@ type histState struct {
 	// matched is sorted by seq and append-only (fills are gated by
 	// scannedUpTo): a dense slice at ~40B an entry against ~80B+ of map
 	// slot. Pruning drops from the front.
-	matched   []histMatch
+	matched []histMatch
 }
 
 const histStateCap = 4
