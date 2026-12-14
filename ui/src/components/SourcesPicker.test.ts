@@ -903,13 +903,15 @@ describe("editing the current load's columns", () => {
         const picked = wrapper.findAll(".wizard-field input[type=checkbox]")
             .filter(c => (c.element as HTMLInputElement).checked)
         expect(picked).toHaveLength(2)
-        expect(wrapper.find(".wizard-foot button").text()).toContain("Apply columns")
+        expect(wrapper.find(".wizard-foot button").text()).toContain("Apply columns & reload")
 
         await wrapper.find(".wizard-foot button").trigger("click")
         await flushPromises()
 
         expect(wrapper.emitted()["replace-columns"]).toBeTruthy()
-        expect(api.client.sourcesAttach).not.toHaveBeenCalled()
+        // columns apply at ingest: applying them reloads the pick from scratch
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
+            { nginx: ["/var/log/nginx/access.log"] }, true, true)
         mainStore.layout = undefined
     })
 })

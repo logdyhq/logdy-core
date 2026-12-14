@@ -293,6 +293,11 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 	if req.Scan > 0 && budget > req.Scan {
 		budget = req.Scan
 	}
+	// the facet memo's ceiling follows the window being counted: after a
+	// layout change every row is stale and recomputed through it
+	if budget > 0 {
+		c.facetCacheLimit.Store(int64(budget))
+	}
 
 	c.ringMu.RUnlock()
 

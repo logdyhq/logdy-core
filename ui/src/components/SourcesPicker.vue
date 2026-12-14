@@ -463,7 +463,7 @@ const loadReady = computed(() =>
 const loadLabel = computed(() => {
     const load = pendingLoad.value
     if (editing.value) {
-        return "Apply columns"
+        return "Apply columns & reload"
     }
     if (!load) {
         return "Load"
@@ -513,10 +513,8 @@ const applyWizard = async () => {
         // the attach still runs: the local copy holds the layout
     }
     closeWizard()
-    if (editing.value) {
-        editing.value = false
-        return
-    }
+    editing.value = false
+    // columns and the parser are applied at ingest: a column change is a load
     await attach(load.sources, load.items, true, load.follow)
 }
 
@@ -862,8 +860,15 @@ const editColumns = async () => {
         }
     }
     editing.value = true
+    const items: Record<string, string[]> = {}
+    for (const attachment of attachments.value) {
+        if (attachment.items && attachment.items.length > 0) {
+            items[attachment.source] = [...attachment.items]
+        }
+    }
     pendingLoad.value = {
         sources: attachments.value.map(a => a.source),
+        items: Object.keys(items).length > 0 ? items : undefined,
         follow: followNew.value,
         fileCount: scope.length,
         bytes,
@@ -1384,7 +1389,7 @@ onMounted(() => {
                         <template v-else>Pick a timestamp column</template>
                     </button>
                     <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }} ·
-                        {{ editing ? "the buffer keeps its records" : "the load replaces the buffer" }}</span>
+                        the load replaces the buffer, columns apply at ingest</span>
                     <span class="muted" v-else>the timestamp column is required — the chart is built on it</span>
                 </div>
             </template>

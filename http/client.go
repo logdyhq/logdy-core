@@ -241,6 +241,9 @@ type ClientsStruct struct {
 	// ever needs to happen once per layout change.
 	facetCacheMu sync.Mutex
 	facetCache   map[uint64]facetCacheEntry
+	// facetCacheLimit is the window size the last scans worked over: the
+	// memo's ceiling follows it so a stale-layout window stays cached
+	facetCacheLimit atomic.Int64
 	// columnsLoader renders layout columns for messages delivered to clients. It
 	// is an atomic pointer because the delivery loop starts before the loader is
 	// attached.
@@ -657,6 +660,19 @@ type facetCacheEntry struct {
 // growing with a buffer that recycles.
 const facetCacheCap = 200_000
 
+// facetCacheCeiling returns the memo's entry ceiling: the static cap, raised
+// to the size of the scanned window when a scan knows it is larger. A layout
+// change makes every row's indexed facets stale, and a ceiling below the row
+// count used to make the memo thrash (fill, reset, refill) and recompute the
+// whole window on every request.
+func (c *ClientsStruct) facetCacheCeiling() int {
+	limit := facetCacheCap
+	if n := int(c.facetCacheLimit.Load()); n > limit {
+		limit = n
+	}
+	return limit
+}
+
 // FacetsFor returns the facet values for one message.
 //
 // The buffer stores them when a message arrives. A layout reload replaces the
@@ -689,7 +705,7 @@ func (c *ClientsStruct) FacetsFor(msg Message) []models.Facet {
 	}
 
 	c.facetCacheMu.Lock()
-	if c.facetCache == nil || len(c.facetCache) >= facetCacheCap {
+	if c.facetCache == nil || len(c.facetCache) >= c.facetCacheCeiling() {
 		c.facetCache = map[uint64]facetCacheEntry{}
 	}
 	c.facetCache[msg.Seq] = facetCacheEntry{epoch: epoch, facets: facets}
