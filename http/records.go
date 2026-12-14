@@ -330,7 +330,7 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 
 		// Facet selections narrow the counts exactly as they narrow the records:
 		// checked against the indexed facets, never by materialising a message.
-		req.FacetMatch = parseFacetSelection(query["facet"])
+		req.FacetMatch = clients.compileFacetMatch(parseFacetSelection(query["facet"]))
 		req.Filter = filter
 		req.Facets = clients.FacetsFor
 		req.LayoutFacets = true
@@ -430,7 +430,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 		// Facet selections filter on the values the layout produced, not on JSON
 		// fields, so they are applied against the facet index rather than as a
 		// query expression — no body, no materialisation.
-		req.FacetMatch = parseFacetSelection(query["facet"])
+		req.FacetMatch = clients.compileFacetMatch(parseFacetSelection(query["facet"]))
 
 		started := time.Now()
 		result, err := clients.ReadWindow(req)

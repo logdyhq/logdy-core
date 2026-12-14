@@ -51,11 +51,11 @@ type ReadWindowRequest struct {
 	// the facet scan may then read the arena in place instead of
 	// materialising every message.
 	LayoutFacets bool
-	// FacetMatch is the UI's facet selection (name to allowed values; AND
-	// across names, OR within one). It is checked against the indexed facets —
-	// the arena or the memo — so a facet-only filter never materialises a
-	// record. Only Filter (the expression query) needs the body.
-	FacetMatch map[string]map[string]bool
+	// FacetMatch is the UI's facet selection, compiled against the arena's
+	// name ids (AND across names, OR within one). It is checked against the
+	// indexed facets — the arena or the memo — so a facet-only filter never
+	// materialises a record. Only Filter (the expression query) needs the body.
+	FacetMatch *facetSelector
 }
 
 // ReadWindowResult is one bounded read plus what a client needs to page on.
@@ -129,7 +129,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 	lo, hi := c.tsBoundsLocked(req)
 
 	bound := req.Limit
-	if req.Filter != nil || req.Facets != nil || len(req.FacetMatch) > 0 {
+	if req.Filter != nil || req.Facets != nil || req.FacetMatch != nil {
 		// A facet count describes the whole examined window, so the window has to
 		// be the scan budget rather than the page size.
 		bound = req.Scan
@@ -320,6 +320,8 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		}
 
 		scanned, matched := 0, 0
+		// counts by the arena's name id; merged into result.Facets at the end
+		var byName []map[string]int
 		// newest-first chunks, like windowedTail, until the budget is used
 		end := hi
 		for end > lo && scanned < budget {
@@ -337,14 +339,14 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 					break
 				}
 				scanned++
-				if len(req.FacetMatch) > 0 && !c.rowMatchesFacets(row, req.FacetMatch, epoch) {
+				if req.FacetMatch != nil && !c.rowMatchesFacets(row, req.FacetMatch, epoch) {
 					c.tickScan("facets", false)
 					continue
 				}
 				matched++
 				c.tickScan("facets", true)
 				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
-					c.facets.tally(row.FacetBase, row.FacetCount, &result.Facets)
+					byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
 				} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
 					// the memo already holds the re-evaluated facets: no
 					// message copy, no slice per facet
@@ -355,6 +357,21 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 			}
 			c.ringMu.RUnlock()
 			end = start
+		}
+
+		// the name-id counts become the name-keyed result
+		if byName != nil {
+			c.ringMu.RLock()
+			for id, values := range byName {
+				if len(values) == 0 {
+					continue
+				}
+				if result.Facets == nil {
+					result.Facets = map[string]map[string]int{}
+				}
+				result.Facets[c.facets.nameOf(uint16(id))] = values
+			}
+			c.ringMu.RUnlock()
 		}
 
 		result.Scanned = scanned
@@ -370,7 +387,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 	matched := 0
 	for _, msg := range candidates {
 		ok := true
-		if len(req.FacetMatch) > 0 && !messageMatchesFacets(c.FacetsFor(msg), req.FacetMatch) {
+		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg)) {
 			ok = false
 		}
 		if ok && req.Filter != nil {
@@ -422,7 +439,7 @@ func (c *ClientsStruct) applyReadFilter(result ReadWindowResult, candidates []mo
 		lastSeq = msg.Seq
 
 		matched := true
-		if len(req.FacetMatch) > 0 && !messageMatchesFacets(c.FacetsFor(msg), req.FacetMatch) {
+		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg)) {
 			matched = false
 		}
 		if matched && req.Filter != nil {
@@ -517,7 +534,7 @@ func (c *ClientsStruct) applyTailFilter(result ReadWindowResult, candidates []mo
 
 		// the facet selection reads the indexed facets; only the query
 		// filter below pays for the body
-		if len(req.FacetMatch) > 0 && !messageMatchesFacets(c.FacetsFor(msg), req.FacetMatch) {
+		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg)) {
 			continue
 		}
 

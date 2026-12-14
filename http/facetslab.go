@@ -90,60 +90,11 @@ func (a *facetRuns) slice(base uint32, count uint16) []models.Facet {
 	return out
 }
 
-// each walks a row's range in place — no slice, no allocation — handing
-// raw (name, value) pairs to fn. Callers hold ringMu.
-func (a *facetRuns) each(base uint32, count uint16, fn func(name, value string)) {
-	for i := int(base); i < int(base)+int(count) && i < len(a.slab); i++ {
-		rec := a.slab[i]
-		fn(a.nameOf(rec.NameID), rec.Value)
-	}
-}
-
-// matches reports whether a row's facet run carries the selected values
-// (AND across names, OR within one). It walks the slab directly: the hot
-// counting paths call it per row and a closure per row showed up in the
-// profiles.
-func (a *facetRuns) matches(base uint32, count uint16, selection map[string]map[string]bool) bool {
-	if len(selection) == 0 {
-		return true
-	}
-	if count == 0 {
-		return false
-	}
-
-	start := int(base)
-	end := start + int(count)
-	if end > len(a.slab) {
-		end = len(a.slab)
-	}
-
-	if len(selection) == 1 {
-		for name, values := range selection {
-			for i := start; i < end; i++ {
-				rec := a.slab[i]
-				if a.nameOf(rec.NameID) == name && values[rec.Value] {
-					return true
-				}
-			}
-			return false
-		}
-	}
-
-	matched := make(map[string]bool, len(selection))
-	for i := start; i < end; i++ {
-		rec := a.slab[i]
-		name := a.nameOf(rec.NameID)
-		values := selection[name]
-		if values != nil && values[rec.Value] {
-			matched[name] = true
-		}
-	}
-	return len(matched) == len(selection)
-}
-
-// tally adds a row's facet run to the counts in place — no slice, no
-// closure, the shape the in-place counting path wants.
-func (a *facetRuns) tally(base uint32, count uint16, counts *map[string]map[string]int) {
+// tallyByName adds a row's run to counts indexed by the arena's name id:
+// the name lookup a map would need per entry disappears — the hot counting
+// path reads the per-name map by the record's own id. The slice grows when a
+// new name is interned during the scan.
+func (a *facetRuns) tallyByName(base uint32, count uint16, byName []map[string]int) []map[string]int {
 	start := int(base)
 	end := start + int(count)
 	if end > len(a.slab) {
@@ -152,19 +103,20 @@ func (a *facetRuns) tally(base uint32, count uint16, counts *map[string]map[stri
 
 	for i := start; i < end; i++ {
 		rec := a.slab[i]
-		name := a.nameOf(rec.NameID)
-		entry := *counts
-		if entry == nil {
-			entry = map[string]map[string]int{}
-			*counts = entry
+		id := int(rec.NameID)
+		if id >= len(byName) {
+			grown := make([]map[string]int, id+1)
+			copy(grown, byName)
+			byName = grown
 		}
-		values := entry[name]
+		values := byName[id]
 		if values == nil {
 			values = map[string]int{}
-			entry[name] = values
+			byName[id] = values
 		}
 		values[rec.Value]++
 	}
+	return byName
 }
 
 // nameId interns a facet name into the table.
