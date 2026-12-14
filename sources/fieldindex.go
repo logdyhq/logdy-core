@@ -145,8 +145,10 @@ func valueKind(value string) string {
 	case "null":
 		return "null"
 	}
-	if _, err := strconv.ParseFloat(v, 64); err == nil {
-		return "number"
+	if looksNumeric(v) {
+		if _, err := strconv.ParseFloat(v, 64); err == nil {
+			return "number"
+		}
 	}
 	if strings.HasPrefix(v, "{") || strings.HasPrefix(v, "[") {
 		return "json"
@@ -165,4 +167,29 @@ func containsString(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// looksNumeric gates the ParseFloat probe: a failed parse allocates its error,
+// and the inventory runs over thousands of text values (messages, routes).
+func looksNumeric(v string) bool {
+	i := 0
+	if i < len(v) && (v[i] == '-' || v[i] == '+') {
+		i++
+	}
+	if i == len(v) {
+		return false
+	}
+	digits := false
+	for ; i < len(v); i++ {
+		c := v[i]
+		if c >= '0' && c <= '9' {
+			digits = true
+			continue
+		}
+		if c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return digits
 }
