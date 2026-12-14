@@ -561,6 +561,20 @@ func TestUtilsCutByStringWithDates(t *testing.T) {
 	assert.Equal(t, "11:00:00 keep\n12:00:00 stop\n", string(written))
 }
 
+func TestUtilsCutByStringWithDatesSkipsShortLines(t *testing.T) {
+	dir := t.TempDir()
+	input := filepath.Join(dir, "in.log")
+	out := filepath.Join(dir, "out.log")
+	body := "[10:00:00] before\n\n[11:00:00] keep\nshort\n[12:00:00] stop\n[13:00:00] after\n"
+	require.NoError(t, os.WriteFile(input, []byte(body), 0o644))
+
+	UtilsCutByString(input, "11:00:00", "12:00:00", false, out, "15:04:05", 1)
+
+	written, err := os.ReadFile(out)
+	require.NoError(t, err)
+	assert.Equal(t, "[11:00:00] keep\n[12:00:00] stop\n", string(written))
+}
+
 func TestUtilsCutByStringPanicsOnBadDates(t *testing.T) {
 	dir := t.TempDir()
 	input := filepath.Join(dir, "in.log")

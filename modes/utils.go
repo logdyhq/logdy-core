@@ -163,6 +163,9 @@ func UtilsCutByString(file string, start string, end string, caseInsensitive boo
 		}
 
 		if dateFormat != "" {
+			if searchOffset > len(ln)-len(dateFormat) {
+				return
+			}
 			t, err := time.Parse(dateFormat, ln[searchOffset:searchOffset+len(dateFormat)])
 
 			if err != nil {
