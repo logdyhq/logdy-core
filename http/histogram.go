@@ -130,17 +130,16 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		from = lo
 	}
 
-	candidates := c.ring.Slice(from, hi)
 	c.ringMu.RUnlock()
 
 	result := HistogramResult{
 		Generation: window.Generation,
 		Counts:     make([]int, buckets),
-		Scanned:    len(candidates),
+		Scanned:    examined,
 		Truncated:  examined < hi-lo,
 	}
 
-	if len(candidates) == 0 {
+	if from >= hi {
 		// An empty window still has an axis: the one that was asked for.
 		if req.FromTs > 0 || req.ToTs > 0 {
 			result.FirstTs, result.LastTs = req.FromTs, req.ToTs
@@ -171,24 +170,27 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 	first, last := int64(0), int64(0)
 	found := false
-	for _, msg := range candidates {
-		if !inWindow(msg.Ts) {
-			continue
-		}
+	c.eachRowChunk(from, hi, func(rows []models.Row) bool {
+		for _, msg := range rows {
+			if !inWindow(msg.Ts) {
+				continue
+			}
 
-		if !found {
-			first, last = msg.Ts, msg.Ts
-			found = true
-			continue
-		}
+			if !found {
+				first, last = msg.Ts, msg.Ts
+				found = true
+				continue
+			}
 
-		if msg.Ts < first {
-			first = msg.Ts
+			if msg.Ts < first {
+				first = msg.Ts
+			}
+			if msg.Ts > last {
+				last = msg.Ts
+			}
 		}
-		if msg.Ts > last {
-			last = msg.Ts
-		}
-	}
+		return true
+	})
 
 	if !found {
 		// an empty zoom window still has an axis: the one that was asked for
@@ -229,38 +231,46 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		state := c.histStateFor(req.CacheKey)
 		c.histMu.Unlock()
 
-		c.beginScan("histogram", int64(len(candidates)))
+		c.beginScan("histogram", int64(examined))
 		defer c.endScan("histogram")
 
-		for _, msg := range candidates {
-			c.tickScan("histogram", true)
-			if msg.Seq <= state.scannedUpTo {
-				continue
-			}
-			state.scannedUpTo = msg.Seq
-			if !inWindow(msg.Ts) {
-				continue
-			}
-			state.evaluated++
-
-			ok := true
-			if req.Filter != nil {
-				var err error
-				ok, err = req.Filter(c.materialize(c.rowMessage(msg)))
-				if err != nil {
-					return result, err
+		var filterErr error
+		c.eachRowChunk(from, hi, func(rows []models.Row) bool {
+			for _, msg := range rows {
+				c.tickScan("histogram", true)
+				if msg.Seq <= state.scannedUpTo {
+					continue
 				}
-			}
-			if !ok {
-				continue
-			}
+				state.scannedUpTo = msg.Seq
+				if !inWindow(msg.Ts) {
+					continue
+				}
+				state.evaluated++
 
-			message := c.rowMessage(msg)
-			state.matched = append(state.matched, histMatch{
-				seq:    msg.Seq,
-				ts:     msg.Ts,
-				groups: groupValues(c.FacetsFor(message), message, req.Group),
-			})
+				ok := true
+				if req.Filter != nil {
+					var err error
+					ok, err = req.Filter(c.materialize(c.rowMessage(msg)))
+					if err != nil {
+						filterErr = err
+						return false
+					}
+				}
+				if !ok {
+					continue
+				}
+
+				message := c.rowMessage(msg)
+				state.matched = append(state.matched, histMatch{
+					seq:    msg.Seq,
+					ts:     msg.Ts,
+					groups: groupValues(c.FacetsFor(message), message, req.Group),
+				})
+			}
+			return true
+		})
+		if filterErr != nil {
+			return result, filterErr
 		}
 
 		// records the ring dropped take their matches with them (the slice
@@ -330,62 +340,70 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		return finalizeHistogram(result, series, buckets), nil
 	}
 
-	c.beginScan("histogram", int64(len(candidates)))
+	c.beginScan("histogram", int64(examined))
 	defer c.endScan("histogram")
 
-	for _, msg := range candidates {
-		c.tickScan("histogram", true)
-		if !inWindow(msg.Ts) {
-			continue
-		}
-
-		if req.Filter != nil {
-			ok, err := req.Filter(c.materialize(c.rowMessage(msg)))
-			if err != nil {
-				return result, err
-			}
-			if !ok {
+	var filterErr error
+	c.eachRowChunk(from, hi, func(rows []models.Row) bool {
+		for _, msg := range rows {
+			c.tickScan("histogram", true)
+			if !inWindow(msg.Ts) {
 				continue
 			}
-		}
 
-		index := 0
-		if last > first {
-			index = int((msg.Ts - first) / bucketMs)
-		}
-		if index < 0 {
-			index = 0
-		}
-		if index >= buckets {
-			index = buckets - 1
-		}
-
-		result.Counts[index]++
-		result.Matched++
-
-		if series == nil {
-			continue
-		}
-
-		// A record can carry several values of the same facet (a tag list): each
-		// one gets the record, so a stacked bar can total more than the plain one.
-		message := c.rowMessage(msg)
-		for _, value := range groupValues(c.FacetsFor(message), message, req.Group) {
-			group, ok := series[value]
-			if !ok {
-				if len(series) >= MAX_GROUP_VALUES {
-					value = OTHER_GROUP_VALUE
+			if req.Filter != nil {
+				ok, err := req.Filter(c.materialize(c.rowMessage(msg)))
+				if err != nil {
+					filterErr = err
+					return false
 				}
-
-				if group, ok = series[value]; !ok {
-					group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
-					series[value] = group
+				if !ok {
+					continue
 				}
 			}
 
-			group.Counts[index]++
-			group.Total++
+			index := 0
+			if last > first {
+				index = int((msg.Ts - first) / bucketMs)
+			}
+			if index < 0 {
+				index = 0
+			}
+			if index >= buckets {
+				index = buckets - 1
+			}
+
+			result.Counts[index]++
+			result.Matched++
+
+			if series == nil {
+				continue
+			}
+
+			// A record can carry several values of the same facet (a tag list): each
+			// one gets the record, so a stacked bar can total more than the plain one.
+			message := c.rowMessage(msg)
+			for _, value := range groupValues(c.FacetsFor(message), message, req.Group) {
+				group, ok := series[value]
+				if !ok {
+					if len(series) >= MAX_GROUP_VALUES {
+						value = OTHER_GROUP_VALUE
+					}
+
+					if group, ok = series[value]; !ok {
+						group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
+						series[value] = group
+					}
+				}
+
+				group.Counts[index]++
+				group.Total++
+			}
 		}
+		return true
+	})
+	if filterErr != nil {
+		return result, filterErr
 	}
 
 	return finalizeHistogram(result, series, buckets), nil

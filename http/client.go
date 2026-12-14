@@ -825,6 +825,25 @@ func (c *ClientsStruct) facetEpochOf(seq uint64) uint64 {
 	return epoch
 }
 
+// eachRowChunk copies the buffer range in bounded chunks under short locks:
+// a full-window copy held the ring for the whole scan and left tens of MB of
+// garbage in flight per poll, while a chunk is collected between ticks.
+func (c *ClientsStruct) eachRowChunk(from, to int, fn func(rows []models.Row) bool) {
+	const chunk = 4096
+	for start := from; start < to; start += chunk {
+		end := start + chunk
+		if end > to {
+			end = to
+		}
+		c.ringMu.RLock()
+		rows := c.ring.Slice(start, end)
+		c.ringMu.RUnlock()
+		if !fn(rows) {
+			return
+		}
+	}
+}
+
 // rowMessage materialises the wire form of one row, copying its facet range
 // out of the arena so a later reuse of the slot cannot rewrite it.
 func (c *ClientsStruct) rowMessage(row models.Row) Message {
