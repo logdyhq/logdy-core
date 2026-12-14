@@ -28,7 +28,23 @@ const histStateCap = 4
 // entry costs ~80 bytes (map slot + histMatch + groups); one question can
 // match the whole buffer, so the question count alone is no budget — four
 // full matches of a 200k buffer cost ~100MB of live heap.
-const histEntryCap = 400_000
+const histEntryCap = 250_000
+
+// histStateEntryCap bounds ONE question: the delta path grows a state's map
+// record by record as a live tail feeds it, so a create-time budget alone
+// is no bound at all.
+const histStateEntryCap = 150_000
+
+// dropHistState forgets a question's cache (it outgrew its budget).
+func (c *ClientsStruct) dropHistState(key string) {
+	delete(c.histStates, key)
+	for i, k := range c.histOrder {
+		if k == key {
+			c.histOrder = append(c.histOrder[:i], c.histOrder[i+1:]...)
+			break
+		}
+	}
+}
 
 // histStateFor returns the state for one question, creating or evicting as
 // needed. Callers hold histMu.

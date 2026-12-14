@@ -270,6 +270,13 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			}
 		}
 
+		// a question whose cache outgrew its budget is dropped whole: the
+		// next evaluation goes cold instead of remembering half the buffer
+		// in a hash map
+		if len(state.matched) > histStateEntryCap {
+			c.dropHistState(req.CacheKey)
+		}
+
 		matched := 0
 		for _, m := range state.matched {
 			if !inWindow(m.ts) {

@@ -250,6 +250,13 @@ func (b *Buffer[T]) uncountKey(key string) {
 // other sources' records alone. Otherwise the front goes, oldest-first, as
 // without grouping.
 func (b *Buffer[T]) Push(elem T) int {
+	// slide before growing: the physical array drifts (head + live) between
+	// compactions and append would double it past the working set — and a
+	// doubled array never shrinks. A churning buffer at 500k rows kept a
+	// 1M-slot array (80MB) for a 500k working set.
+	if len(b.items) == cap(b.items) && b.head > 0 {
+		b.compactFull()
+	}
 	b.items = append(b.items, elem)
 	b.bytes += b.weight(elem)
 	key := b.keyOf(elem)
@@ -296,6 +303,17 @@ func (b *Buffer[T]) Push(elem T) int {
 
 // compact reclaims the vacated front of the slice once it dominates the
 // allocation, so a long-running buffer does not grow without bound.
+// compactFull slides regardless of the drift ratio: used when the array is
+// about to grow and the head is reclaimable.
+func (b *Buffer[T]) compactFull() {
+	if b.head == 0 {
+		return
+	}
+	remaining := copy(b.items, b.items[b.head:])
+	b.items = b.items[:remaining]
+	b.head = 0
+}
+
 func (b *Buffer[T]) compact() {
 	if b.head == 0 {
 		return
