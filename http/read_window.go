@@ -230,11 +230,15 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			tail = 0
 		}
 
-		if req.Filter == nil && req.Facets == nil {
+		if req.Filter == nil && req.Facets == nil && req.FacetMatch == nil {
 			// Even without a query the time window decides what the page
 			// holds: the newest rows OF THE WINDOW, not the newest rows of
 			// the buffer (which a zoom outside them would never see). A
 			// request with no limit still asks for nothing.
+			//
+			// A facet selection is a filter too: with one the read must scan
+			// the window for the newest matches, not just filter the newest
+			// Limit rows.
 			var items []models.Message
 			if tail > 0 {
 				items = c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, tail))

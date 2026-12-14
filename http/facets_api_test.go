@@ -358,3 +358,19 @@ func TestOriginsAreAFacet(t *testing.T) {
 	_, hist := f.histogram(t, "buckets=2&facet=origins:origin_source_pm2|err.log")
 	assert.Equal(t, 5, hist.Matched)
 }
+
+// A facet selection on the record read scans the window for the newest
+// matches — it is not a filter over the newest Limit rows only.
+func TestFacetSelectionTailReadsTheWholeWindow(t *testing.T) {
+	f := originFacetFixture(t, 10)
+
+	// the newest two rows matching the selection: both err.log records
+	// (the shortcut used to filter only the newest Limit rows: one match)
+	_, body := f.records(t, "limit=2&facet=origins:origin_source_pm2|err.log")
+
+	require.Len(t, body.Items, 2, "the newest matching rows, not the newest rows that happen to match")
+	for _, item := range body.Items {
+		require.NotNil(t, item.Origin)
+		assert.Equal(t, "/logs/err.log", item.Origin.File)
+	}
+}
