@@ -62,10 +62,10 @@ type Row struct {
 	// a reused slot can never rewrite a delivered message.
 	FacetBase  uint32
 	FacetCount uint16
-	// FacetEpoch is the layout generation that produced Facets (32 bits is
-	// plenty of layout reloads).
-	FacetEpoch uint32
-	Inline     *InlineBody
+	// The facet epoch (the layout generation that produced Facets) is a
+	// per-ring property: it changes only when a layout reloads, so the
+	// owner keeps a boundary list instead of paying 8 bytes per row.
+	Inline *InlineBody
 }
 
 // Row is the buffered form of m. A producer's message carries MessageType
@@ -74,7 +74,7 @@ type Row struct {
 func (m Message) Row() Row {
 	r := Row{
 		Seq: m.Seq, Ts: m.Ts, Mtype: logTypeCode(m.Mtype), IsJson: m.IsJson,
-		Ref: m.ContentRef, Origin: m.Origin, FacetEpoch: uint32(m.FacetEpoch),
+		Ref: m.ContentRef, Origin: m.Origin,
 	}
 	if idMicros, err := strconv.ParseInt(m.Id, 10, 64); err == nil {
 		r.IdMicros = idMicros
@@ -113,7 +113,6 @@ func (r Row) Message() Message {
 		IsJson:      r.IsJson,
 		ContentRef:  r.Ref,
 		Origin:      r.Origin,
-		FacetEpoch:  uint64(r.FacetEpoch),
 	}
 	if r.Inline != nil {
 		if r.Inline.IdOverride != "" {

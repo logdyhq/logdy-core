@@ -10,6 +10,7 @@ package http
 // the remembered set — O(matches), not O(records × parse).
 
 type histMatch struct {
+	seq    uint64
 	ts     int64
 	groups []string
 }
@@ -19,7 +20,10 @@ type histState struct {
 	scannedUpTo uint64
 	// evaluated counts records the filter ever saw, for the scan report.
 	evaluated int64
-	matched   map[uint64]histMatch
+	// matched is sorted by seq and append-only (fills are gated by
+	// scannedUpTo): a dense slice at ~40B an entry against ~80B+ of map
+	// slot. Pruning drops from the front.
+	matched   []histMatch
 }
 
 const histStateCap = 4
@@ -77,7 +81,7 @@ func (c *ClientsStruct) histStateFor(key string) *histState {
 		delete(c.histStates, oldest)
 	}
 
-	state := &histState{matched: map[uint64]histMatch{}}
+	state := &histState{}
 	c.histStates[key] = state
 	c.histOrder = append(c.histOrder, key)
 	return state

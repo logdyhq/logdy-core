@@ -255,18 +255,22 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 
-			state.matched[msg.Seq] = histMatch{
+			state.matched = append(state.matched, histMatch{
+				seq:    msg.Seq,
 				ts:     msg.Ts,
 				groups: groupValues(c.FacetsFor(c.rowMessage(msg)), msg.Message(), req.Group),
-			}
+			})
 		}
 
-		// records the ring dropped take their matches with them
-		if window.FirstSeq > 0 {
-			for seq := range state.matched {
-				if seq < window.FirstSeq {
-					delete(state.matched, seq)
-				}
+		// records the ring dropped take their matches with them (the slice
+		// is sorted, so the front goes in one reslice)
+		if window.FirstSeq > 0 && len(state.matched) > 0 {
+			keep := sort.Search(len(state.matched), func(i int) bool {
+				return state.matched[i].seq >= window.FirstSeq
+			})
+			if keep > 0 {
+				n := copy(state.matched, state.matched[keep:])
+				state.matched = state.matched[:n]
 			}
 		}
 

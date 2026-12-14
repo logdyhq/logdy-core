@@ -141,12 +141,12 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if bound > 0 && take > bound {
 			take = bound
 		}
-		candidates := c.rowsToMessages(c.ring.Slice(from, from+take))
+		candidates := c.ring.Slice(from, from+take)
 		c.ringMu.RUnlock()
 
 		result.Truncated = take < available
 
-		return c.applyReadFilter(result, candidates, req)
+		return c.applyReadFilter(result, c.rowsToMessages(candidates), req)
 
 	case req.Around != nil:
 		idx := c.indexOfNearest(*req.Around)
@@ -189,7 +189,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		candidates := windowedTail(c.rowsToMessages(c.ring.Slice(lo, to)), req, budget)
+		candidates := c.rowsToMessages(windowedTail(c.ring.Slice(lo, to), req, budget))
 		c.ringMu.RUnlock()
 
 		result.Scanned = len(candidates)
@@ -211,7 +211,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			// request with no limit still asks for nothing.
 			var items []models.Message
 			if tail > 0 {
-				items = windowedTail(c.rowsToMessages(c.ring.Slice(lo, hi)), req, tail)
+				items = c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, tail))
 			}
 			c.ringMu.RUnlock()
 
@@ -228,7 +228,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		items := windowedTail(c.rowsToMessages(c.ring.Slice(lo, hi)), req, budget)
+		items := c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, budget))
 		c.ringMu.RUnlock()
 
 		return c.applyTailFilter(result, items, req)
@@ -239,7 +239,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 // scan budget. The budget counts WINDOW rows: on an unsorted buffer the
 // newest records in the ring can sit far away from the window, and spending
 // the budget on them makes a zoom come back empty.
-func windowedTail(all []models.Message, req ReadWindowRequest, budget int) []models.Message {
+func windowedTail(all []models.Row, req ReadWindowRequest, budget int) []models.Row {
 	if req.FromTs == 0 && req.ToTs == 0 {
 		if budget > 0 && len(all) > budget {
 			return all[len(all)-budget:]
@@ -250,7 +250,7 @@ func windowedTail(all []models.Message, req ReadWindowRequest, budget int) []mod
 	if budget <= 0 || budget > len(all) {
 		budget = len(all)
 	}
-	kept := make([]models.Message, 0, budget)
+	kept := make([]models.Row, 0, budget)
 	for i := len(all) - 1; i >= 0 && len(kept) < budget; i-- {
 		if outsideWindow(req, all[i].Ts) {
 			continue
@@ -290,7 +290,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		budget = req.Scan
 	}
 
-	candidates := windowedTail(c.rowsToMessages(c.ring.Slice(lo, hi)), req, budget)
+	candidates := c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, budget))
 	c.ringMu.RUnlock()
 
 	c.beginScan("facets", int64(len(candidates)))

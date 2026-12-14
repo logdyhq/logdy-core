@@ -190,7 +190,10 @@ type ClientsStruct struct {
 	// facets is the facet arena backing the rows' facet ranges; guarded by
 	// ringMu like the ring itself.
 	facets     facetRuns
-	generation string
+	// epochBounds records which layout generation produced which seq range
+	// (a layout reload is the only thing that moves it).
+	epochBounds []epochBound
+	generation  string
 	// tsSorted reports whether the buffered timestamps are non-decreasing, which
 	// lets a time-bounded read binary-search the window instead of walking it. A
 	// backdated or replayed feed clears it, and reads fall back to a full scan.
@@ -749,11 +752,31 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	cl.flushBuffer()
 }
 
+// epochBound marks where a new layout generation starts in seq order.
+type epochBound struct {
+	seq   uint64
+	epoch uint64
+}
+
+// facetEpochOf resolves the layout generation of a row from the boundary
+// list (the ring keeps one current generation; reloads append a boundary).
+func (c *ClientsStruct) facetEpochOf(seq uint64) uint64 {
+	epoch := uint64(0)
+	for _, bound := range c.epochBounds {
+		if seq < bound.seq {
+			break
+		}
+		epoch = bound.epoch
+	}
+	return epoch
+}
+
 // rowMessage materialises the wire form of one row, copying its facet range
 // out of the arena so a later reuse of the slot cannot rewrite it.
 func (c *ClientsStruct) rowMessage(row models.Row) Message {
 	msg := row.Message()
 	msg.Facets = c.facets.slice(row.FacetBase, row.FacetCount)
+	msg.FacetEpoch = c.facetEpochOf(row.Seq)
 	return msg
 }
 
@@ -1005,6 +1028,9 @@ func (c *ClientsStruct) Start() {
 		if len(msg.Facets) > 0 {
 			base, count := c.facets.put(msg.Facets)
 			row.FacetBase, row.FacetCount = base, count
+		}
+		if n := len(c.epochBounds); n == 0 || c.epochBounds[n-1].epoch != msg.FacetEpoch {
+			c.epochBounds = append(c.epochBounds, epochBound{seq: msg.Seq, epoch: msg.FacetEpoch})
 		}
 		if msg.Ts < c.lastBuffedTs {
 			c.tsSorted = false
