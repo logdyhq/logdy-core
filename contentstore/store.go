@@ -68,10 +68,49 @@ func Open(dir string, segSize, budget int64) (*Store, error) {
 		return nil, fmt.Errorf("content store: %w", err)
 	}
 	s := &Store{dir: dir, segSize: segSize, budget: budget}
+	// start past the segments an earlier process left behind: refs carry
+	// (segment, offset) and new offsets begin at 0 — reusing a segment name
+	// would make a fresh ref read the previous run's bytes
+	s.currentN = highestSegment(dir)
+	// the segments an earlier run left count toward this run's budget, so
+	// eviction can reclaim them instead of letting them linger forever
+	s.spilled = segmentsSize(dir)
 	if err := s.rotateLocked(); err != nil {
 		return nil, err
 	}
 	return s, nil
+}
+
+// segmentsSize sums the existing segment files.
+func segmentsSize(dir string) int64 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var total int64
+	for _, entry := range entries {
+		if info, err := entry.Info(); err == nil {
+			total += info.Size()
+		}
+	}
+	return total
+}
+
+// highestSegment returns the highest segment number present in dir (0 when
+// the directory is empty or unreadable).
+func highestSegment(dir string) int32 {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	var highest int32
+	for _, entry := range entries {
+		var n int32
+		if _, err := fmt.Sscanf(entry.Name(), "seg-%d.bin", &n); err == nil && n > highest {
+			highest = n
+		}
+	}
+	return highest
 }
 
 // Close releases the open segment.
@@ -246,7 +285,7 @@ func (s *Store) rotateLocked() error {
 		s.current.Close()
 	}
 	s.currentN++
-	f, err := os.OpenFile(s.segmentPath(s.currentN), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(s.segmentPath(s.currentN), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return fmt.Errorf("content store: %w", err)
 	}

@@ -88,3 +88,33 @@ func TestBudgetEvictsOldestSegments(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "01234567890123456789012345678901", string(got), "recent bodies stay")
 }
+
+// A restart must never reuse a segment name: the refs of the new process
+// start at offset 0, and an appended segment would make them read the
+// previous run's bytes (the "all rows cut mid-line" corruption).
+func TestRestartDoesNotReuseSegments(t *testing.T) {
+	dir := t.TempDir()
+
+	first, err := Open(dir, 1<<20, 0)
+	require.NoError(t, err)
+	r1, err := first.Put([]byte(`{"line":"from the first run"}`))
+	require.NoError(t, err)
+	require.NoError(t, first.Close())
+
+	second, err := Open(dir, 1<<20, 0)
+	require.NoError(t, err)
+	defer second.Close()
+	r2, err := second.Put([]byte(`{"line":"from the second run"}`))
+	require.NoError(t, err)
+
+	got, err := second.Get(r2)
+	require.NoError(t, err)
+	assert.Equal(t, `{"line":"from the second run"}`, string(got),
+		"a fresh ref reads its own body, not an earlier run's bytes")
+	assert.NotEqual(t, r1.Seg, r2.Seg, "a restart writes a new segment")
+
+	// refs from the earlier run still resolve in their own segment
+	got1, err := first.Get(r1) // closed, but the segment file is untouched
+	require.NoError(t, err)
+	assert.Equal(t, `{"line":"from the first run"}`, string(got1))
+}
