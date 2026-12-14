@@ -773,7 +773,9 @@ func (c *ClientsStruct) withColumns(msg Message) Message {
 	}
 	msg = c.materialize(msg)
 
-	set := loader.Current()
+	// the throttled view: a layout save refreshes it, so the live columns
+	// follow at the same pace the ingest's layout lookups do
+	set := loader.Cached()
 	if set == nil {
 		return msg
 	}
@@ -1268,7 +1270,7 @@ func (c *ClientsStruct) Start() {
 				// the sources pipeline referenced the source file: the bytes
 				// are read in place, no copy in the store
 				msg.Content = ""
-			} else if ref, err := c.content.Put([]byte(msg.Content)); err == nil {
+			} else if ref, err := c.content.PutString(msg.Content); err == nil {
 				msg.ContentRef = ref
 				msg.Content = ""
 			}

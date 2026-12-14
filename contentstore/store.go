@@ -134,6 +134,38 @@ func (s *Store) Close() error {
 	return err
 }
 
+// PutString is Put for a body that is already a Go string: the bytes are
+// appended straight from the string, without the []byte conversion's copy.
+func (s *Store) PutString(body string) (Ref, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.written+int64(len(body)) > s.segSize && s.written > 0 {
+		if err := s.rotateLocked(); err != nil {
+			return Ref{}, err
+		}
+	}
+
+	if s.buf == nil {
+		s.buf = make([]byte, 0, 256*1024)
+	}
+	if len(s.buf)+len(body) > cap(s.buf) {
+		if err := s.flushLocked(); err != nil {
+			return Ref{}, err
+		}
+	}
+
+	off := s.logicalOff
+	s.buf = append(s.buf, body...)
+	n := int64(len(body))
+	s.logicalOff += n
+	s.written += n
+	s.spilled += n
+	s.evictLocked()
+
+	return Ref{Seg: s.currentN, Off: off, Len: int32(n)}, nil
+}
+
 // Put appends one body to the current segment, rotating it when full.
 func (s *Store) Put(body []byte) (Ref, error) {
 	s.mu.Lock()

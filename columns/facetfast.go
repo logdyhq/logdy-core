@@ -3,10 +3,14 @@ package columns
 import (
 	"bytes"
 	"strconv"
+	"unsafe"
 
 	"github.com/buger/jsonparser"
 	"github.com/logdyhq/logdy-core/models"
 )
+
+// facetData views the record's content as bytes; the unsafe import is that
+// one read-only view.
 
 // The ingest facet evaluation reads the faceted columns straight out of the
 // record's JSON bytes in one pass (jsonparser.EachKeyErr): the values come
@@ -96,15 +100,16 @@ func samePath(a, b []string) bool {
 	return true
 }
 
-// facetData returns the record's JSON bytes: the payload the producer carried
-// (the line itself for a JSON source), or the content when the record only has
-// that.
+// facetData returns the record's JSON bytes: the payload when it differs from
+// the content, otherwise the content itself as a read-only view. The view is
+// only used for the duration of the extraction: the values kept (the facets)
+// are interned strings, never slices of the line.
 func facetData(msg models.Message) []byte {
 	if len(msg.JsonContent) > 0 {
 		return msg.JsonContent
 	}
-	if msg.IsJson {
-		return []byte(msg.Content)
+	if msg.IsJson && len(msg.Content) > 0 {
+		return unsafe.Slice(unsafe.StringData(msg.Content), len(msg.Content))
 	}
 	return nil
 }
@@ -188,15 +193,14 @@ func (s *Set) renderFacetFast(col *facetFastCol, v facetFastVal) (string, bool) 
 			}
 			return s.internBytes(value), true
 		case jsonparser.Number:
-			text, ok := canonicalNumber(v.value)
-			if !ok {
-				f, err := jsonparser.ParseFloat(v.value)
-				if err != nil {
-					return "", false
-				}
-				text = strconv.FormatFloat(f, 'f', -1, 64)
+			if text, ok := canonicalNumber(v.value); ok {
+				return s.internBytes(text), true
 			}
-			return s.internString(text), true
+			f, err := jsonparser.ParseFloat(v.value)
+			if err != nil {
+				return "", false
+			}
+			return s.internString(strconv.FormatFloat(f, 'f', -1, 64)), true
 		case jsonparser.Boolean:
 			return s.internBytes(v.value), true
 		case jsonparser.Null:
@@ -211,19 +215,19 @@ func (s *Set) renderFacetFast(col *facetFastCol, v facetFastVal) (string, bool) 
 		switch v.vt {
 		case jsonparser.Number:
 			if text, ok := canonicalNumber(v.value); ok {
-				return text, true
+				return s.internBytes(text), true
 			}
 			f, err := jsonparser.ParseFloat(v.value)
 			if err != nil {
 				return "", true
 			}
-			return strconv.FormatFloat(f, 'f', -1, 64), true
+			return s.internString(strconv.FormatFloat(f, 'f', -1, 64)), true
 		case jsonparser.String:
 			f, err := strconv.ParseFloat(string(bytes.TrimSpace(v.value)), 64)
 			if err != nil {
 				return "", true
 			}
-			return strconv.FormatFloat(f, 'f', -1, 64), true
+			return s.internString(strconv.FormatFloat(f, 'f', -1, 64)), true
 		default:
 			return "", true
 		}
@@ -237,7 +241,7 @@ func (s *Set) renderFacetFast(col *facetFastCol, v facetFastVal) (string, bool) 
 			if err != nil {
 				return "", true
 			}
-			return strconv.FormatBool(b), true
+			return s.internString(strconv.FormatBool(b)), true
 		default:
 			return "", true
 		}
@@ -249,13 +253,14 @@ func (s *Set) renderFacetFast(col *facetFastCol, v facetFastVal) (string, bool) 
 // canonicalNumber reports whether the JSON number literal is already the
 // shortest decimal form the decoded path prints (strconv's 'f' with -1):
 // "12", "-0.5" are; "1.50", "1e3", "01" are not and get parsed and reprinted.
-func canonicalNumber(b []byte) (string, bool) {
+// The literal is returned as the bytes it already is.
+func canonicalNumber(b []byte) ([]byte, bool) {
 	i := 0
 	if i < len(b) && b[i] == '-' {
 		i++
 	}
 	if i >= len(b) {
-		return "", false
+		return nil, false
 	}
 	if b[i] == '0' {
 		i++
@@ -264,13 +269,13 @@ func canonicalNumber(b []byte) (string, bool) {
 			i++
 		}
 	} else {
-		return "", false
+		return nil, false
 	}
 	if i == len(b) {
-		return string(b), true
+		return b, true
 	}
 	if b[i] != '.' {
-		return "", false
+		return nil, false
 	}
 	i++
 	runs := 0
@@ -279,9 +284,9 @@ func canonicalNumber(b []byte) (string, bool) {
 		runs++
 	}
 	if i != len(b) || runs == 0 || b[len(b)-1] == '0' {
-		return "", false
+		return nil, false
 	}
-	return string(b), true
+	return b, true
 }
 
 // unescapeIfNeeded resolves the JSON escapes of a string value. The common

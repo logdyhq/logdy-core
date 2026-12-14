@@ -98,6 +98,14 @@ type jsonFast struct {
 	containerID   int
 	systemdUnit   int
 
+	// topLevel maps the wanted names that are a single object key to their
+	// slot: the whole wanted set of a plain source (the timestamp candidates,
+	// the label fields, the container names) is top-level, and one ObjectEach
+	// pass with a direct name lookup is cheaper than matching every path of
+	// EveryKey against every key.
+	topLevel  map[string]int
+	hasNested bool
+
 	filePattern *regexp.Regexp
 	files       map[string]*fileFields
 	origins     map[originKey]*models.MessageOrigin
@@ -120,8 +128,24 @@ type fileFields struct {
 	byName map[string]string
 }
 
+// originKey identifies one origin object. The strings are stored as their
+// data pointers: the label and container values come from this run's interning
+// table (or are the filename's per-path strings), so the same content is the
+// same pointer. Equal content arriving under another pointer is a cache miss
+// and a new entry (the funnel's shareOrigin still shares the value).
 type originKey struct {
-	file, source, service, unit, level, container, containerID string
+	file, source, service, unit, level, container, containerID uintptr
+}
+
+// originInternMax bounds the run's origin table: a label that is unique per
+// line must not grow it forever.
+const originInternMax = 4096
+
+func strPtr(s string) uintptr {
+	if s == "" {
+		return 0
+	}
+	return uintptr(unsafe.Pointer(unsafe.StringData(s)))
 }
 
 // newJSONFast compiles the JSON ingest path for a descriptor's parse and
@@ -236,6 +260,14 @@ func newJSONFast(d *Descriptor) *jsonFast {
 	})
 
 	jf.vals = make([]refVal, len(jf.names))
+	jf.topLevel = make(map[string]int, len(jf.names))
+	for i, path := range jf.paths {
+		if len(path) == 1 {
+			jf.topLevel[path[0]] = i
+		} else {
+			jf.hasNested = true
+		}
+	}
 	return jf
 }
 
@@ -312,6 +344,18 @@ func (jf *jsonFast) scan(line string, valid bool) {
 		jf.vals[i] = refVal{}
 	}
 	if !valid || len(jf.paths) == 0 {
+		return
+	}
+
+	if !jf.hasNested {
+		_ = jsonparser.ObjectEach(lineBytes(line), func(key, value []byte, vt jsonparser.ValueType, _ int) error {
+			idx, ok := jf.topLevel[string(key)]
+			if !ok {
+				return nil
+			}
+			jf.vals[idx] = refVal{b: value, vt: vt, ok: true}
+			return nil
+		})
 		return
 	}
 
@@ -630,8 +674,9 @@ func (jf *jsonFast) origin(path string, file *fileFields, labs Labels) *models.M
 	container := jf.valueString(fieldRef{json: jf.containerName, name: "CONTAINER_NAME"}, file)
 	containerID := jf.valueString(fieldRef{json: jf.containerID, name: "CONTAINER_ID"}, file)
 	key := originKey{
-		file: path, source: labs.Source, service: labs.Service, unit: labs.Unit,
-		level: labs.Level, container: container, containerID: containerID,
+		file: strPtr(path), source: strPtr(labs.Source), service: strPtr(labs.Service),
+		unit: strPtr(labs.Unit), level: strPtr(labs.Level),
+		container: strPtr(container), containerID: strPtr(containerID),
 	}
 	if o, ok := jf.origins[key]; ok {
 		return o
@@ -643,7 +688,9 @@ func (jf *jsonFast) origin(path string, file *fileFields, labs Labels) *models.M
 	if jf.origins == nil {
 		jf.origins = map[originKey]*models.MessageOrigin{}
 	}
-	jf.origins[key] = o
+	if len(jf.origins) < originInternMax {
+		jf.origins[key] = o
+	}
 	return o
 }
 

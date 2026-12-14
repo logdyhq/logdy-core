@@ -273,6 +273,10 @@ func (m *Manager) observeFields(source, item string, fields map[string]string) {
 // FieldStats returns the field inventory of one (source, item) pair, or of
 // the whole source when item is empty — the map of every field the parser
 // has seen there, with presence, kind and samples.
+//
+// The inventory is sampled: the JSON ingest observes every record of the
+// first few hundred and one in sixty-four after that, so the counts are the
+// observed records' counts, not every record's.
 func (m *Manager) FieldStats(source, item string) FieldStats {
 	m.fieldsMu.Lock()
 	defer m.fieldsMu.Unlock()

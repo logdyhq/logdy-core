@@ -135,9 +135,6 @@ parse: {type: json}
 
 func TestJSONFastMatchesTheFieldMap(t *testing.T) {
 	descs := jsonFastDescriptors(t)
-	dataDir := filepath.Join("testdata", "pm2")
-	_ = dataDir
-
 	lines := []string{
 		`{"timestamp":"2026-12-11T20:12:12.311Z","level":"debug","message":"updateOne","context":{"operationName":"insertMany","duration":3},"prefix":"main","ctxId":"","ctx":{}}`,
 		`{"ts":"2026-12-14T10:04:30.123Z","level":"info","msg":"Binance request","data":{"n":1}}`,
@@ -181,7 +178,7 @@ func TestJSONFastMatchesTheFieldMap(t *testing.T) {
 
 	for name, d := range descs {
 		for _, path := range paths {
-			for i, line := range lines {
+			for _, line := range lines {
 				refTs, refOK, refLabs, refOrigin := referenceJSON(t, d, path, line)
 				fastTs, fastOK, fastLabs, fastOrigin := jsonFastResult(t, d, path, line)
 
@@ -192,7 +189,6 @@ func TestJSONFastMatchesTheFieldMap(t *testing.T) {
 				}
 				assert.Equal(t, refLabs, fastLabs, msg)
 				assert.Equal(t, refOrigin, fastOrigin, msg)
-				_ = i
 			}
 		}
 	}
