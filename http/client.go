@@ -194,6 +194,9 @@ type ClientsStruct struct {
 	// epochBounds records which layout generation produced which seq range
 	// (a layout reload is the only thing that moves it).
 	epochBounds []epochBound
+	// rowArenaCap is how many rows the current backing reservation holds: a
+	// limit raise past it gets a fresh arena rather than a silent heap move.
+	rowArenaCap int
 	// origins interns origin objects to small ids: the row stores the id so
 	// it stays pointer-free (and arena-able).
 	origins  []*MessageOrigin
@@ -326,13 +329,15 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		maxCount = 100_000
 	}
 
+	arena := rowArenaFor(maxCount)
 	cls := &ClientsStruct{
-		mu:         sync.Mutex{},
-		mainChan:   msgs,
-		clients:    map[string]*Client{},
-		ring:       ring.NewBufferWithItems(rowArenaFor(maxCount), int(maxCount), maxBytes, weighRow),
-		tsSorted:   true,
-		generation: utils.RandStringRunes(12),
+		mu:          sync.Mutex{},
+		mainChan:    msgs,
+		clients:     map[string]*Client{},
+		ring:        ring.NewBufferWithItems(arena, int(maxCount), maxBytes, weighRow),
+		rowArenaCap: cap(arena),
+		tsSorted:    true,
+		generation:  utils.RandStringRunes(12),
 		stats: Stats{
 			MaxCount: maxCount,
 			Count:    0,
@@ -404,6 +409,14 @@ func (c *ClientsStruct) SetBufferLimits(maxRecords int64, maxBytes int64) (int, 
 	}
 	if maxBytes > 0 {
 		bytes = maxBytes
+	}
+	// raising the cap past the reservation: rehome the live rows into a
+	// larger mapped arena instead of letting append grow off the mapping
+	if items > c.rowArenaCap {
+		if grown := rowArenaFor(int64(items)); grown != nil {
+			c.ring.Rehome(grown)
+			c.rowArenaCap = cap(grown)
+		}
 	}
 	c.ring.SetLimits(items, bytes)
 	return c.ring.Limits()

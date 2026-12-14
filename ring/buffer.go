@@ -154,6 +154,20 @@ func (b *Buffer[T]) SetLimits(maxItems int, maxBytes int64) {
 	b.compact()
 }
 
+// Rehome moves the live elements into a new backing slice and resets the
+// head. The owner uses it when storage outgrows its reservation (a mapped
+// arena replaced by a larger one).
+func (b *Buffer[T]) Rehome(items []T) {
+	live := b.Len()
+	if cap(items) < live {
+		return
+	}
+	target := items[:live]
+	copy(target, b.items[b.head:b.head+live])
+	b.items = target
+	b.head = 0
+}
+
 // RemoveGroup drops every element of a group and reports how many went. It is
 // what "stop reading this source" means: the source's lines leave the buffer
 // instead of lingering around the ones still wanted. Order of the rest is

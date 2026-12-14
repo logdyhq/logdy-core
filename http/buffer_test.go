@@ -217,3 +217,27 @@ func BenchmarkSnapshotTail(b *testing.B) {
 		_ = c.SnapshotTail(50)
 	}
 }
+
+// Raising the record cap past the mapped arena's reservation moves the live
+// rows into a larger arena instead of growing off the mapping.
+func TestBufferRaisePastArenaRehomes(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	for i := 0; i < 50; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: "x", Mtype: MessageTypeStdout, Ts: base + int64(i)*1000}
+	}
+	waitForTotal(t, f.clients, 50)
+
+	before := f.clients.rowArenaCap
+	require.Greater(t, before, 0)
+
+	f.clients.SetBufferLimits(1_000_000, 0)
+	assert.Equal(t, 1_000_000, f.clients.rowArenaCap, "a bigger arena replaced the reservation")
+	assert.Equal(t, 50, f.clients.Window().Count, "the live rows survived the move")
+
+	// and the moved rows still read back in order
+	f.clients.ringMu.RLock()
+	rows := f.clients.ring.Slice(0, f.clients.ring.Len())
+	f.clients.ringMu.RUnlock()
+	assert.Equal(t, uint64(0), rows[0].Seq-1, "oldest row kept its seq")
+}
