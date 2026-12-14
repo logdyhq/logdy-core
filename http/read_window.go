@@ -344,19 +344,7 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 				matched++
 				c.tickScan("facets", true)
 				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
-					c.facets.each(row.FacetBase, row.FacetCount, func(name, value string) {
-						entry := result.Facets
-						if entry == nil {
-							entry = map[string]map[string]int{}
-							result.Facets = entry
-						}
-						values := entry[name]
-						if values == nil {
-							values = map[string]int{}
-							entry[name] = values
-						}
-						values[value]++
-					})
+					c.facets.tally(row.FacetBase, row.FacetCount, &result.Facets)
 				} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
 					// the memo already holds the re-evaluated facets: no
 					// message copy, no slice per facet

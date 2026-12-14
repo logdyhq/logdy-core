@@ -56,20 +56,7 @@ func (c *ClientsStruct) rowMatchesFacets(row models.Row, selection map[string]ma
 	}
 
 	if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
-		matched := true
-		for name, values := range selection {
-			hit := false
-			c.facets.each(row.FacetBase, row.FacetCount, func(facetName, value string) {
-				if facetName == name && values[value] {
-					hit = true
-				}
-			})
-			if !hit {
-				matched = false
-				break
-			}
-		}
-		return matched
+		return c.facets.matches(row.FacetBase, row.FacetCount, selection)
 	}
 
 	if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {

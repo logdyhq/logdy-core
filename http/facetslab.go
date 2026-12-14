@@ -99,6 +99,74 @@ func (a *facetRuns) each(base uint32, count uint16, fn func(name, value string))
 	}
 }
 
+// matches reports whether a row's facet run carries the selected values
+// (AND across names, OR within one). It walks the slab directly: the hot
+// counting paths call it per row and a closure per row showed up in the
+// profiles.
+func (a *facetRuns) matches(base uint32, count uint16, selection map[string]map[string]bool) bool {
+	if len(selection) == 0 {
+		return true
+	}
+	if count == 0 {
+		return false
+	}
+
+	start := int(base)
+	end := start + int(count)
+	if end > len(a.slab) {
+		end = len(a.slab)
+	}
+
+	if len(selection) == 1 {
+		for name, values := range selection {
+			for i := start; i < end; i++ {
+				rec := a.slab[i]
+				if a.nameOf(rec.NameID) == name && values[rec.Value] {
+					return true
+				}
+			}
+			return false
+		}
+	}
+
+	matched := make(map[string]bool, len(selection))
+	for i := start; i < end; i++ {
+		rec := a.slab[i]
+		name := a.nameOf(rec.NameID)
+		values := selection[name]
+		if values != nil && values[rec.Value] {
+			matched[name] = true
+		}
+	}
+	return len(matched) == len(selection)
+}
+
+// tally adds a row's facet run to the counts in place — no slice, no
+// closure, the shape the in-place counting path wants.
+func (a *facetRuns) tally(base uint32, count uint16, counts *map[string]map[string]int) {
+	start := int(base)
+	end := start + int(count)
+	if end > len(a.slab) {
+		end = len(a.slab)
+	}
+
+	for i := start; i < end; i++ {
+		rec := a.slab[i]
+		name := a.nameOf(rec.NameID)
+		entry := *counts
+		if entry == nil {
+			entry = map[string]map[string]int{}
+			*counts = entry
+		}
+		values := entry[name]
+		if values == nil {
+			values = map[string]int{}
+			entry[name] = values
+		}
+		values[rec.Value]++
+	}
+}
+
 // nameId interns a facet name into the table.
 func (a *facetRuns) nameId(name string) uint16 {
 	if id, ok := a.nameIds[name]; ok {
