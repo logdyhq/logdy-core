@@ -119,6 +119,38 @@ func (a *facetRuns) tallyByName(base uint32, count uint16, byName []map[string]i
 	return byName
 }
 
+// tallyByNameMatch is tallyByName for the self-excluding facet count: a group
+// counts the row when it matches every selected name except its own (idBits
+// maps a selected name's id to its bit in want/hit).
+func (a *facetRuns) tallyByNameMatch(base uint32, count uint16, byName []map[string]int, want, hit uint64, idBits map[uint16]uint64) []map[string]int {
+	start := int(base)
+	end := start + int(count)
+	if end > len(a.slab) {
+		end = len(a.slab)
+	}
+
+	for i := start; i < end; i++ {
+		rec := a.slab[i]
+		qual := want &^ idBits[rec.NameID]
+		if hit&qual != qual {
+			continue
+		}
+		id := int(rec.NameID)
+		if id >= len(byName) {
+			grown := make([]map[string]int, id+1)
+			copy(grown, byName)
+			byName = grown
+		}
+		values := byName[id]
+		if values == nil {
+			values = map[string]int{}
+			byName[id] = values
+		}
+		values[rec.Value]++
+	}
+	return byName
+}
+
 // nameId interns a facet name into the table.
 func (a *facetRuns) nameId(name string) uint16 {
 	if id, ok := a.nameIds[name]; ok {

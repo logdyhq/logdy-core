@@ -750,7 +750,7 @@ describe("browser-side filters and origins", () => {
         ],
     })
 
-    it("counts the loaded window by source and by row state", async () => {
+    it("counts the loaded window by origin", async () => {
         const { source } = fakeSource(async () => originPage())
         store.setDataSource(source)
         await store.loadPage()
@@ -760,10 +760,9 @@ describe("browser-side filters and origins", () => {
             ["origin_source_mongodb", 1],
             ["origin_source_pm2", 1],
         ])
-        expect(store.filterCounts).toEqual({ read: 0, unread: 3, starred: 0 })
     })
 
-    it("narrows the visible rows by origin source and starred mark", async () => {
+    it("narrows the visible rows by origin, and starring is only a mark", async () => {
         const { source } = fakeSource(async () => originPage())
         store.setDataSource(source)
         await store.loadPage()
@@ -773,9 +772,8 @@ describe("browser-side filters and origins", () => {
 
         useFilterStore().toggleFilter("origin_source_pm2")
         store.toggleRowMark(store.rows[0])
-        useFilterStore().toggleFilter("starred")
-        expect(store.displayRows.map(r => r.msg.seq)).toEqual([3])
-        expect(store.filterCounts.starred).toBe(1)
+        expect(store.rows[0].starred).toBe(true)
+        expect(store.displayRows).toHaveLength(3)
     })
 
     it("keeps starred marks across page rebuilds", async () => {
@@ -787,7 +785,6 @@ describe("browser-side filters and origins", () => {
         await store.loadPage()
 
         expect(store.rows[1].starred).toBe(true)
-        expect(store.filterCounts.starred).toBe(1)
     })
 
     it("searches the whole buffer and reports scan progress", async () => {

@@ -1,13 +1,11 @@
 import type { Message, Row } from "./types"
 
 /**
- * Origins and row-state filters are browser-side: they narrow the window the
- * user has loaded, the query and facets narrow the buffer. Labels double as
- * the filter-store keys, so the sidebar toggles and the row matching speak the
- * same language.
+ * Origins are browser-side: they narrow the window the user has loaded, the
+ * query and facets narrow the buffer. Labels double as the filter-store keys,
+ * so the sidebar toggles and the row matching speak the same language.
  */
 export const ORIGIN_NA = "origin_na"
-export const STATE_FILTERS = ["read", "unread", "starred"] as const
 
 /** Reserved histogram group: split the chart's bars by the record's origin
  * instead of a facet. Mirrors the backend's http.Histogram ORIGIN_GROUP. */
@@ -18,12 +16,21 @@ export function formatGroupValue(group: string | null, value: string): string {
     return group === ORIGIN_GROUP ? formatOriginLabel(value) : value
 }
 
+/** The file part of a path origin: its last segment. */
+function fileBaseName(path: string): string {
+    const cut = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"))
+    return cut >= 0 ? path.slice(cut + 1) : path
+}
+
 /** The one origin label a record counts under: a native log source first
- * (nginx, pm2, …), then the legacy axes (container, file, port), then N/A. */
+ * (nginx, pm2, …) — with the file's name when the source reads a file — then
+ * the legacy axes (container, file, port), then N/A. Mirrors the backend's
+ * http.originLabel. */
 export function originLabel(msg: Message): string {
     const o = msg.origin
     if (o?.source) {
-        return "origin_source_" + o.source
+        const file = o.file ? fileBaseName(o.file) : ""
+        return "origin_source_" + o.source + (file ? "|" + file : "")
     }
     if (o?.container) {
         return "origin_container_" + o.container
@@ -58,44 +65,17 @@ export function countOrigins(rows: Row[]): [string, number][] {
     })
 }
 
-/** Read / unread / starred counts over the loaded window. */
-export function countRowStates(rows: Row[]): Record<string, number> {
-    let read = 0
-    let starred = 0
-    for (const row of rows) {
-        if (row.opened) {
-            read++
-        }
-        if (row.starred) {
-            starred++
-        }
-    }
-    return { read, unread: rows.length - read, starred }
-}
-
 /**
- * Does one row survive the enabled filter toggles? Row-state filters are
- * OR-ed among themselves (read or unread or starred), origin filters are
- * OR-ed among themselves, and the two groups are AND-ed.
+ * Does one row survive the enabled origin toggles? Origin filters are OR-ed
+ * among themselves; the query and the facets narrow the buffer before this
+ * browser-side window filter runs.
  */
 export function rowMatchesFilters(row: Row, enabled: string[]): boolean {
     if (enabled.length === 0) {
         return true
     }
 
-    const states = enabled.filter(f => (STATE_FILTERS as readonly string[]).includes(f))
     const origins = enabled.filter(f => f.startsWith("origin_"))
-
-    if (states.length > 0) {
-        const matches =
-            (states.includes("starred") && row.starred === true) ||
-            (states.includes("read") && row.opened === true) ||
-            (states.includes("unread") && row.opened !== true)
-        if (!matches) {
-            return false
-        }
-    }
-
     if (origins.length > 0 && !origins.includes(originLabel(row.msg))) {
         return false
     }
@@ -105,10 +85,14 @@ export function rowMatchesFilters(row: Row, enabled: string[]): boolean {
 
 /** Human label for a filter key. */
 export function formatOriginLabel(label: string): string {
-    return label
+    const text = label
         .replace("origin_source_", "Source: ")
         .replace("origin_container_", "Container: ")
         .replace("origin_file_", "File: ")
         .replace("origin_port_", "Port: ")
         .replace(ORIGIN_NA, "N/A")
+
+    // "Source: pm2|trader-out.log" → "Source: pm2 · trader-out.log"
+    const bar = text.indexOf("|")
+    return bar >= 0 ? text.slice(0, bar) + " · " + text.slice(bar + 1) : text
 }

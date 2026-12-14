@@ -301,5 +301,7 @@ func TestFacetSelectionNeedsNoBody(t *testing.T) {
 
 	_, facets := f.facetsOf(t, url.Values{"facet": {"Level:error"}})
 	assert.Equal(t, 10, facets.FacetRecords)
-	assert.Equal(t, map[string]int{"error": 10}, countsOf(facets, "Level"))
+	// the selected group keeps its siblings; the other group narrows
+	assert.Equal(t, map[string]int{"error": 10, "info": 10}, countsOf(facets, "Level"))
+	assert.Equal(t, map[string]int{"api": 5, "web": 5}, countsOf(facets, "Service"))
 }

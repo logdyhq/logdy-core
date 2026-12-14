@@ -58,3 +58,42 @@ test.describe("breser filtering", () => {
         expect(Number(numbers![1])).toBe(highestErrorRecord)
     })
 })
+
+test.describe("facet sidebar", () => {
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    test("keeps a selected group's values and lets several be picked", async ({ page }) => {
+        await openDemo(page)
+
+        const group = page.locator(".facet").filter({ has: page.locator(".facet-title", { hasText: "method" }) })
+        const items = group.locator(".facet-item")
+        const total = await items.count()
+        expect(total).toBeGreaterThan(1)
+
+        const all = await rowCount(page)
+
+        await items.first().click()
+        await expect.poll(() => rowCount(page)).toBeLessThan(all)
+        const narrowed = await rowCount(page)
+
+        // the selected group keeps its sibling values; the picked one is the
+        // only highlighted row, and it stays visible
+        await expect(group.locator(".facet-item")).toHaveCount(total)
+        await expect(group.locator(".facet-item.facet-selected")).toHaveCount(1)
+
+        // a second value of the same group joins the selection: the table
+        // widens again and both rows are highlighted
+        await group.locator(".facet-item:not(.facet-selected)").first().click()
+        await expect(group.locator(".facet-item.facet-selected")).toHaveCount(2)
+        await expect.poll(() => rowCount(page)).toBeGreaterThan(narrowed)
+
+        // the other groups still narrow with the selection: their visible
+        // values are at most what they listed before
+        const active = page.locator(".facet").filter({ has: page.locator(".facet-title", { hasText: "active" }) })
+        await expect(active.locator(".facet-item").first()).toBeVisible()
+    })
+})

@@ -8,7 +8,7 @@ import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN, ScanStatus, BufferStats } from "./data";
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { buildRowContent } from "./rows";
-import { countOrigins, countRowStates, rowMatchesFilters, ORIGIN_GROUP } from "./origins";
+import { countOrigins, rowMatchesFilters, ORIGIN_GROUP } from "./origins";
 import moment from "moment";
 
 export interface Notification {
@@ -564,9 +564,6 @@ export const useMainStore = defineStore("main", () => {
     /** Origins sidebar: what the loaded window is made of, counted live —
      * native log sources first, then containers, files and ports. */
     const originCounts = computed(() => countOrigins(rows.value))
-
-    /** Filters sidebar: read / unread / starred over the loaded window. */
-    const filterCounts = computed(() => countRowStates(rows.value))
 
     const displayRows = computed(() => {
         // a rejected query or a failed read shows the message, not a stale table
@@ -1398,7 +1395,6 @@ export const useMainStore = defineStore("main", () => {
         clearRowIds,
         displayRows,
         originCounts,
-        filterCounts,
         page,
         histogram,
         histogramBuckets,

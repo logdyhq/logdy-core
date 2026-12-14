@@ -56,6 +56,11 @@ type ReadWindowRequest struct {
 	// indexed facets — the arena or the memo — so a facet-only filter never
 	// materialises a record. Only Filter (the expression query) needs the body.
 	FacetMatch *facetSelector
+	// SelfExclude makes the facet count per group: a group counts a row that
+	// matches every selected name except its own, so the sidebar keeps the
+	// sibling values of a selected group (and several values of one group can
+	// be picked). The other groups' counts keep the whole selection.
+	SelfExclude bool
 }
 
 // ReadWindowResult is one bounded read plus what a client needs to page on.
@@ -520,6 +525,11 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		scanned, matched := 0, 0
 		// counts by the arena's name id; merged into result.Facets at the end
 		var byName []map[string]int
+		sel := req.FacetMatch
+		want, exclusive := uint64(0), false
+		if req.SelfExclude && sel != nil {
+			want, exclusive = sel.exclusiveMask()
+		}
 		// newest-first chunks, like windowedTail, until the budget is used
 		end := hi
 		for end > lo && scanned < budget {
@@ -537,20 +547,46 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 					break
 				}
 				scanned++
-				if req.FacetMatch != nil && !c.rowMatchesFacets(row, req.FacetMatch, epoch) {
+				hit := want
+				if exclusive {
+					// which selected names the row matches; the counting below
+					// exempts each group from its own selection
+					hit = sel.arenaHitMask(&c.facets, row.FacetBase, row.FacetCount)
+				} else if sel != nil && !c.rowMatchesFacets(row, sel, epoch) {
 					c.tickScan("facets", false)
 					continue
 				}
-				matched++
-				c.tickScan("facets", true)
+				if hit == want {
+					matched++
+					c.tickScan("facets", true)
+				} else {
+					c.tickScan("facets", false)
+				}
+
+				if req.Facets == nil {
+					continue
+				}
 				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
-					byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
+					if exclusive {
+						byName = c.facets.tallyByNameMatch(row.FacetBase, row.FacetCount, byName, want, hit, sel.idBits)
+					} else {
+						byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
+					}
 				} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
 					// the memo already holds the re-evaluated facets: no
 					// message copy, no slice per facet
-					result.Facets = addFacetCounts(result.Facets, facets)
+					if exclusive {
+						result.Facets = addFacetCountsMatch(result.Facets, facets, want, hit, sel.nameBits)
+					} else {
+						result.Facets = addFacetCounts(result.Facets, facets)
+					}
 				} else {
-					result.Facets = addFacetCounts(result.Facets, req.Facets(c.rowMessage(row)))
+					facets := req.Facets(c.rowMessage(row))
+					if exclusive {
+						result.Facets = addFacetCountsMatch(result.Facets, facets, want, hit, sel.nameBits)
+					} else {
+						result.Facets = addFacetCounts(result.Facets, facets)
+					}
 				}
 			}
 			c.ringMu.RUnlock()
@@ -575,27 +611,53 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 
 	scanned := 0
 	matched := 0
+	sel := req.FacetMatch
+	want, exclusive := uint64(0), false
+	if req.SelfExclude && sel != nil {
+		want, exclusive = sel.exclusiveMask()
+	}
+
 	for _, msg := range candidates {
-		ok := true
-		if req.FacetMatch != nil && !req.FacetMatch.matchesMessage(c.FacetsFor(msg)) {
-			ok = false
+		var facets []models.Facet
+		if req.Facets != nil {
+			facets = req.Facets(msg)
 		}
-		if ok && req.Filter != nil {
+
+		hit := want
+		selected := true
+		if sel != nil {
+			if exclusive {
+				hit = sel.messageHitMask(facets)
+			} else if !sel.matchesMessage(facets) {
+				selected = false
+			}
+		}
+
+		queryOK := true
+		if selected && req.Filter != nil {
 			var err error
-			ok, err = req.Filter(c.materialize(msg))
+			queryOK, err = req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
 			}
 		}
+
 		scanned++
+		ok := selected && queryOK && hit == want
+		if ok {
+			matched++
+		}
 		c.tickScan("facets", ok)
-		if !ok {
+
+		if !selected || !queryOK {
 			continue
 		}
-
-		matched++
 		if req.Facets != nil {
-			result.Facets = addFacetCounts(result.Facets, req.Facets(msg))
+			if exclusive {
+				result.Facets = addFacetCountsMatch(result.Facets, facets, want, hit, sel.nameBits)
+			} else {
+				result.Facets = addFacetCounts(result.Facets, facets)
+			}
 		}
 	}
 
@@ -685,6 +747,28 @@ func (c *ClientsStruct) applyReadFilter(result ReadWindowResult, candidates []mo
 	}
 
 	return result, nil
+}
+
+// addFacetCountsMatch adds one record's facets for the self-excluding count:
+// a group counts the record when it matches every selected name except its
+// own (nameBits maps a selected name to its bit in want/hit).
+func addFacetCountsMatch(counts map[string]map[string]int, facets []models.Facet, want, hit uint64, nameBits map[string]uint64) map[string]map[string]int {
+	for _, facet := range facets {
+		qual := want &^ nameBits[facet.Name]
+		if hit&qual != qual {
+			continue
+		}
+		if counts == nil {
+			counts = make(map[string]map[string]int, len(facets))
+		}
+		values := counts[facet.Name]
+		if values == nil {
+			values = make(map[string]int)
+			counts[facet.Name] = values
+		}
+		values[facet.Value]++
+	}
+	return counts
 }
 
 // addFacetCounts folds one record's facet values into the running counts.

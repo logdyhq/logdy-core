@@ -4,20 +4,12 @@ import { computed, ref } from "vue";
 export type Filters = "read" | "starred" | "unread" | string
 
 export const getFilter = (): Record<Filters, number> => {
-    return {
-        read: 0,
-        starred: 0,
-        unread: 0
-    }
+    return {}
 }
 
 export const useFilterStore = defineStore("filter", () => {
 
-    const filterToggle = ref<Record<Filters, boolean>>({
-        read: false,
-        unread: false,
-        starred: false,
-    })
+    const filterToggle = ref<Record<Filters, boolean>>({})
     const filters = ref<Record<Filters, number>>({ ...getFilter() })
 
     const changeFilter = (prop: Filters, delta: number) => {

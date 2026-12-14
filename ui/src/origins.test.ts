@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest"
 import {
-    countOrigins, countRowStates, formatGroupValue, formatOriginLabel,
+    countOrigins, formatGroupValue, formatOriginLabel,
     originLabel, rowMatchesFilters, ORIGIN_GROUP,
 } from "./origins"
 import type { Message, Row } from "./types"
@@ -25,9 +25,10 @@ const row = (origin?: Message["origin"], marks: Partial<Row> = {}): Row => ({
 })
 
 describe("origin labels", () => {
-    it("prefers the native source label", () => {
+    it("prefers the native source label and names the file it read", () => {
         expect(originLabel(msg({ source: "pm2", file: "/root/.pm2/logs/api-out.log" })))
-            .toBe("origin_source_pm2")
+            .toBe("origin_source_pm2|api-out.log")
+        expect(originLabel(msg({ source: "pm2" }))).toBe("origin_source_pm2")
     })
 
     it("falls back to container, file, port, then N/A", () => {
@@ -40,6 +41,7 @@ describe("origin labels", () => {
 
     it("formats human labels", () => {
         expect(formatOriginLabel("origin_source_nginx")).toBe("Source: nginx")
+        expect(formatOriginLabel("origin_source_pm2|api-out.log")).toBe("Source: pm2 · api-out.log")
         expect(formatOriginLabel("origin_container_api")).toBe("Container: api")
         expect(formatOriginLabel("origin_file_/x.log")).toBe("File: /x.log")
         expect(formatOriginLabel("origin_port_8123")).toBe("Port: 8123")
@@ -69,13 +71,6 @@ describe("counts over the loaded window", () => {
         ])
     })
 
-    it("counts read, unread and starred rows", () => {
-        expect(countRowStates([
-            row({}, { opened: true }),
-            row({}, { opened: true, starred: true }),
-            row({}),
-        ])).toEqual({ read: 2, unread: 1, starred: 1 })
-    })
 })
 
 describe("browser-side row matching", () => {
@@ -96,18 +91,10 @@ describe("browser-side row matching", () => {
         expect(rowMatchesFilters(row({ source: "mongodb" }), enabled)).toBe(false)
     })
 
-    it("filters by read, unread and starred state", () => {
-        expect(rowMatchesFilters(row({}, { starred: true }), ["starred"])).toBe(true)
-        expect(rowMatchesFilters(row({}, { starred: false }), ["starred"])).toBe(false)
-        expect(rowMatchesFilters(row({}, { opened: true }), ["read"])).toBe(true)
-        expect(rowMatchesFilters(row({}, { opened: true }), ["unread"])).toBe(false)
-        expect(rowMatchesFilters(row({}, {}), ["unread"])).toBe(true)
-    })
-
-    it("AND-s the state group with the origin group", () => {
-        const enabled = ["starred", "origin_source_pm2"]
-        expect(rowMatchesFilters(row({ source: "pm2" }, { starred: true }), enabled)).toBe(true)
-        expect(rowMatchesFilters(row({ source: "pm2" }, { starred: false }), enabled)).toBe(false)
-        expect(rowMatchesFilters(row({ source: "mongodb" }, { starred: true }), enabled)).toBe(false)
+    it("tells two files of one source apart", () => {
+        expect(rowMatchesFilters(row({ source: "pm2", file: "/logs/a.log" }), ["origin_source_pm2|a.log"]))
+            .toBe(true)
+        expect(rowMatchesFilters(row({ source: "pm2", file: "/logs/b.log" }), ["origin_source_pm2|a.log"]))
+            .toBe(false)
     })
 })

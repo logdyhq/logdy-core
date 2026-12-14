@@ -30,9 +30,8 @@ test.describe("several tabs at once", () => {
 
         // and so are row marks: starring in one tab is invisible in the other
         await page.locator("tr.row .mark").first().click()
-        const starred = (p: typeof page) =>
-            p.locator(".filter-item:has(.facet-label:text-is('Starred')) .facet-val").innerText()
-        await expect.poll(() => starred(page)).toBe("1")
-        expect(await starred(second)).toBe("0")
+        const starred = (p: typeof page) => p.locator("tr.row .mark.active").count()
+        await expect.poll(() => starred(page)).toBe(1)
+        expect(await starred(second)).toBe(0)
     })
 })

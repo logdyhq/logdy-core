@@ -334,6 +334,9 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 		req.Filter = filter
 		req.Facets = clients.FacetsFor
 		req.LayoutFacets = true
+		// the sidebar keeps the sibling values of a selected group: a group
+		// counts the records that match every other selected name
+		req.SelfExclude = true
 
 		started := time.Now()
 		result, err := clients.FacetCounts(req)

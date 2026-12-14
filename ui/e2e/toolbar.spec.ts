@@ -65,13 +65,13 @@ test.describe("toolbar", () => {
         await expect(page.locator('.ctrl-btn[title*="Load logs"]')).toHaveCount(0)
         await expect(page.locator('.ctrl-btn[title*="Clear all"]')).toHaveCount(0)
 
-        // read/unread/starred are back as browser-side filters over the loaded
-        // window (they were dropped with the client buffer and then asked for
-        // again) — one row each, with live counts (exact labels: "Unread"
-        // contains "Read" as a substring and must not match it)
-        await expect(page.locator(".filter-item:has(.facet-label:text-is('Read'))")).toHaveCount(1)
-        await expect(page.locator(".filter-item:has(.facet-label:text-is('Unread'))")).toHaveCount(1)
-        await expect(page.locator(".filter-item:has(.facet-label:text-is('Starred'))")).toHaveCount(1)
+        // the read/unread/starred browser-side filters are gone; the origins
+        // (also browser-side) remain
+        await expect(page.locator(".facet-label:text-is('Filters')")).toHaveCount(0)
+        await expect(page.locator(".filter-item:has(.facet-label:text-is('Read'))")).toHaveCount(0)
+        await expect(page.locator(".filter-item:has(.facet-label:text-is('Unread'))")).toHaveCount(0)
+        await expect(page.locator(".filter-item:has(.facet-label:text-is('Starred'))")).toHaveCount(0)
+        await expect(page.locator(".facet-title:text-is('Origins')")).toHaveCount(1)
     })
 })
 

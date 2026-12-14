@@ -645,13 +645,28 @@ func TestFacetCountsRespectTheQuery(t *testing.T) {
 	assert.Equal(t, map[string]int{"api": 75, "web": 75}, countsOf(body, "Service"))
 }
 
-func TestFacetCountsRespectFacetSelections(t *testing.T) {
+func TestFacetCountsKeepTheSelectedGroupsSiblings(t *testing.T) {
 	f := facetFixture(t, 300)
 
 	_, body := f.facetsOf(t, url.Values{"facet": {"Level:error"}})
 
 	assert.Equal(t, 150, body.FacetRecords)
-	assert.Equal(t, map[string]int{"error": 150}, countsOf(body, "Level"))
+	// the selected group keeps its sibling values (so another value of the
+	// same group can be picked) …
+	assert.Equal(t, map[string]int{"error": 150, "info": 150}, countsOf(body, "Level"))
+	// … while the other groups narrow with the selection
+	assert.Equal(t, map[string]int{"api": 75, "web": 75}, countsOf(body, "Service"))
+
+	// a second value of the same group widens the other group back
+	_, both := f.facetsOf(t, url.Values{"facet": {"Level:error", "Level:info"}})
+	assert.Equal(t, 300, both.FacetRecords)
+	assert.Equal(t, map[string]int{"api": 150, "web": 150}, countsOf(both, "Service"))
+
+	// a second group narrows the first one, and keeps its own values
+	_, groups := f.facetsOf(t, url.Values{"facet": {"Level:error", "Service:web"}})
+	assert.Equal(t, 75, groups.FacetRecords)
+	assert.Equal(t, map[string]int{"error": 75, "info": 75}, countsOf(groups, "Level"))
+	assert.Equal(t, map[string]int{"api": 75, "web": 75}, countsOf(groups, "Service"))
 }
 
 func TestFacetCountsRejectABrokenQuery(t *testing.T) {

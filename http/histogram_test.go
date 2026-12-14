@@ -489,9 +489,10 @@ func TestHistogramGroupsCountEveryValueOfATaggedRecord(t *testing.T) {
 }
 
 func TestOriginLabelPriority(t *testing.T) {
-	assert.Equal(t, "origin_source_pm2", originLabel(Message{Origin: &MessageOrigin{
+	assert.Equal(t, "origin_source_pm2|x.log", originLabel(Message{Origin: &MessageOrigin{
 		Source: "pm2", Container: "api", File: "/x.log", Port: "80",
 	}}))
+	assert.Equal(t, "origin_source_pm2", originLabel(Message{Origin: &MessageOrigin{Source: "pm2"}}))
 	assert.Equal(t, "origin_container_api", originLabel(Message{Origin: &MessageOrigin{
 		Container: "api", File: "/x.log", Port: "80",
 	}}))

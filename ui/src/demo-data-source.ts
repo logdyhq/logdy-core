@@ -197,6 +197,24 @@ export class DemoDataSource implements DataSource {
         const candidates = this.matching(query)
         const counts = this.facetCounts(candidates)
 
+        // A selected group keeps its sibling values: it counts over the rows
+        // matching every OTHER selected name (mirrors the server's
+        // self-excluding facet count), so several values of one group can be
+        // picked while the other groups narrow as usual.
+        const selection = query.facets ?? {}
+        for (const name of Object.keys(selection)) {
+            const others: Record<string, string[]> = {}
+            for (const [other, values] of Object.entries(selection)) {
+                if (other !== name) {
+                    others[other] = values
+                }
+            }
+            const wider = this.facetCounts(this.matching({ ...query, facets: others }))
+            if (wider.has(name)) {
+                counts.set(name, wider.get(name)!)
+            }
+        }
+
         const facets: Record<string, FacetCount[]> = {}
         for (const [name, values] of counts) {
             facets[name] = [...values.entries()]

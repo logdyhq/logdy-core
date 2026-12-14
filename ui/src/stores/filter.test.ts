@@ -10,7 +10,7 @@ describe("filter store", () => {
     it("starts with zero counters and no enabled toggles", () => {
         const store = useFilterStore()
 
-        expect(store.filters).toEqual({ read: 0, starred: 0, unread: 0 })
+        expect(store.filters).toEqual({})
         expect(store.enabledFilters).toEqual([])
     })
 
@@ -22,7 +22,7 @@ describe("filter store", () => {
         store.changeFilter("unread", -2)
 
         expect(store.filters.unread).toBe(6)
-        expect(store.filters.read).toBe(0)
+        expect(store.filters.read).toBeUndefined()
     })
 
     it("initialises unknown counters before adding to them", () => {
@@ -45,13 +45,13 @@ describe("filter store", () => {
 
     it("reset only clears counters, not the toggles", () => {
         const store = useFilterStore()
-        store.changeFilter("read", 3)
-        store.toggleFilter("read")
+        store.changeFilter("origin_na", 3)
+        store.toggleFilter("origin_na")
 
         store.reset()
 
-        expect(store.filters.read).toBe(0)
-        expect(store.enabledFilters).toEqual(["read"])
+        expect(store.filters.origin_na).toBeUndefined()
+        expect(store.enabledFilters).toEqual(["origin_na"])
     })
 
     it("toggles filters on and off", () => {
@@ -67,21 +67,21 @@ describe("filter store", () => {
     it("lists every enabled filter", () => {
         const store = useFilterStore()
 
-        store.toggleFilter("read")
-        store.toggleFilter("unread")
+        store.toggleFilter("origin_source_pm2")
+        store.toggleFilter("origin_source_nginx")
 
-        expect(store.enabledFilters.sort()).toEqual(["read", "unread"])
+        expect(store.enabledFilters.sort()).toEqual(["origin_source_nginx", "origin_source_pm2"])
     })
 
     it("resetToggles clears every toggle but keeps the counters", () => {
         const store = useFilterStore()
-        store.toggleFilter("read")
-        store.toggleFilter("starred")
-        store.changeFilter("read", 7)
+        store.toggleFilter("origin_na")
+        store.toggleFilter("origin_file_app.log")
+        store.changeFilter("origin_na", 7)
 
         store.resetToggles()
 
         expect(store.enabledFilters).toEqual([])
-        expect(store.filters.read).toBe(7)
+        expect(store.filters.origin_na).toBe(7)
     })
 })

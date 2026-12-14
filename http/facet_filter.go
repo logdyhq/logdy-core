@@ -48,9 +48,14 @@ func parseFacetSelection(raw []string) map[string]map[string]bool {
 type facetSelector struct {
 	names  []facetSelectorName
 	byName map[string]map[string]bool
+	// idBits and nameBits map a selected name to its bit in the match mask
+	// (the self-excluding facet count works per group)
+	idBits   map[uint16]uint64
+	nameBits map[string]uint64
 }
 
 type facetSelectorName struct {
+	name   string
 	id     uint16
 	known  bool
 	values map[string]bool
@@ -62,16 +67,84 @@ func (c *ClientsStruct) compileFacetMatch(selection map[string]map[string]bool) 
 		return nil
 	}
 
-	sel := &facetSelector{byName: selection, names: make([]facetSelectorName, 0, len(selection))}
+	sel := &facetSelector{
+		byName:   selection,
+		names:    make([]facetSelectorName, 0, len(selection)),
+		idBits:   make(map[uint16]uint64, len(selection)),
+		nameBits: make(map[string]uint64, len(selection)),
+	}
 
 	c.ringMu.RLock()
 	for name, values := range selection {
 		id, ok := c.facets.nameIds[name]
-		sel.names = append(sel.names, facetSelectorName{id: id, known: ok, values: values})
+		bit := uint64(1) << uint(len(sel.names))
+		sel.names = append(sel.names, facetSelectorName{name: name, id: id, known: ok, values: values})
+		if ok {
+			sel.idBits[id] = bit
+		}
+		sel.nameBits[name] = bit
 	}
 	c.ringMu.RUnlock()
 
 	return sel
+}
+
+// exclusiveMask is the selection's bit mask, when a self-excluding count is
+// possible: the selected names are few enough for the mask.
+func (s *facetSelector) exclusiveMask() (uint64, bool) {
+	if s == nil || len(s.names) == 0 || len(s.names) > 63 {
+		return 0, false
+	}
+	return uint64(1)<<uint(len(s.names)) - 1, true
+}
+
+// arenaHitMask reports which selected names a row matches, by the arena's
+// name ids and values — no message, no body.
+func (s *facetSelector) arenaHitMask(a *facetRuns, base uint32, count uint16) uint64 {
+	if s == nil || count == 0 {
+		return 0
+	}
+
+	start := int(base)
+	end := start + int(count)
+	if end > len(a.slab) {
+		end = len(a.slab)
+	}
+
+	hit := uint64(0)
+	for j := range s.names {
+		n := &s.names[j]
+		if !n.known {
+			continue
+		}
+		for i := start; i < end; i++ {
+			rec := a.slab[i]
+			if rec.NameID == n.id && n.values[rec.Value] {
+				hit |= 1 << uint(j)
+				break
+			}
+		}
+	}
+	return hit
+}
+
+// messageHitMask reports which selected names a message's facets match.
+func (s *facetSelector) messageHitMask(facets []models.Facet) uint64 {
+	if s == nil {
+		return 0
+	}
+
+	hit := uint64(0)
+	for j := range s.names {
+		n := &s.names[j]
+		for _, facet := range facets {
+			if facet.Name == n.name && n.values[facet.Value] {
+				hit |= 1 << uint(j)
+				break
+			}
+		}
+	}
+	return hit
 }
 
 // matchesArena reports whether a row's facet run carries the selected values

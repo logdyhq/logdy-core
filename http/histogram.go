@@ -3,6 +3,7 @@ package http
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -68,7 +69,13 @@ func originLabel(msg models.Message) string {
 		return "origin_na"
 	}
 	if o.Source != "" {
-		return "origin_source_" + o.Source
+		label := "origin_source_" + o.Source
+		// the file's name when the source reads files: one origin per file,
+		// matching the UI's originLabel
+		if o.File != "" {
+			label += "|" + filepath.Base(o.File)
+		}
+		return label
 	}
 	if o.Container != "" {
 		return "origin_container_" + o.Container
