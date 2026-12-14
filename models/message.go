@@ -39,6 +39,10 @@ type MessageOrigin struct {
 type Message struct {
 	BaseMessage
 	Id string `json:"id"`
+	// IdMicros carries the same id as the int64 it always was, for the paths
+	// that only ever parse Id back: the ingest sets it instead of formatting
+	// the string, the wire renders it. Id wins when both are set.
+	IdMicros int64 `json:"-"`
 	// Seq is a monotonic sequence number assigned when the message enters the
 	// buffer. Unlike Id, which is a timestamp and can repeat, it never goes
 	// backwards and never repeats, so it is safe to use as a cursor. It survives

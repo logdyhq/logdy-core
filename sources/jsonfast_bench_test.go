@@ -1,15 +1,19 @@
 package sources
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
+	"github.com/logdyhq/logdy-core/models"
 	"github.com/valyala/fastjson"
 )
 
 var (
 	sinkTime   time.Time
 	sinkLabels Labels
+	sinkOrigin *models.MessageOrigin
+	sinkValid  bool
 )
 
 // benchJSONLine is a trader-style JSON line: the per-line ingestion work the
@@ -110,4 +114,55 @@ func BenchmarkParseTsValue(b *testing.B) {
 			}
 		})
 	}
+}
+
+// Where the per-line JSON ingest time goes, stage by stage.
+func BenchmarkJSONLineStages(b *testing.B) {
+	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
+	if err != nil {
+		b.Fatal(err)
+	}
+	jf := newJSONFast(d)
+	path := "/var/log/trader-out.log"
+	raw := []byte(benchJSONLine)
+
+	b.Run("validate-fastjson", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sinkValid = fastjson.Validate(benchJSONLine) == nil
+		}
+	})
+	b.Run("validate-encoding-json", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sinkValid = json.Valid(raw)
+		}
+	})
+	jf.scan(benchJSONLine, true)
+	file := jf.fileFieldsFor(path)
+	b.Run("scan", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			jf.scan(benchJSONLine, true)
+		}
+	})
+	b.Run("timestamp", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			t, _ := jf.timestamp()
+			sinkTime = t
+		}
+	})
+	b.Run("labels", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sinkLabels = jf.labels(file)
+		}
+	})
+	b.Run("origin", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			sinkOrigin = jf.origin(path, file, sinkLabels)
+		}
+	})
 }

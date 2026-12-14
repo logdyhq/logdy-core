@@ -79,8 +79,12 @@ func (m Message) Row() Row {
 	// the row records how much body it carries in memory; the owner keeps
 	// the bytes themselves (a pointer here would defeat the POD layout)
 	r.InlineLen = uint32(len(m.Content) + len(m.JsonContent))
-	if idMicros, err := strconv.ParseInt(m.Id, 10, 64); err == nil {
-		r.IdMicros = idMicros
+	if m.Id != "" {
+		if idMicros, err := strconv.ParseInt(m.Id, 10, 64); err == nil {
+			r.IdMicros = idMicros
+		}
+	} else if m.IdMicros != 0 {
+		r.IdMicros = m.IdMicros
 	}
 	return r
 }

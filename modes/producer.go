@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strconv"
 	"time"
+	"unsafe"
 
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/utils"
@@ -83,7 +83,9 @@ func produceLine(ch chan models.Message, line string, mt models.LogType, mo *mod
 	}
 	var cs json.RawMessage
 	if validJSON {
-		cs = json.RawMessage(line)
+		// the payload is the content itself: a read-only view (nobody writes
+		// through the payload), not a second copy of the line
+		cs = unsafe.Slice(unsafe.StringData(line), len(line))
 	}
 
 	// the fields map and truncation cost per line even when the level is
@@ -114,7 +116,7 @@ func produceLine(ch chan models.Message, line string, mt models.LogType, mo *mod
 
 	ch <- models.Message{
 		ContentRef:  ref,
-		Id:          strconv.FormatInt(time.Now().UnixMicro(), 10),
+		IdMicros:    time.Now().UnixMicro(),
 		Mtype:       mt,
 		Content:     line,
 		JsonContent: cs,

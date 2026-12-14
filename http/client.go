@@ -2,11 +2,12 @@ package http
 
 import (
 	"fmt"
-	"github.com/sirupsen/logrus"
 	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/contentstore"
@@ -1190,19 +1191,26 @@ func (c *ClientsStruct) Start() {
 			}
 		}
 
+		// One layout lookup for the three decisions below (the middleware,
+		// the per-line parser, the facet index). The throttled view: checking
+		// the config file per record was a stat per record, and the layout's
+		// save path invalidates the throttle.
+		var set *columns.Set
+		if loader := c.columnsLoader.Load(); loader != nil {
+			set = loader.Cached()
+		}
+
 		// Middlewares transform the message itself, so they run before it is
 		// buffered: every reader must see the transformed record.
-		if loader := c.columnsLoader.Load(); loader != nil {
-			if set := loader.Current(); set != nil && set.HasMiddlewares() {
-				transformed, keep, err := set.Apply(msg)
-				switch {
-				case err != nil:
-					utils.Logger.WithField("error", err).Warn("Middleware failed, keeping the original message")
-				case !keep:
-					continue
-				default:
-					msg = transformed
-				}
+		if set != nil && set.HasMiddlewares() {
+			transformed, keep, err := set.Apply(msg)
+			switch {
+			case err != nil:
+				utils.Logger.WithField("error", err).Warn("Middleware failed, keeping the original message")
+			case !keep:
+				continue
+			default:
+				msg = transformed
 			}
 		}
 
@@ -1215,7 +1223,7 @@ func (c *ClientsStruct) Start() {
 		// fields the columns and facets read — before anything reads the
 		// payload.
 		if msg.Content != "" && !msg.IsJson {
-			if set := c.currentSet(); set != nil && set.HasParser() {
+			if set != nil && set.HasParser() {
 				if payload, tsMillis := set.ParseLine(msg.Content); payload != nil {
 					msg.JsonContent = payload
 					msg.IsJson = true
@@ -1230,7 +1238,7 @@ func (c *ClientsStruct) Start() {
 		// the whole buffer without running any JavaScript, which is what makes
 		// facet counts reflect every record rather than the rows a client
 		// happens to have loaded.
-		if set := c.currentSet(); set.HasFaceted() {
+		if set.HasFaceted() {
 			facets, err := set.EvaluateFacets(msg)
 			if err != nil {
 				utils.Logger.WithField("error", err).Debug("Could not index facets for a message")
@@ -1277,13 +1285,18 @@ func (c *ClientsStruct) Start() {
 		}
 		// a body kept in memory (no content store) or an id that is not a
 		// microsecond timestamp rides the side table
-		if _, idErr := strconv.ParseInt(msg.Id, 10, 64); idErr != nil || row.InlineLen > 0 ||
+		numericID := msg.IdMicros != 0
+		if msg.Id != "" {
+			_, idErr := strconv.ParseInt(msg.Id, 10, 64)
+			numericID = idErr == nil
+		}
+		if !numericID || row.InlineLen > 0 ||
 			msg.Columns != nil || (msg.MessageType != "" && msg.MessageType != "log") {
 			if c.inline == nil {
 				c.inline = map[uint64]*models.InlineBody{}
 			}
 			idOverride := ""
-			if idErr != nil {
+			if !numericID {
 				idOverride = msg.Id
 			}
 			c.inline[msg.Seq] = &models.InlineBody{
@@ -1323,6 +1336,11 @@ func (c *ClientsStruct) Start() {
 
 		targets := c.deliveryTargets()
 		if len(targets) > 0 {
+			// the live wire carries the id as a string: the ingest no longer
+			// formats it, the buffer keeps the int64
+			if msg.Id == "" && msg.IdMicros != 0 {
+				msg.Id = strconv.FormatInt(msg.IdMicros, 10)
+			}
 			// Rendering happens only when somebody is listening: an instance used
 			// purely through the API pays nothing for the UI's layout.
 			msg = c.withColumns(msg)
