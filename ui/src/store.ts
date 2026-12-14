@@ -985,16 +985,13 @@ export const useMainStore = defineStore("main", () => {
 
         try {
             const wholeBuffer = viewRange.value === null
-            // a facet selection reads the index: only the expression query
-            // materialises records and needs the scan budget
-            const filtered = breserQuery.value.trim().length > 0
 
             const next = await dataSource.value.fetchHistogram({
                 query: breserQuery.value,
                 facets: selectedFacetValues(),
-                // an unfiltered chart describes the whole buffer: capping the
-                // scan would silently drop the older half of a big buffer
-                scan: filtered ? DEFAULT_SCAN : 0,
+                // the chart describes the whole buffer, always: a cap made it
+                // disagree with the records read (which full-scans a query)
+                scan: 0,
                 buckets: histogramBuckets.value,
                 fromTs: viewRange.value?.from,
                 toTs: viewRange.value?.to,
@@ -1256,10 +1253,11 @@ export const useMainStore = defineStore("main", () => {
             const result = await dataSource.value.fetchFacets({
                 query: effectiveQuery.value,
                 facets: selectedFacetValues(),
-                // the whole buffer unless an expression query runs: a facet
-                // selection reads the index (no bodies), so it needs no
-                // budget — a cap here hid the older records behind a 200k cut
-                scan: effectiveQuery.value ? DEFAULT_SCAN : 0,
+                // always the whole buffer: a facet selection reads the index,
+                // and an expression query's verdicts are memoised server-side
+                // (a cap here made the counts disagree with the records read,
+                // which has always full-scanned a query)
+                scan: 0,
                 timeFrom: datepicker.value.from > 0 ? datepicker.value.from * 1000 : undefined,
                 timeTo: readTimeTo(),
             })

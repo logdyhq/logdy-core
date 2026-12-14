@@ -238,6 +238,11 @@ type ClientsStruct struct {
 	// (records, facets, histogram): tickScan runs per record, so it must not
 	// take a mutex or a map lookup.
 	scans scanSet
+	// queryMemos hold the expression filter's verdicts per record, per query:
+	// the three reads of a query share them instead of re-parsing every
+	// record's JSON each time.
+	queryMemoMu sync.Mutex
+	queryMemos  map[string]*queryMemoEntry
 
 	// facetCache memoises facets recomputed for records indexed by an older
 	// layout, keyed by sequence number and tagged with the epoch they were
@@ -461,6 +466,10 @@ func (c *ClientsStruct) Reset() {
 	c.histStates = nil
 	c.histOrder = nil
 	c.histMu.Unlock()
+
+	c.queryMemoMu.Lock()
+	c.queryMemos = nil
+	c.queryMemoMu.Unlock()
 
 	c.facetCacheMu.Lock()
 	c.facetCache = nil

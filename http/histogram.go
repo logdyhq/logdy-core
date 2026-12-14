@@ -617,7 +617,7 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 			req.Group = group
 		}
 
-		filter, err := buildQueryFilter(query.Get("q"))
+		filter, err := clients.queryFilter(query.Get("q"))
 		if err != nil {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return

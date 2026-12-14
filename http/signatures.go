@@ -107,7 +107,7 @@ func handleV1Signatures(config *Config, clients *ClientsStruct) http.HandlerFunc
 			startAfter = req.After
 		}
 
-		req.Filter, err = buildQueryFilter(query.Get("q"))
+		req.Filter, err = clients.queryFilter(query.Get("q"))
 		if err != nil {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return

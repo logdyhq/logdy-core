@@ -322,7 +322,7 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			req.ToTs = to
 		}
 
-		filter, err := buildQueryFilter(query.Get("q"))
+		filter, err := clients.queryFilter(query.Get("q"))
 		if err != nil {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return
@@ -395,7 +395,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			startAfter = &seq
 		}
 
-		req.Filter, err = buildQueryFilter(query.Get("q"))
+		req.Filter, err = clients.queryFilter(query.Get("q"))
 		if err != nil {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return

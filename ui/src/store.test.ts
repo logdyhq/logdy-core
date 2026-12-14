@@ -4,7 +4,7 @@ import { createPinia, setActivePinia } from "pinia"
 import { nextTick } from "vue"
 
 import { useMainStore } from "./store"
-import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage, DEFAULT_SCAN } from "./data"
+import { QueryError, type DataSource, type RecordsPage, type RecordsQuery, FacetsPage } from "./data"
 import type { Message } from "./types"
 
 const message = (seq: number, overrides: Partial<Message> = {}): Message => ({
@@ -539,7 +539,7 @@ describe("facet counts", () => {
         expect(store.facetRecords).toBe(3)
     })
 
-    it("counts the whole buffer unless an expression query runs", async () => {
+    it("counts the whole buffer, query included", async () => {
         const { source } = fakeSource(async () => page())
         source.fetchFacets = vi.fn(async () => facetPage(3, 1))
         store.setDataSource(source)
@@ -559,10 +559,12 @@ describe("facet counts", () => {
         await store.loadFacets(true)
         expect(scanOf()).toBe(0)
 
-        // the expression query materialises records: the budget applies
+        // an expression query scans the whole buffer too: the server memoises
+        // the verdicts, and a budget here made the count disagree with the
+        // records read
         store.applySearchQuery('level == "error"')
         await store.loadFacets(true)
-        expect(scanOf()).toBe(DEFAULT_SCAN)
+        expect(scanOf()).toBe(0)
     })
 
     it("is read from the facet source, over the whole buffer", async () => {
