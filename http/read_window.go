@@ -47,6 +47,10 @@ type ReadWindowRequest struct {
 	// can count facets over the whole scanned window instead of only the page it
 	// returns. It is called whether or not the record fits in the page.
 	Facets func(models.Message) []models.Facet
+	// LayoutFacets marks Facets as the layout's own counter (clients.FacetsFor):
+	// the facet scan may then read the arena in place instead of
+	// materialising every message.
+	LayoutFacets bool
 }
 
 // ReadWindowResult is one bounded read plus what a client needs to page on.
@@ -290,35 +294,99 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 		budget = req.Scan
 	}
 
+	c.ringMu.RUnlock()
+
+	c.beginScan("facets", int64(budget))
+	defer c.endScan("facets")
+
+	// The layout-facets fast path: no filter, so the counting reads the rows
+	// and their arena records in place — no message copy, no facet slice,
+	// no per-row allocation. Rows from an older layout fall back to the
+	// materialised path.
+	if req.LayoutFacets && req.Facets != nil && req.Filter == nil {
+		epoch := uint64(0)
+		if set := c.currentSet(); set != nil {
+			epoch = set.Epoch()
+		}
+
+		scanned, matched := 0, 0
+		// newest-first chunks, like windowedTail, until the budget is used
+		end := hi
+		for end > lo && scanned < budget {
+			start := end - 4096
+			if start < lo {
+				start = lo
+			}
+			c.ringMu.RLock()
+			chunk := c.ring.Slice(start, end)
+			for _, row := range chunk {
+				if outsideWindow(req, row.Ts) {
+					continue
+				}
+				if scanned >= budget {
+					break
+				}
+				scanned++
+				matched++
+				c.tickScan("facets", true)
+				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
+					c.facets.each(row.FacetBase, row.FacetCount, func(name, value string) {
+						entry := result.Facets
+						if entry == nil {
+							entry = map[string]map[string]int{}
+							result.Facets = entry
+						}
+						values := entry[name]
+						if values == nil {
+							values = map[string]int{}
+							entry[name] = values
+						}
+						values[value]++
+					})
+				} else {
+					for _, facet := range req.Facets(c.rowMessage(row)) {
+						result.Facets = addFacetCounts(result.Facets, []models.Facet{facet})
+					}
+				}
+			}
+			c.ringMu.RUnlock()
+			end = start
+		}
+
+		result.Scanned = scanned
+		result.FacetRecords = matched
+		return result, nil
+	}
+
+	c.ringMu.RLock()
 	candidates := c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, budget))
 	c.ringMu.RUnlock()
 
-	c.beginScan("facets", int64(len(candidates)))
-	defer c.endScan("facets")
-
-	items := make([]models.Message, 0, len(candidates))
+	scanned := 0
+	matched := 0
 	for _, msg := range candidates {
-		matched := true
+		ok := true
 		if req.Filter != nil {
-			ok, err := req.Filter(c.materialize(msg))
+			var err error
+			ok, err = req.Filter(c.materialize(msg))
 			if err != nil {
 				return result, err
 			}
-			matched = ok
 		}
-		c.tickScan("facets", matched)
-		if !matched {
+		scanned++
+		c.tickScan("facets", ok)
+		if !ok {
 			continue
 		}
 
-		items = append(items, msg)
+		matched++
 		if req.Facets != nil {
 			result.Facets = addFacetCounts(result.Facets, req.Facets(msg))
 		}
 	}
 
-	result.Scanned = len(candidates)
-	result.FacetRecords = len(items)
+	result.Scanned = scanned
+	result.FacetRecords = matched
 
 	return result, nil
 }

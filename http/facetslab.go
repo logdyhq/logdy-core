@@ -90,6 +90,15 @@ func (a *facetRuns) slice(base uint32, count uint16) []models.Facet {
 	return out
 }
 
+// each walks a row's range in place — no slice, no allocation — handing
+// raw (name, value) pairs to fn. Callers hold ringMu.
+func (a *facetRuns) each(base uint32, count uint16, fn func(name, value string)) {
+	for i := int(base); i < int(base)+int(count) && i < len(a.slab); i++ {
+		rec := a.slab[i]
+		fn(a.nameOf(rec.NameID), rec.Value)
+	}
+}
+
 // nameId interns a facet name into the table.
 func (a *facetRuns) nameId(name string) uint16 {
 	if id, ok := a.nameIds[name]; ok {

@@ -345,6 +345,7 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 
 		req.Filter = filter
 		req.Facets = clients.FacetsFor
+		req.LayoutFacets = true
 
 		started := time.Now()
 		result, err := clients.FacetCounts(req)
