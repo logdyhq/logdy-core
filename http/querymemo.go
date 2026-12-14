@@ -57,7 +57,13 @@ func (m *queryMemo) put(seq uint64, ok bool) {
 	}
 	idx := int(seq - m.base)
 	if idx >= len(m.vals) {
-		grown := make([]uint8, idx+1)
+		// geometric growth: appending one record at a time would copy the
+		// whole verdict slice per record (a full scan became quadratic)
+		next := len(m.vals) * 2
+		if next <= idx {
+			next = idx + 1
+		}
+		grown := make([]uint8, next)
 		copy(grown, m.vals)
 		m.vals = grown
 	}
