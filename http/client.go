@@ -230,9 +230,10 @@ type ClientsStruct struct {
 	histStates map[string]*histState
 	histOrder  []string
 
-	// scans tracks each heavy read's progress for the UI.
-	scanMu sync.Mutex
-	scans  map[string]*scanProgress
+	// scans tracks each heavy read's progress for the UI. The set is fixed
+	// (records, facets, histogram): tickScan runs per record, so it must not
+	// take a mutex or a map lookup.
+	scans scanSet
 
 	// facetCache memoises facets recomputed for records indexed by an older
 	// layout, keyed by sequence number and tagged with the epoch they were
@@ -613,32 +614,41 @@ func (c *ClientsStruct) endScan(op string) {
 	c.scanFor(op).running.Store(false)
 }
 
+// scanSet is the per-operation progress table, one struct per known scan.
+type scanSet struct {
+	records   scanProgress
+	facets    scanProgress
+	histogram scanProgress
+}
+
+// scanOps lists the scan kinds in a stable order.
+var scanOps = []string{"records", "facets", "histogram"}
+
+// scanFor resolves an operation's progress without a lock or a map lookup:
+// tickScan runs per record and the map's mutex was the biggest cost of a
+// facet count.
 func (c *ClientsStruct) scanFor(op string) *scanProgress {
-	c.scanMu.Lock()
-	defer c.scanMu.Unlock()
-	if c.scans == nil {
-		c.scans = map[string]*scanProgress{}
+	switch op {
+	case "records":
+		return &c.scans.records
+	case "facets":
+		return &c.scans.facets
+	case "histogram":
+		return &c.scans.histogram
 	}
-	p, ok := c.scans[op]
-	if !ok {
-		p = &scanProgress{}
-		c.scans[op] = p
-	}
-	return p
+	return nil
 }
 
 // ScanStatus reports how far each kind of heavy read has walked.
 func (c *ClientsStruct) ScanStatus() map[string]ScanStatus {
-	c.scanMu.Lock()
-	ops := make([]string, 0, len(c.scans))
-	for op := range c.scans {
-		ops = append(ops, op)
-	}
-	c.scanMu.Unlock()
-
-	out := make(map[string]ScanStatus, len(ops))
-	for _, op := range ops {
+	out := make(map[string]ScanStatus, len(scanOps))
+	for _, op := range scanOps {
 		p := c.scanFor(op)
+		// an operation appears only once it has run (or is running): the
+		// old map was created on first use
+		if !p.running.Load() && p.started.Load() == 0 && p.scanned.Load() == 0 && p.matched.Load() == 0 {
+			continue
+		}
 		status := ScanStatus{
 			Running: p.running.Load(),
 			Total:   p.total.Load(),
