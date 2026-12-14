@@ -154,6 +154,28 @@ func (b *Buffer[T]) SetLimits(maxItems int, maxBytes int64) {
 	b.compact()
 }
 
+// Clear drops every element (reporting each through OnEvict, so owners
+// release their side state) and forgets the group and byte accounting. The
+// backing slice is kept: a reset is a fresh start, not a smaller buffer.
+func (b *Buffer[T]) Clear() {
+	for i := b.head; i < len(b.items); i++ {
+		if b.onEvict != nil {
+			b.onEvict(b.items[i])
+		}
+	}
+	var zero T
+	for i := range b.items {
+		b.items[i] = zero
+	}
+	b.items = b.items[:0]
+	b.head = 0
+	b.bytes = 0
+	b.dropped = 0
+	for key := range b.groups {
+		delete(b.groups, key)
+	}
+}
+
 // Rehome moves the live elements into a new backing slice and resets the
 // head. The owner uses it when storage outgrows its reservation (a mapped
 // arena replaced by a larger one).

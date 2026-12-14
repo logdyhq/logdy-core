@@ -464,6 +464,21 @@ func (m *Manager) AttachItems(source string, ids []string, follow bool) (*Attach
 }
 
 // Detach stops a running source. Lines already produced stay in the buffer.
+// DetachAll stops every attached source: a load from scratch starts with
+// nothing attached.
+func (m *Manager) DetachAll() {
+	m.mu.Lock()
+	names := make([]string, 0, len(m.runs))
+	for name := range m.runs {
+		names = append(names, name)
+	}
+	m.mu.Unlock()
+
+	for _, name := range names {
+		m.Detach(name)
+	}
+}
+
 func (m *Manager) Detach(source string) bool {
 	m.mu.Lock()
 	r, ok := m.runs[source]

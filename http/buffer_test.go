@@ -241,3 +241,30 @@ func TestBufferRaisePastArenaRehomes(t *testing.T) {
 	f.clients.ringMu.RUnlock()
 	assert.Equal(t, uint64(0), rows[0].Seq-1, "oldest row kept its seq")
 }
+
+// Reset empties the buffer completely: records, facet arena, origins, inline
+// bodies and the read caches.
+func TestResetClearsTheBufferAndCaches(t *testing.T) {
+	f := newReadApiFixture(t, 1000, 0)
+	base := time.Now().Add(-time.Hour).UnixMilli()
+	for i := 0; i < 30; i++ {
+		f.ch <- Message{Id: fmt.Sprint(i), Content: "x", Mtype: MessageTypeStdout, Ts: base + int64(i)*1000,
+			Origin: &MessageOrigin{Source: "srv"}}
+	}
+	waitForTotal(t, f.clients, 30)
+
+	// a histogram question populates the caches
+	f.clients.Histogram(HistogramRequest{CacheKey: "q", Buckets: 10})
+
+	f.clients.Reset()
+
+	assert.Equal(t, 0, f.clients.Window().Count, "records are gone")
+	f.clients.ringMu.RLock()
+	assert.Equal(t, 0, f.clients.ring.Len())
+	f.clients.ringMu.RUnlock()
+	assert.Zero(t, len(f.clients.origins), "the origin table is cleared")
+
+	f.clients.histMu.Lock()
+	assert.Zero(t, len(f.clients.histStates), "histogram caches are cleared")
+	f.clients.histMu.Unlock()
+}

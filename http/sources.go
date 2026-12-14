@@ -24,6 +24,10 @@ type SourcesLogs interface {
 	// LoadProgress is the aggregate backfill state: what source loading has
 	// read against the files' totals.
 	LoadProgress() sources.LoadProgress
+
+	// DetachAll stops every attached source: a load from scratch starts
+	// with nothing attached.
+	DetachAll()
 }
 
 // Paths of the sources API, relative to the UI prefix.
@@ -51,6 +55,9 @@ type sourcesAttachRequest struct {
 	// Follow keeps reading new lines after the load (default true); false
 	// loads what is there and stops — a snapshot.
 	Follow *bool `json:"follow,omitempty"`
+	// Reset makes this load start from scratch: everything attached is
+	// detached and the buffer is cleared before the pick is attached.
+	Reset bool `json:"reset,omitempty"`
 }
 
 // sourcesDetachRequest is the POST api/sources/detach body.
@@ -103,6 +110,15 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		if len(req.Sources) == 0 {
 			jsonError(w, http.StatusBadRequest, "missing 'sources' field: nothing to attach")
 			return
+		}
+
+		if req.Reset {
+			// a load from scratch: nothing stays attached, the buffer is
+			// emptied, then the pick is attached into a clean buffer
+			src.DetachAll()
+			if Clients != nil {
+				Clients.Reset()
+			}
 		}
 
 		type attachOutcome struct {

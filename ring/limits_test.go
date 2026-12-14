@@ -57,3 +57,26 @@ func TestRehomeKeepsOrder(t *testing.T) {
 	}
 	assert.Equal(t, 480, b.Len())
 }
+
+// Clear drops every element through OnEvict and forgets the accounting.
+func TestClearTellsTheOwnerAndResets(t *testing.T) {
+	b := NewBuffer[grpElem](100, 0, nil)
+	evicted := 0
+	b.SetOnEvict(func(grpElem) { evicted++ })
+	for i := 0; i < 5; i++ {
+		b.Push(grpElem{id: i})
+	}
+
+	b.Clear()
+
+	assert.Equal(t, 5, evicted, "every row is reported")
+	assert.Equal(t, 0, b.Len())
+	assert.Equal(t, int64(0), b.Bytes())
+	assert.Equal(t, uint64(0), b.Dropped())
+
+	// the buffer keeps working after a clear
+	b.Push(grpElem{id: 9})
+	assert.Equal(t, 1, b.Len())
+	items := collect(b)
+	assert.Equal(t, 9, items[0].id)
+}

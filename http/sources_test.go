@@ -82,6 +82,12 @@ func (f *fakeSources) Detach(source string) bool {
 	return ok
 }
 
+func (f *fakeSources) DetachAll() {
+	for source := range f.attached {
+		f.Detach(source)
+	}
+}
+
 func (f *fakeSources) Attachments() []sources.AttachmentInfo {
 	out := []sources.AttachmentInfo{}
 	for _, a := range f.attached {

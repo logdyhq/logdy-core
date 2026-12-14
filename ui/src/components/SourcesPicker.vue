@@ -567,6 +567,43 @@ const itemCountLabel = (detection: SourceDetection): string => {
 const itemDir = (item: SourceItem): string =>
     item.kind === "file" ? item.id.slice(0, Math.max(0, item.id.length - item.label.length - 1)) : ""
 
+/** What the panel has loaded: the files, their sizes and the record count —
+ *  "Loaded 6 files · 85.7 MB · 352,897 records". */
+const loadedSummary = computed(() => {
+    let files = 0
+    let bytes = 0
+    let sources = 0
+
+    for (const attachment of attachments.value) {
+        const detection = detections.value.find(d => d.source === attachment.source)
+        const items = detection?.items ?? []
+        const loaded = attachment.items && attachment.items.length > 0
+            ? items.filter(i => attachment.items!.includes(i.id))
+            : items.filter(i => i.kind === "file")
+        sources++
+        files += loaded.length
+        for (const item of loaded) {
+            bytes += item.size || 0
+        }
+    }
+
+    return { files, bytes, sources, records: store.bufferStats?.records ?? 0 }
+})
+
+const stopping = ref(false)
+
+/** Stops following new lines: every attached source detaches; the buffer
+ *  keeps what it holds until the next load replaces it. */
+const stopAll = async () => {
+    stopping.value = true
+    for (const attachment of attachments.value) {
+        await client.sourcesDetach(store.getPassword(), attachment.source)
+    }
+    stopping.value = false
+    await refresh()
+    notice.value = "Stopped following new lines. The records stay in the buffer until the next load."
+}
+
 const readingLabel = (source: string): string => {
     const attachment = attachmentFor(source)
     if (!attachment) {
@@ -761,9 +798,20 @@ onMounted(() => {
             <Info v-tooltip="pickerTooltip" />
         </h3>
 
-        <p class="hint" v-if="readingCount > 0">
-            Reading {{ readingCount }} source(s). Stopping a source removes its lines from the buffer.
-        </p>
+        <div class="loaded-summary" v-if="readingCount > 0">
+            <div class="loaded-summary-line">
+                <span class="loaded-dot">●</span>
+                Loaded {{ loadedSummary.files }} file(s) ·
+                {{ formatSize(loadedSummary.bytes) }} ·
+                {{ loadedSummary.records.toLocaleString() }} records
+                <span class="muted" v-if="loadedSummary.sources !== loadedSummary.files">
+                    · {{ loadedSummary.sources }} source(s)
+                </span>
+            </div>
+            <button class="btn-sm" @click="stopAll" :disabled="stopping">
+                {{ stopping ? "Stopping…" : "Stop following new lines" }}
+            </button>
+        </div>
         <p class="hint" v-else-if="!unavailable">
             Pick the sources — and the files or services under them — to load into Logdy's buffer.
         </p>
@@ -782,7 +830,9 @@ onMounted(() => {
                 v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
         </div>
 
-        <div class="buffer-row">
+        <div class="buffer-panel">
+            <span class="buffer-panel-title">Buffer</span>
+            <div class="buffer-row">
             <button class="btn-sm wizard-open" @click="openWizard"
                 title="Sample the picked files and turn their JSON fields into columns — no code needed">
                 Set up columns…
@@ -807,6 +857,7 @@ onMounted(() => {
                 now: {{ store.bufferStats.records.toLocaleString() }} of
                 {{ store.bufferStats.records_limit.toLocaleString() }}
             </span>
+            </div>
         </div>
 
         <div class="err" v-if="error">{{ error }}</div>

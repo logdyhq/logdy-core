@@ -433,6 +433,35 @@ func (c *ClientsStruct) SetBufferLimits(maxRecords int64, maxBytes int64) (int, 
 	return c.ring.Limits()
 }
 
+// Reset empties the buffer completely: records, facet arena, origins,
+// inline bodies, epoch bounds and the read caches. Every load starts from
+// scratch, so the user sees exactly what they loaded and nothing else.
+func (c *ClientsStruct) Reset() {
+	c.ringMu.Lock()
+	c.ring.Clear()
+	c.facets = facetRuns{}
+	c.origins = nil
+	c.originId = nil
+	c.inline = nil
+	c.epochBounds = nil
+	c.tsSorted = true
+	c.lastBuffedTs = 0
+	c.ringMu.Unlock()
+
+	c.histMu.Lock()
+	c.histStates = nil
+	c.histOrder = nil
+	c.histMu.Unlock()
+
+	c.facetCacheMu.Lock()
+	c.facetCache = nil
+	c.facetCacheMu.Unlock()
+
+	for _, client := range c.clients {
+		client.cursorSeq.Store(0)
+	}
+}
+
 // PurgeSource drops every buffered record of a source. Detaching a source
 // removes its lines from the buffer instead of leaving them behind; records
 // of other sources and unlabelled ones are untouched. Returns how many went.
