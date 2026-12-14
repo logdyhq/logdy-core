@@ -46,7 +46,6 @@ func tsFromLine(line string) (time.Time, bool) {
 }
 
 func ProduceMessageStringTimestamped(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time) {
-
 	if !DisableANSICodeStripping {
 		line = utils.StripAnsi(line)
 	}
@@ -55,25 +54,44 @@ func ProduceMessageStringTimestamped(ch chan models.Message, line string, mt mod
 		ts = fromLine
 	}
 
+	produceLine(ch, line, mt, mo, ts)
+}
+
+// ProduceMessageParsedLine produces a line the sources pipeline already
+// parsed: the timestamp is the parsed one (no second JSON decode of the
+// whole line) and the per-line debug entry is skipped. That re-decode was
+// ~2.5KB of garbage per line — a parsed line should not be parsed twice.
+func ProduceMessageParsedLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time) {
+	if !DisableANSICodeStripping {
+		line = utils.StripAnsi(line)
+	}
+
+	produceLine(ch, line, mt, mo, ts)
+}
+
+func produceLine(ch chan models.Message, line string, mt models.LogType, mo *models.MessageOrigin, ts time.Time) {
 	validJson := fastjson.Validate(line)
 	var cs json.RawMessage
 	if validJson == nil {
 		cs = json.RawMessage(line)
 	}
 
-	fields := logrus.Fields{
-		"line": utils.Trunc(line, 45),
-	}
-	if mo != nil {
-		if mo.Port != "" {
-			fields["origin_port"] = mo.Port
+	// the fields map and truncation cost per line even when the level is
+	// disabled (logrus builds the entry first)
+	if utils.Logger.IsLevelEnabled(logrus.DebugLevel) {
+		fields := logrus.Fields{
+			"line": utils.Trunc(line, 45),
 		}
-		if mo.File != "" {
-			fields["origin_file"] = mo.File
+		if mo != nil {
+			if mo.Port != "" {
+				fields["origin_port"] = mo.Port
+			}
+			if mo.File != "" {
+				fields["origin_file"] = mo.File
+			}
 		}
+		utils.Logger.WithFields(fields).Debug("Producing message")
 	}
-
-	utils.Logger.WithFields(fields).Debug("Producing message")
 
 	if FallthroughGlobal {
 		if mt == models.MessageTypeStdout {

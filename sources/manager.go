@@ -611,7 +611,7 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 
 	r.lines.Add(1)
 	r.noteIngested(ev.path)
-	modes.ProduceMessageStringTimestamped(m.ch, content, LogType(labs.Level), origin, ts)
+	modes.ProduceMessageParsedLine(m.ch, content, LogType(labs.Level), origin, ts)
 }
 
 // tailLoop follows the source's files with the hardened tailer.

@@ -15,7 +15,9 @@ import (
 
 func TestWeighRow(t *testing.T) {
 	plain := weighRow(Message{Content: "abc", JsonContent: []byte(`"abc"`)}.Row())
-	withOrigin := weighRow(Message{Content: "abc", JsonContent: []byte(`"abc"`), Origin: &MessageOrigin{File: "x"}}.Row())
+	withOriginRow := Message{Content: "abc", JsonContent: []byte(`"abc"`)}.Row()
+	withOriginRow.OriginID = 1 // origins ride an id; the overhead is billed on it
+	withOrigin := weighRow(withOriginRow)
 
 	assert.Equal(t, plain+ORIGIN_OVERHEAD_BYTES, withOrigin)
 	assert.Equal(t, int64(3+5)+RECORD_OVERHEAD_BYTES, plain)

@@ -3,6 +3,7 @@ package models
 import (
 	"encoding/json"
 	"strconv"
+	"unsafe"
 )
 
 // logTypeCode packs the wire's log level into a byte; the row keeps codes,
@@ -53,19 +54,18 @@ type Row struct {
 	IdMicros int64
 	Seq      uint64
 	Ts       int64
-	Mtype    uint8
-	IsJson   bool
 	Ref      ContentRef
-	Origin   *MessageOrigin
-	// Facets live in the owner's arena (one contiguous slab) — the row
-	// keeps only its range, and the wire gets a copy at materialisation so
-	// a reused slot can never rewrite a delivered message.
+	// OriginID indexes the owner's interned origin table: a pointer here
+	// would make the row GC-visible and impossible to keep in a byte arena.
+	OriginID   uint32
 	FacetBase  uint32
 	FacetCount uint16
-	// The facet epoch (the layout generation that produced Facets) is a
-	// per-ring property: it changes only when a layout reloads, so the
-	// owner keeps a boundary list instead of paying 8 bytes per row.
-	Inline *InlineBody
+	Mtype      uint8
+	IsJson     bool
+	// InlineLen carries the length of a body kept in memory (no content
+	// store); zero on the normal path. The body itself lives in the owner's
+	// side table keyed by Seq.
+	InlineLen uint32
 }
 
 // Row is the buffered form of m. A producer's message carries MessageType
@@ -74,29 +74,21 @@ type Row struct {
 func (m Message) Row() Row {
 	r := Row{
 		Seq: m.Seq, Ts: m.Ts, Mtype: logTypeCode(m.Mtype), IsJson: m.IsJson,
-		Ref: m.ContentRef, Origin: m.Origin,
+		Ref: m.ContentRef,
 	}
+	// the row records how much body it carries in memory; the owner keeps
+	// the bytes themselves (a pointer here would defeat the POD layout)
+	r.InlineLen = uint32(len(m.Content) + len(m.JsonContent))
 	if idMicros, err := strconv.ParseInt(m.Id, 10, 64); err == nil {
 		r.IdMicros = idMicros
 	}
-	// only real inline data earns a pointer: an empty wire envelope (""
-	// or the default "log") with no body is exactly what the row drops.
-	idParsed := true
-	if _, err := strconv.ParseInt(m.Id, 10, 64); err != nil {
-		idParsed = false
-	}
-	if !idParsed || m.Content != "" || len(m.JsonContent) > 0 || m.Columns != nil ||
-		(m.MessageType != "" && m.MessageType != "log") {
-		r.Inline = &InlineBody{
-			IdOverride:  map[bool]string{true: "", false: m.Id}[idParsed],
-			MessageType: m.MessageType,
-			Content:     m.Content,
-			JsonContent: m.JsonContent,
-			Columns:     m.Columns,
-		}
-	}
 	return r
 }
+
+
+// SizeofRow is the row's storage footprint (it is pointer-free by design:
+// the buffer keeps it in a byte arena).
+var SizeofRow = int(unsafe.Sizeof(Row{}))
 
 // HasRef reports whether the row's body lives in the content store.
 func (r Row) HasRef() bool { return r.Ref.Len > 0 }
@@ -104,7 +96,7 @@ func (r Row) HasRef() bool { return r.Ref.Len > 0 }
 // Message materialises the wire form of a row. The body is not fetched here:
 // readers pull it from the content store with Ref exactly where they need it.
 func (r Row) Message() Message {
-	m := Message{
+	return Message{
 		BaseMessage: BaseMessage{MessageType: "log"},
 		Id:          strconv.FormatInt(r.IdMicros, 10),
 		Seq:         r.Seq,
@@ -112,18 +104,5 @@ func (r Row) Message() Message {
 		Mtype:       logTypeFromCode(r.Mtype),
 		IsJson:      r.IsJson,
 		ContentRef:  r.Ref,
-		Origin:      r.Origin,
 	}
-	if r.Inline != nil {
-		if r.Inline.IdOverride != "" {
-			m.Id = r.Inline.IdOverride
-		}
-		if r.Inline.MessageType != "" {
-			m.MessageType = r.Inline.MessageType
-		}
-		m.Content = r.Inline.Content
-		m.JsonContent = r.Inline.JsonContent
-		m.Columns = r.Inline.Columns
-	}
-	return m
 }

@@ -255,10 +255,11 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 
+			message := c.rowMessage(msg)
 			state.matched = append(state.matched, histMatch{
 				seq:    msg.Seq,
 				ts:     msg.Ts,
-				groups: groupValues(c.FacetsFor(c.rowMessage(msg)), msg.Message(), req.Group),
+				groups: groupValues(c.FacetsFor(message), message, req.Group),
 			})
 		}
 
@@ -368,7 +369,8 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 		// A record can carry several values of the same facet (a tag list): each
 		// one gets the record, so a stacked bar can total more than the plain one.
-		for _, value := range groupValues(c.FacetsFor(c.rowMessage(msg)), msg.Message(), req.Group) {
+		message := c.rowMessage(msg)
+		for _, value := range groupValues(c.FacetsFor(message), message, req.Group) {
 			group, ok := series[value]
 			if !ok {
 				if len(series) >= MAX_GROUP_VALUES {

@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +40,7 @@ func TestLeanIngestDedupsAndQueriesStillMatch(t *testing.T) {
 	stored, ok := f.clients.ring.At(0)
 	f.clients.ringMu.RUnlock()
 	require.True(t, ok)
-	assert.True(t, stored.Inline == nil || len(stored.Inline.JsonContent) == 0, "one copy of the line")
+	assert.True(t, stored.InlineLen == 0 || len(f.clients.inline[stored.Seq].JsonContent) == 0, "one copy of the line")
 
 	// …and the byte budget reflects the one copy exactly
 	bytes := f.clients.Window().Bytes
@@ -72,19 +71,16 @@ func TestInternedLabelsShareBacking(t *testing.T) {
 	}
 	waitForTotal(t, f.clients, 3)
 
-	seen := map[string]string{}
+	seen := map[uint32]bool{}
 	f.clients.ringMu.RLock()
-	defer f.clients.ringMu.RUnlock()
 	f.clients.ring.Range(func(m Row, _ int) bool {
-		require.NotNil(t, m.Origin)
-		addr := fmt.Sprintf("%d", reflect.ValueOf(m.Origin.Source).Pointer())
-		if first, ok := seen[addr]; ok {
-			assert.Equal(t, first, m.Origin.Source)
+		if m.OriginID != 0 {
+			seen[m.OriginID] = true
 		}
-		seen[addr] = m.Origin.Source
 		return false
 	})
-	assert.Len(t, seen, 1, "equal labels share one backing")
+	f.clients.ringMu.RUnlock()
+	assert.Len(t, seen, 1, "equal labels share one origin id")
 }
 
 // With a content store the buffer keeps lean rows: the body lives on disk and
@@ -114,7 +110,7 @@ func TestLeanRowsWithContentStore(t *testing.T) {
 	stored, ok := f.clients.ring.At(0)
 	f.clients.ringMu.RUnlock()
 	require.True(t, ok)
-	assert.Nil(t, stored.Inline, "the body is not resident")
+	assert.Zero(t, stored.InlineLen, "the body is not resident")
 	assert.True(t, stored.HasRef())
 
 	// the page still serialises the body and its json
@@ -176,12 +172,12 @@ func TestOriginsAreShared(t *testing.T) {
 	}
 	waitForTotal(t, f.clients, 50)
 
-	seen := map[*MessageOrigin]bool{}
+	seen := map[uint32]bool{}
 	f.clients.ringMu.Lock()
 	rows := f.clients.ring.Slice(0, f.clients.ring.Len())
 	f.clients.ringMu.Unlock()
 	for _, row := range rows {
-		seen[row.Origin] = true
+		seen[row.OriginID] = true
 	}
-	assert.LessOrEqual(t, len(seen), 2, "one shared origin object for identical origins")
+	assert.LessOrEqual(t, len(seen), 2, "one shared origin id for identical origins")
 }

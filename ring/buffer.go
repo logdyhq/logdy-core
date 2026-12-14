@@ -33,6 +33,29 @@ type Buffer[T any] struct {
 	groups      map[string]int
 }
 
+// NewBufferWithItems is NewBuffer over a caller-provided backing slice: the
+// owner reserves the memory (a mapped arena, a pooled block) and hands it
+// over with len 0 and the capacity it may use.
+func NewBufferWithItems[T any](items []T, maxItems int, maxBytes int64, weigh func(T) int64) *Buffer[T] {
+	if maxItems < 0 {
+		maxItems = 0
+	}
+	if items == nil {
+		capacity := maxItems
+		if capacity > 4096 {
+			capacity = 4096
+		}
+		items = make([]T, 0, capacity)
+	}
+
+	return &Buffer[T]{
+		items:    items[:0:cap(items)],
+		maxItems: maxItems,
+		maxBytes: maxBytes,
+		weigh:    weigh,
+	}
+}
+
 // NewBuffer creates a buffer that holds at most maxItems elements and maxBytes
 // bytes as reported by weigh. A non-positive limit means "unbounded". weigh may
 // be nil, in which case only the item limit applies.

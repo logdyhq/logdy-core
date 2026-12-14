@@ -2,6 +2,7 @@ package http
 
 import (
 	"fmt"
+	"github.com/sirupsen/logrus"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -189,11 +190,18 @@ type ClientsStruct struct {
 	ring     *ring.Buffer[models.Row]
 	// facets is the facet arena backing the rows' facet ranges; guarded by
 	// ringMu like the ring itself.
-	facets     facetRuns
+	facets facetRuns
 	// epochBounds records which layout generation produced which seq range
 	// (a layout reload is the only thing that moves it).
 	epochBounds []epochBound
-	generation  string
+	// origins interns origin objects to small ids: the row stores the id so
+	// it stays pointer-free (and arena-able).
+	origins  []*MessageOrigin
+	originId map[*MessageOrigin]uint32
+	// inline keeps the bodies (and non-numeric ids) of rows that carry them
+	// in memory instead of the content store, keyed by seq.
+	inline     map[uint64]*models.InlineBody
+	generation string
 	// tsSorted reports whether the buffered timestamps are non-decreasing, which
 	// lets a time-bounded read binary-search the window instead of walking it. A
 	// backdated or replayed feed clears it, and reads fall back to a full scan.
@@ -268,14 +276,14 @@ const DEFAULT_SOURCE_MAX_AGE time.Duration = 0
 // not a real log from the past — it is restamped with the arrival time.
 const minSaneTsMs = 978307200000
 
-// messageSourceKey is the ring's group key: which source produced a message.
-// Messages without a labelled origin (piped stdin) are ungrouped and never
+// rowSourceKey is the ring's group key: which source produced a row.
+// Rows without a labelled origin (piped stdin) are ungrouped and never
 // quota-limited.
-func messageSourceKey(m models.Row) string {
-	if m.Origin == nil {
-		return ""
+func (c *ClientsStruct) rowSourceKey(row models.Row) string {
+	if origin := c.originOf(row.OriginID); origin != nil {
+		return origin.Source
 	}
-	return m.Origin.Source
+	return ""
 }
 
 // NewClientsWithBufferShare is NewClientsWithBuffer with an explicit source
@@ -283,6 +291,26 @@ func messageSourceKey(m models.Row) string {
 // the default per-source load limits.
 func NewClientsWithBufferShare(msgs <-chan Message, maxCount int64, maxBytes int64, sourceShare float64) *ClientsStruct {
 	return NewClientsWithLimits(msgs, maxCount, maxBytes, sourceShare, DEFAULT_SOURCE_MAX_AGE, DEFAULT_SOURCE_MAX_LINES)
+}
+
+// rowArenaFor reserves the row storage: a file-backed mapping where the
+// platform allows it (cold pages become droppable, the GC never scans the
+// rows), the plain heap otherwise. The mapping is sized with headroom so a
+// runtime limit raise (the buffer-size control) stays inside it.
+func rowArenaFor(maxCount int64) []models.Row {
+	rows := int(maxCount)
+	if rows < 1<<19 {
+		rows = 1 << 19 // 524k rows: covers the default and the next raise
+	}
+	if rows > 1<<22 {
+		rows = 1 << 22
+	}
+	items := newRowArena(rows)
+	if items != nil {
+		utils.Logger.WithFields(logrus.Fields{"rows": rows, "bytes": rows * int(models.SizeofRow)}).
+			Info("buffer rows reserved in a mapped arena")
+	}
+	return items
 }
 
 // NewClientsWithLimits is the full knob set: buffer bounds, source share and
@@ -302,7 +330,7 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		mu:         sync.Mutex{},
 		mainChan:   msgs,
 		clients:    map[string]*Client{},
-		ring:       ring.NewBuffer[models.Row](int(maxCount), maxBytes, weighRow),
+		ring:       ring.NewBufferWithItems(rowArenaFor(maxCount), int(maxCount), maxBytes, weighRow),
 		tsSorted:   true,
 		generation: utils.RandStringRunes(12),
 		stats: Stats{
@@ -311,10 +339,13 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		},
 	}
 	// Must happen before Start() consumes the channel.
-	cls.ring.SetGroupLimit(messageSourceKey, sourceShare, int(maxSourceLines))
+	cls.ring.SetGroupLimit(cls.rowSourceKey, sourceShare, int(maxSourceLines))
 	// a dropped row gives its facet range back to the arena
 	cls.ring.SetOnEvict(func(row models.Row) {
 		cls.facets.release(row.FacetBase, row.FacetCount)
+		if row.InlineLen > 0 {
+			delete(cls.inline, row.Seq)
+		}
 	})
 	cls.maxAgeMs = maxSourceAge.Milliseconds()
 
@@ -325,14 +356,12 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 
 // weighMessage is how the buffer bills one message.
 func weighRow(m models.Row) int64 {
-	var payload int64
-	if m.Inline != nil {
-		payload = int64(len(m.Inline.Content) + len(m.Inline.JsonContent))
-	} else {
-		payload = int64(m.Ref.Len) / 8 // a rough share of the ref bookkeeping
+	payload := int64(m.Ref.Len) / 8 // a rough share of the ref bookkeeping
+	if m.InlineLen > 0 {
+		payload = int64(m.InlineLen)
 	}
 	weight := payload + RECORD_OVERHEAD_BYTES
-	if m.Origin != nil {
+	if m.OriginID != 0 {
 		weight += ORIGIN_OVERHEAD_BYTES
 	}
 	return weight
@@ -752,6 +781,31 @@ func (c *ClientsStruct) Load(clientId string, startCount int, count int, include
 	cl.flushBuffer()
 }
 
+// originID interns an origin object and returns its id (0 = none).
+func (c *ClientsStruct) originID(origin *MessageOrigin) uint32 {
+	if origin == nil {
+		return 0
+	}
+	if c.originId == nil {
+		c.originId = map[*MessageOrigin]uint32{}
+	}
+	if id, ok := c.originId[origin]; ok {
+		return id
+	}
+	c.origins = append(c.origins, origin)
+	id := uint32(len(c.origins))
+	c.originId[origin] = id
+	return id
+}
+
+// originOf resolves an origin id back to its shared object.
+func (c *ClientsStruct) originOf(id uint32) *MessageOrigin {
+	if id == 0 || int(id) > len(c.origins) {
+		return nil
+	}
+	return c.origins[id-1]
+}
+
 // epochBound marks where a new layout generation starts in seq order.
 type epochBound struct {
 	seq   uint64
@@ -777,6 +831,20 @@ func (c *ClientsStruct) rowMessage(row models.Row) Message {
 	msg := row.Message()
 	msg.Facets = c.facets.slice(row.FacetBase, row.FacetCount)
 	msg.FacetEpoch = c.facetEpochOf(row.Seq)
+	msg.Origin = c.originOf(row.OriginID)
+	if row.InlineLen > 0 {
+		if inline := c.inline[row.Seq]; inline != nil {
+			msg.MessageType = inline.MessageType
+			if inline.IdOverride != "" {
+				msg.Id = inline.IdOverride
+			} else {
+				msg.MessageType = "log"
+			}
+			msg.Content = inline.Content
+			msg.JsonContent = inline.JsonContent
+			msg.Columns = inline.Columns
+		}
+	}
 	return msg
 }
 
@@ -1025,9 +1093,34 @@ func (c *ClientsStruct) Start() {
 
 		c.ringMu.Lock()
 		row := msg.Row()
+		if msg.Origin != nil {
+			row.OriginID = c.originID(msg.Origin)
+		}
 		if len(msg.Facets) > 0 {
 			base, count := c.facets.put(msg.Facets)
 			row.FacetBase, row.FacetCount = base, count
+		}
+		// a body kept in memory (no content store) or an id that is not a
+		// microsecond timestamp rides the side table
+		if _, idErr := strconv.ParseInt(msg.Id, 10, 64); idErr != nil || row.InlineLen > 0 ||
+			msg.Columns != nil || (msg.MessageType != "" && msg.MessageType != "log") {
+			if c.inline == nil {
+				c.inline = map[uint64]*models.InlineBody{}
+			}
+			idOverride := ""
+			if idErr != nil {
+				idOverride = msg.Id
+			}
+			c.inline[msg.Seq] = &models.InlineBody{
+				MessageType: msg.MessageType,
+				IdOverride:  idOverride,
+				Content:     msg.Content,
+				JsonContent: msg.JsonContent,
+				Columns:     msg.Columns,
+			}
+			if row.InlineLen == 0 && idOverride != "" {
+				row.InlineLen = 1 // the id alone still needs the table
+			}
 		}
 		if n := len(c.epochBounds); n == 0 || c.epochBounds[n-1].epoch != msg.FacetEpoch {
 			c.epochBounds = append(c.epochBounds, epochBound{seq: msg.Seq, epoch: msg.FacetEpoch})

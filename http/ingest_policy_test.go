@@ -47,8 +47,8 @@ func TestIngestPolicyOnLabeledRecords(t *testing.T) {
 	defer clients.ringMu.RUnlock()
 	sources := map[string]int64{}
 	clients.ring.Range(func(m Row, _ int) bool {
-		if m.Origin != nil && m.Origin.Source != "" {
-			sources[m.Origin.Source] = m.Ts
+		if origin := clients.originOf(m.OriginID); origin != nil && origin.Source != "" {
+			sources[origin.Source] = m.Ts
 		}
 		return false
 	})
@@ -81,8 +81,9 @@ func TestPurgeSourceRemovesItsRecords(t *testing.T) {
 	defer clients.ringMu.RUnlock()
 	assert.Equal(t, 5, clients.ring.Len(), "only the detached source's records went")
 	clients.ring.Range(func(m Row, _ int) bool {
-		require.NotNil(t, m.Origin)
-		assert.Equal(t, "keep", m.Origin.Source)
+		origin := clients.originOf(m.OriginID)
+		require.NotNil(t, origin)
+		assert.Equal(t, "keep", origin.Source)
 		return false
 	})
 }
