@@ -54,3 +54,19 @@ jobs:
 
       - name: End-to-end
         run: go test ./tests/ -count=1 -timeout 300s
+
+  # Allocation and byte regressions against bench/baseline.txt. The baseline
+  # is recorded on a developer machine, so the timing comparison is skipped
+  # here (the script gates timings only on the baseline's GOOS/Go version).
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Benchmarks
+        run: ./scripts/bench.sh --allocs

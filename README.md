@@ -614,14 +614,32 @@ signature across polls.
 ## Testing
 
 ```bash
-go test ./...                    # unit tests
+go test ./...                    # unit tests, including the allocation budgets
 go test ./tests/ -timeout 300s   # end-to-end: spawns the real CLI
 ./scripts/coverage.sh            # fail if backend coverage drops below 95%
+./scripts/bench.sh               # benchmarks vs bench/baseline.txt; a regression fails
 ```
 
-CI runs all three: `Go Tests`, a coverage gate and an `e2e` job. The e2e suite
-runs the actual binary in follow, forward, socket and stdin modes on ephemeral
-ports, so it can run next to an instance you already have open.
+CI runs all four: `Go Tests`, a coverage gate, an `e2e` job and a benchmark
+job (allocations and bytes only, on the Linux runner). The e2e suite runs the
+actual binary in follow, forward, socket and stdin modes on ephemeral ports,
+so it can run next to an instance you already have open.
+
+### Performance regressions
+
+Two gates make a change that costs time or memory visible:
+
+- **Allocation budgets** live in the ordinary test run (`TestPerf…` in `http`,
+  `columns`, `sources`): the incremental facet/histogram reads, the cached
+  body materialize, the group extraction, the declarative `Evaluate` and the
+  JSON line ingest, plus the struct sizes (`histMatch` 40 bytes, `Row` 56).
+- **Benchmarks** are compared with the committed baseline:
+  `make bench` (or `./scripts/bench.sh`) prints every benchmark against
+  `bench/baseline.txt` and exits non-zero when the allocations, the bytes or
+  (on the baseline's machine and Go version) the time regress. After an
+  intended change, record the new baseline with `make bench-baseline`.
+  Timings are only gated on the machine/Go version the baseline was recorded
+  on; allocations and bytes are compared everywhere.
 
 `example-app` is a demo program and `tests/` is the e2e suite: neither contains
 backend logic, so both are excluded from the coverage number.

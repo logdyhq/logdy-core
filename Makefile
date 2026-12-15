@@ -26,7 +26,7 @@ SOURCES_CSV = $(subst $(space),$(comma),$(strip $(SOURCES)))
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup ui build dev docker service detect sources-demo logs demo test test-e2e coverage check fmt clean release
+.PHONY: help setup ui build dev docker service detect sources-demo logs demo test test-e2e coverage check fmt clean release bench bench-baseline
 
 help: ## show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) \
@@ -96,6 +96,7 @@ test-e2e: ## end-to-end suites (Go binary and Playwright)
 check: ## everything CI runs, so a green here means a green PR
 	go test ./...
 	./scripts/coverage.sh 95
+	./scripts/bench.sh --allocs
 	go test ./tests/ -count=1 -timeout 300s
 	cd ui && npm test
 	@$(MAKE) --no-print-directory ui
@@ -106,6 +107,12 @@ check: ## everything CI runs, so a green here means a green PR
 
 coverage: ## fail if backend statement coverage drops below 95%
 	./scripts/coverage.sh
+
+bench: ## compare backend benchmarks against bench/baseline.txt (a regression fails)
+	./scripts/bench.sh
+
+bench-baseline: ## record a new benchmark baseline (after an intended change)
+	./scripts/bench.sh --write
 
 fmt: ## format Go sources
 	gofmt -w $$(find . -name '*.go' -not -path './ui/node_modules/*')

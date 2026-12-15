@@ -1,0 +1,44 @@
+# perf baseline — regenerate with ./scripts/bench.sh --write
+# meta: goos=darwin goarch=arm64 go=go1.26.4
+BenchmarkEvaluateMany-12             	    7819	    141926 ns/op	  273619 B/op	    3101 allocs/op
+BenchmarkEvaluateTraderFast-12       	 2091624	       632.4 ns/op	 185.00 MB/s	    1200 B/op	       7 allocs/op
+BenchmarkEvaluateTraderDecoded-12    	  649726	      1699 ns/op	  68.86 MB/s	    2192 B/op	      30 allocs/op
+BenchmarkEvaluateManyPage-12         	    3927	    307808 ns/op	  604122 B/op	    3501 allocs/op
+BenchmarkFacetsTrader-12             	 7499677	       169.9 ns/op	 612.00 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFacetsDeclarative4-12       	 3771720	       298.8 ns/op	 562.19 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFacetsGoja4-12              	  172156	      7453 ns/op	  22.54 MB/s	   12030 B/op	     161 allocs/op
+BenchmarkMaterializePinned/pread-12         	 1780122	       668.1 ns/op	     688 B/op	       6 allocs/op
+BenchmarkMaterializePinned/cached-12        	45071198	        24.75 ns/op	       0 B/op	       0 allocs/op
+BenchmarkClientsIngest-12                   	 2479347	       477.8 ns/op	      83 B/op	       1 allocs/op
+BenchmarkSnapshotTail-12                    	  260878	      4491 ns/op	   12810 B/op	      52 allocs/op
+BenchmarkFacetCounts/full-12                	     570	   2109744 ns/op	 2803996 B/op	      33 allocs/op
+BenchmarkFacetCounts/incremental-12         	 1413926	       917.6 ns/op	    1536 B/op	      12 allocs/op
+BenchmarkHistogram/new-question-grouped-12  	     500	   2527885 ns/op	16572929 B/op	      64 allocs/op
+BenchmarkHistogram/incremental-grouped-12   	    1472	    800999 ns/op	 2804169 B/op	      22 allocs/op
+BenchmarkHubFanout-12                       	    9009	    132607 ns/op	  149321 B/op	     405 allocs/op
+BenchmarkLoadStages/parse-json-12           	 1000000	      1159 ns/op	     352 B/op	      17 allocs/op
+BenchmarkLoadStages/fastjson-validate-12    	 5792409	       199.9 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLoadStages/goja-facets-x4-12       	  144741	      7333 ns/op	   12031 B/op	     161 allocs/op
+BenchmarkLoadStages/declarative-facets-x4-12         	 2865688	       390.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLoadStages/content-put-12                   	19722703	        76.36 ns/op	       0 B/op	       0 allocs/op
+BenchmarkFullLoadDeclarative-12                      	      75	  16219511 ns/op	18566855 B/op	   31004 allocs/op
+BenchmarkFullLoad-12                                 	       6	 184354042 ns/op	274575844 B/op	 3431467 allocs/op
+BenchmarkJSONLineFast-12         	 4104618	       318.1 ns/op	 367.84 MB/s	       0 B/op	       0 allocs/op
+BenchmarkJSONLineFullParse-12    	 1000000	      1051 ns/op	 111.27 MB/s	     280 B/op	      16 allocs/op
+BenchmarkParseTsBytes/rfc3339-12 	40643005	        26.94 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/nodate-12  	48278162	        23.29 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/epochs-12  	69289400	        16.65 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/epochms-12 	65167954	        21.42 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/offset-12  	44149501	        29.27 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/fallback-12         	 2641861	       443.4 ns/op	     896 B/op	      19 allocs/op
+BenchmarkParseTsValue/rfc3339-12          	32527155	        40.56 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsValue/nodate-12           	 1481809	       822.9 ns/op	     552 B/op	      12 allocs/op
+BenchmarkParseTsValue/epochs-12           	 2170350	       564.3 ns/op	     576 B/op	      18 allocs/op
+BenchmarkParseTsValue/epochms-12          	 2028320	       593.5 ns/op	     672 B/op	      18 allocs/op
+BenchmarkParseTsValue/offset-12           	33259308	        38.68 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/validate-fastjson-removed-12         	 7627707	       147.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/validate-encoding-json-removed-12    	 3797655	       337.2 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/scan-12                              	 6100648	       175.8 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/timestamp-12                         	38810720	        33.90 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/labels-12                            	29879888	        41.52 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/origin-12                            	32837689	        32.88 ns/op	       0 B/op	       0 allocs/op

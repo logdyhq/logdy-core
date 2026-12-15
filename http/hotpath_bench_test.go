@@ -3,6 +3,8 @@ package http
 import (
 	"fmt"
 	"testing"
+
+	. "github.com/logdyhq/logdy-core/models"
 )
 
 // The sidebar's facet counts: the full scan for a question vs the incremental
@@ -60,4 +62,32 @@ func BenchmarkHistogram(b *testing.B) {
 			}
 		}
 	})
+}
+
+// The row followers' shared pipeline: one batch marshaled once, the same
+// bytes handed to four followers.
+func BenchmarkHubFanout(b *testing.B) {
+	ch := make(chan Message)
+	clients := NewClients(ch, 1000)
+	followers := make([]*Client, 4)
+	for i := range followers {
+		followers[i] = clients.Join(0, true)
+	}
+	batch := make([]Message, 400)
+	for i := range batch {
+		batch[i] = Message{Content: `{"level":"debug","msg":"update"}`, Seq: uint64(i + 1), Ts: 1700000000000 + int64(i)}
+	}
+
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		for _, cl := range followers {
+			for len(cl.payloadCh) > 0 {
+				<-cl.payloadCh
+			}
+		}
+		clients.hubMu.Lock()
+		clients.hubBuf = append(clients.hubBuf[:0], batch...)
+		clients.hubMu.Unlock()
+		clients.flushHub()
+	}
 }

@@ -27,52 +27,57 @@ func (c *ClientsStruct) hubFlushLoop(window time.Duration) {
 
 	for {
 		time.Sleep(window)
+		c.flushHub()
+	}
+}
 
-		c.hubMu.Lock()
-		if len(c.hubBuf) == 0 {
-			c.hubMu.Unlock()
-			continue
-		}
-		pending := c.hubBuf
-		c.hubBuf = nil
+// flushHub swaps the shared row buffer out, marshals each batch once and
+// hands the same bytes to every following row client.
+func (c *ClientsStruct) flushHub() {
+	c.hubMu.Lock()
+	if len(c.hubBuf) == 0 {
 		c.hubMu.Unlock()
+		return
+	}
+	pending := c.hubBuf
+	c.hubBuf = nil
+	c.hubMu.Unlock()
 
-		// the followers at flush time: a client paused mid-window simply
-		// misses these batches and resumes from the ring through its cursor
-		var followers []*Client
-		for _, cl := range c.deliveryTargets() {
-			if !cl.signal && cl.following.Load() {
-				followers = append(followers, cl)
-			}
+	// the followers at flush time: a client paused mid-window simply
+	// misses these batches and resumes from the ring through its cursor
+	var followers []*Client
+	for _, cl := range c.deliveryTargets() {
+		if !cl.signal && cl.following.Load() {
+			followers = append(followers, cl)
 		}
-		if len(followers) == 0 {
+	}
+	if len(followers) == 0 {
+		return
+	}
+
+	for i := 0; i < len(pending); i += FLUSH_BUFFER_SIZE {
+		end := i + FLUSH_BUFFER_SIZE
+		if end > len(pending) {
+			end = len(pending)
+		}
+		batch := pending[i:end]
+		bulk := models.MessageBulk{
+			BaseMessage: models.BaseMessage{
+				MessageType: models.MessageTypeLogBulk,
+			},
+			Messages: batch,
+			Status:   c.Stats(),
+		}
+		payload, err := json.Marshal(bulk)
+		if err != nil {
+			utils.Logger.WithField("error", err).Error("Error while serializing message")
 			continue
 		}
+		seq := batch[len(batch)-1].Seq
 
-		for i := 0; i < len(pending); i += FLUSH_BUFFER_SIZE {
-			end := i + FLUSH_BUFFER_SIZE
-			if end > len(pending) {
-				end = len(pending)
-			}
-			batch := pending[i:end]
-			bulk := models.MessageBulk{
-				BaseMessage: models.BaseMessage{
-					MessageType: models.MessageTypeLogBulk,
-				},
-				Messages: batch,
-				Status:   c.Stats(),
-			}
-			payload, err := json.Marshal(bulk)
-			if err != nil {
-				utils.Logger.WithField("error", err).Error("Error while serializing message")
-				continue
-			}
-			seq := batch[len(batch)-1].Seq
-
-			// the same bytes to every follower: one marshal, N sends
-			for _, cl := range followers {
-				cl.deliverPayload(payload, seq, len(batch))
-			}
+		// the same bytes to every follower: one marshal, N sends
+		for _, cl := range followers {
+			cl.deliverPayload(payload, seq, len(batch))
 		}
 	}
 }
