@@ -14,8 +14,11 @@ import (
 )
 
 func TestLogdyE2E_Socket(t *testing.T) {
-	// Channel for collecting messages
-	msgChan := make(chan string, 10)
+	// Channel for collecting messages. The process prints its startup lines
+	// (listeners, arena, WebUI, debug listener) and one line per accepted
+	// connection before the test's own messages; a 10-deep buffer dropped them
+	// and the test timed out waiting for output that had been produced.
+	msgChan := make(chan string, 100)
 
 	// Setup wait group for message sending
 	var wg sync.WaitGroup
@@ -68,6 +71,12 @@ func TestLogdyE2E_Socket(t *testing.T) {
 	// Start the process
 	err = cmd.Start()
 	assert.NoError(t, err)
+	// kill the process on every path: t.Fatal skips the cleanup below and
+	// leaked the socket servers (and the debug port) for the rest of the run
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	})
 
 	// Give the process more time to start up and initialize all socket servers
 	wgReady.Wait()
@@ -124,11 +133,6 @@ func TestLogdyE2E_Socket(t *testing.T) {
 		}
 	}
 
-	// Kill the process
-	if err := cmd.Process.Kill(); err != nil {
-		t.Errorf("Failed to kill process: %v", err)
-	}
-	cmd.Wait()
 	// Verify we received messages from all ports
 	assert.Equal(t, 3, len(msgReceived), "Expected 3 messages, got %d", len(msgReceived))
 	for i, port := range ports {
