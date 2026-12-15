@@ -50,14 +50,11 @@ func TestDeliveryOfAnUnrenderableRecordKeepsTheMessage(t *testing.T) {
 	client := clients.Join(0, true)
 	ch <- Message{Id: "bad", Content: "{broken", JsonContent: []byte("{broken"), IsJson: true, Mtype: MessageTypeStdout}
 
-	select {
-	case batch := <-client.ch:
-		require.Len(t, batch, 1)
-		assert.Nil(t, batch[0].Columns)
-		assert.Equal(t, "{broken", batch[0].Content)
-	case <-time.After(2 * time.Second):
-		t.Fatal("message was not delivered")
-	}
+	batch, ok := readClientBatch(client, 2*time.Second)
+	require.True(t, ok, "message was not delivered")
+	require.Len(t, batch, 1)
+	assert.Nil(t, batch[0].Columns)
+	assert.Equal(t, "{broken", batch[0].Content)
 }
 
 func TestSignaturesQueryErrorIsAClientError(t *testing.T) {
@@ -155,11 +152,8 @@ func TestDeliveryKeepsMessagesWhenAMiddlewareFails(t *testing.T) {
 	client := clients.Join(0, true)
 	ch <- Message{Id: "bad", Content: "{broken", JsonContent: []byte("{broken"), IsJson: true, Mtype: MessageTypeStdout}
 
-	select {
-	case batch := <-client.ch:
-		require.Len(t, batch, 1)
-		assert.Equal(t, "{broken", batch[0].Content)
-	case <-time.After(2 * time.Second):
-		t.Fatal("message was not delivered")
-	}
+	batch, ok := readClientBatch(client, 2*time.Second)
+	require.True(t, ok, "message was not delivered")
+	require.Len(t, batch, 1)
+	assert.Equal(t, "{broken", batch[0].Content)
 }

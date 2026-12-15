@@ -84,6 +84,13 @@ type Client struct {
 	// droppedRows counts the batches a lagging follower lost: its HTTP cursor
 	// catches up where the live stream skipped.
 	droppedRows atomic.Int64
+
+	// payloadCh carries the row hub's already-marshaled batches: one marshal
+	// for every follower. deliverMu serializes the sends with the close. A
+	// signal client never gets a payload channel.
+	payloadCh chan []byte
+	deliverMu sync.Mutex
+	closed    bool
 }
 
 // setCursor marks the client following or stopped.
@@ -192,6 +199,14 @@ func (c *Client) startBufferFlushLoop() {
 		select {
 		case <-c.done:
 			utils.Logger.Debug("Client: received done signal, quitting")
+			// wake the writer: the payload channel is closed, the row
+			// channel stays open for any in-flight tail batch
+			c.deliverMu.Lock()
+			c.closed = true
+			if c.payloadCh != nil {
+				close(c.payloadCh)
+			}
+			c.deliverMu.Unlock()
 			defer close(c.done)
 			defer close(c.ch)
 			return
@@ -242,14 +257,15 @@ func (c *Client) flushRows(rows []Message) {
 
 func NewClient() *Client {
 	c := &Client{
-		bufferOpMu:  sync.Mutex{},
-		done:        make(chan struct{}),
+		bufferOpMu: sync.Mutex{},
+		// buffered: close() must not block when the flush loop was never
+		// started (a signal client built directly, a test)
+		done:        make(chan struct{}, 1),
 		ch:          make(chan []Message, CLIENT_BATCH_QUEUE),
+		payloadCh:   make(chan []byte, CLIENT_BATCH_QUEUE),
 		flushWindow: time.Duration(BULK_WINDOW_MS) * time.Millisecond,
 		id:          utils.RandStringRunes(6),
 	}
-
-	go c.startBufferFlushLoop()
 
 	return c
 }
@@ -356,6 +372,12 @@ type ClientsStruct struct {
 	reaperIdle atomic.Int64
 	lastQuery  atomic.Int64
 
+	// the row followers' shared buffer: the ingest appends the rendered record
+	// once, hubFlushLoop marshals each batch once for every follower.
+	hubMu     sync.Mutex
+	hubBuf    []Message
+	hubWindow time.Duration
+
 	// facetCountsMu guards the incremental facet-count states (one per
 	// question: the sidebar asks the same one every tick).
 	facetCountsMu    sync.Mutex
@@ -459,6 +481,7 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		tsSorted:    true,
 		generation:  utils.RandStringRunes(12),
 		bodies:      newBodyCache(bodyCacheMaxBytes),
+		hubWindow:   time.Duration(BULK_WINDOW_MS) * time.Millisecond,
 		stats: Stats{
 			MaxCount: maxCount,
 			Count:    0,
@@ -1306,6 +1329,7 @@ func (c *ClientsStruct) Start() {
 	}
 
 	c.started = true
+	go c.hubFlushLoop(c.hubWindow)
 	for {
 		msg := <-c.mainChan
 
@@ -1504,14 +1528,17 @@ func (c *ClientsStruct) Start() {
 			msg = c.withColumns(msg)
 		}
 
+		if rows {
+			// the row followers share one buffer and one marshal per batch
+			c.hubMu.Lock()
+			c.hubBuf = append(c.hubBuf, msg)
+			c.hubMu.Unlock()
+		}
+
 		for _, cl := range targets {
 			if cl.signal {
 				cl.noteSignal(msg)
-				continue
 			}
-			cl.bufferOpMu.Lock()
-			cl.handleMessage(msg, false)
-			cl.bufferOpMu.Unlock()
 		}
 	}
 }
@@ -1531,6 +1558,9 @@ func (c *ClientsStruct) JoinWith(tailLen int, shouldFollow, signal bool) *Client
 		shouldFollow = true
 		tailLen = 0
 	}
+	// the flush loop reads the client's shape (signal vs rows), so it starts
+	// once the shape is settled
+	go cl.startBufferFlushLoop()
 
 	c.mu.Lock()
 	c.clients[cl.id] = cl

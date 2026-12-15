@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -38,6 +39,71 @@ func waitForBuffered(t *testing.T, c *ClientsStruct, count int, lastID string) [
 	}, 2*time.Second, time.Millisecond, "timed out waiting for %d buffered messages (last id %q)", count, lastID)
 
 	return msgs
+}
+
+// Read the next live batch a row client receives. The shared row hub hands a
+// follower already-marshaled payloads on its payload channel; a join tail, a
+// load or a resume arrives as raw rows on the client channel.
+func readClientBatch(cl *Client, timeout time.Duration) ([]Message, bool) {
+	select {
+	case payload := <-cl.payloadCh:
+		var bulk MessageBulk
+		if err := json.Unmarshal(payload, &bulk); err != nil {
+			return nil, false
+		}
+		return bulk.Messages, true
+	case batch := <-cl.ch:
+		return batch, true
+	case <-time.After(timeout):
+		return nil, false
+	}
+}
+
+// tryClientBatch takes a batch if one is already there.
+func tryClientBatch(cl *Client) ([]Message, bool) {
+	select {
+	case payload := <-cl.payloadCh:
+		var bulk MessageBulk
+		if err := json.Unmarshal(payload, &bulk); err != nil {
+			return nil, false
+		}
+		return bulk.Messages, true
+	case batch := <-cl.ch:
+		return batch, true
+	default:
+		return nil, false
+	}
+}
+
+// drainClientBatches collects what is already available on both of a row
+// client's delivery channels right now.
+func drainClientBatches(cl *Client) []Message {
+	var out []Message
+	for {
+		batch, ok := tryClientBatch(cl)
+		if !ok {
+			return out
+		}
+		out = append(out, batch...)
+	}
+}
+
+// drainClientUntilQuiet collects until the client's delivery stayed empty for
+// `quiet`, which catches batches already in flight when following was paused.
+func drainClientUntilQuiet(cl *Client, quiet time.Duration) []Message {
+	var out []Message
+	last := time.Now()
+	for {
+		if batch, ok := tryClientBatch(cl); ok {
+			out = append(out, batch...)
+			last = time.Now()
+			continue
+		}
+		if time.Since(last) >= quiet {
+			return out
+		}
+		time.Sleep(time.Millisecond)
+	}
 }
 
 // drainUntilQuiet collects batches until the channel stayed empty for `quiet`,
@@ -103,7 +169,8 @@ func TestClientJoinSingle(t *testing.T) {
 
 	ch <- Message{Content: "foo"}
 
-	msg := <-client.ch
+	msg, ok := readClientBatch(client, 3*time.Second)
+	require.True(t, ok)
 
 	assert.Equal(t, 1, len(msg))
 	assert.Equal(t, "foo", msg[0].Content)
@@ -114,7 +181,8 @@ func TestClientJoinSingleAfterMessage(t *testing.T) {
 	c := NewClients(ch, 1000)
 	ch <- Message{Content: "foo"}
 	client := c.Join(10, true)
-	msg := <-client.ch
+	msg, ok := readClientBatch(client, 3*time.Second)
+	require.True(t, ok)
 
 	assert.Equal(t, 1, len(msg))
 	assert.Equal(t, "foo", msg[0].Content)
@@ -132,7 +200,8 @@ func TestClientJoinSingleTailLen(t *testing.T) {
 	waitForBuffered(t, c, 20, "")
 	client := c.Join(10, true)
 
-	msg := <-client.ch
+	msg, ok := readClientBatch(client, 3*time.Second)
+	require.True(t, ok)
 
 	assert.Equal(t, 10, len(msg))
 	assert.Equal(t, "10", msg[0].Content)
@@ -148,15 +217,18 @@ func TestClientJoinMultiple(t *testing.T) {
 
 	ch <- Message{Content: "foo"}
 
-	msg := <-client1.ch
+	msg, ok := readClientBatch(client1, 3*time.Second)
+	require.True(t, ok)
 	assert.Equal(t, 1, len(msg))
 	assert.Equal(t, "foo", msg[0].Content)
 
-	msg = <-client2.ch
+	msg, ok = readClientBatch(client2, 3*time.Second)
+	require.True(t, ok)
 	assert.Equal(t, 1, len(msg))
 	assert.Equal(t, "foo", msg[0].Content)
 
-	msg = <-client3.ch
+	msg, ok = readClientBatch(client3, 3*time.Second)
+	require.True(t, ok)
 	assert.Equal(t, 1, len(msg))
 	assert.Equal(t, "foo", msg[0].Content)
 }
@@ -172,7 +244,8 @@ func TestClientBulkWindow(t *testing.T) {
 	ch <- Message{Content: "foo2"}
 	ch <- Message{Content: "foo3"}
 	ts := time.Now()
-	messages := <-client1.ch
+	messages, ok := readClientBatch(client1, 3*time.Second)
+	require.True(t, ok)
 
 	assert.Equal(t, 3, len(messages))
 	// The batch is flushed after the window, but a timer may fire a scheduler tick
@@ -231,25 +304,25 @@ func TestClientStopFollowAndResume(t *testing.T) {
 	// wait for the first delivery instead of assuming a fixed sleep is enough
 	var batch []Message
 	require.Eventually(t, func() bool {
-		select {
-		case batch = <-client.ch:
-			return len(batch) > 0
-		default:
+		b, ok := tryClientBatch(client)
+		if !ok || len(b) == 0 {
 			return false
 		}
+		batch = b
+		return true
 	}, 2*time.Second, time.Millisecond, "no messages were delivered while following")
 
 	c.PauseFollowing(client.id)
 
 	// a batch may have been flushed just before the pause took effect, so collect
 	// what was already on its way and take the cursor from the last of those
-	delivered := append(append([]Message{}, batch...), drainUntilQuiet(client.ch, 20*time.Millisecond)...)
+	delivered := append(append([]Message{}, batch...), drainClientUntilQuiet(client, 20*time.Millisecond)...)
 	require.NotEmpty(t, delivered)
 	lastMsgContent := delivered[len(delivered)-1].Content
 
 	// following is now stopped: nothing else may be delivered even though the
 	// producer keeps pushing messages
-	assert.Empty(t, drainUntilQuiet(client.ch, 50*time.Millisecond), "channel should stay empty while paused")
+	assert.Empty(t, drainClientUntilQuiet(client, 50*time.Millisecond), "channel should stay empty while paused")
 	deliveredAtPause := c.Stats().Count
 
 	// make sure new messages actually reached the buffer, otherwise there is
@@ -262,7 +335,7 @@ func TestClientStopFollowAndResume(t *testing.T) {
 
 	var resumed []Message
 	require.Eventually(t, func() bool {
-		resumed = append(resumed, drainBatches(client.ch)...)
+		resumed = append(resumed, drainClientBatches(client)...)
 		return len(resumed) > 0
 	}, 2*time.Second, time.Millisecond, "resuming following did not replay messages")
 
@@ -307,13 +380,14 @@ func TestClientStats(t *testing.T) {
 
 	delivered := 0
 	for delivered <= 80 {
-		batch := <-client.ch
+		batch, ok := readClientBatch(client, 3*time.Second)
+		require.True(t, ok)
 		delivered += len(batch)
 	}
 	c.PauseFollowing(client.id)
 
 	// batches that were flushed before the pause were already queued
-	delivered += len(drainUntilQuiet(client.ch, 20*time.Millisecond))
+	delivered += len(drainClientUntilQuiet(client, 20*time.Millisecond))
 
 	for i := 101; i <= 200; i++ {
 		ch <- Message{Content: strconv.Itoa(i), Id: strconv.Itoa(i)}

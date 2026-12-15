@@ -54,14 +54,11 @@ func TestDeliveryRendersColumnsForLiveMessages(t *testing.T) {
 
 	ch <- jsonLine(`{"level":"warn"}`)
 
-	select {
-	case batch := <-client.ch:
-		require.Len(t, batch, 1)
-		require.NotNil(t, batch[0].Columns)
-		assert.Equal(t, "WARN", batch[0].Columns["level"].Text)
-	case <-time.After(2 * time.Second):
-		t.Fatal("message was not delivered")
-	}
+	batch, ok := readClientBatch(client, 2*time.Second)
+	require.True(t, ok, "message was not delivered")
+	require.Len(t, batch, 1)
+	require.NotNil(t, batch[0].Columns)
+	assert.Equal(t, "WARN", batch[0].Columns["level"].Text)
 }
 
 func TestLoadDeliversRenderedColumns(t *testing.T) {
@@ -79,14 +76,11 @@ func TestLoadDeliversRenderedColumns(t *testing.T) {
 	client := clients.Join(0, false)
 	clients.Load(client.id, 1, 2, true)
 
-	select {
-	case batch := <-client.ch:
-		require.Len(t, batch, 2)
-		assert.Equal(t, "info", batch[0].Columns["level"].Text)
-		assert.Equal(t, "error", batch[1].Columns["level"].Text)
-	case <-time.After(2 * time.Second):
-		t.Fatal("load did not deliver")
-	}
+	batch, ok := readClientBatch(client, 2*time.Second)
+	require.True(t, ok, "load did not deliver")
+	require.Len(t, batch, 2)
+	assert.Equal(t, "info", batch[0].Columns["level"].Text)
+	assert.Equal(t, "error", batch[1].Columns["level"].Text)
 }
 
 // Rendering on delivery must not put cells into the buffer: that is what keeps
@@ -113,13 +107,10 @@ func TestDeliveryWithoutLoaderLeavesColumnsEmpty(t *testing.T) {
 
 	ch <- jsonLine(`{"level":"warn"}`)
 
-	select {
-	case batch := <-client.ch:
-		require.Len(t, batch, 1)
-		assert.Nil(t, batch[0].Columns)
-	case <-time.After(2 * time.Second):
-		t.Fatal("message was not delivered")
-	}
+	batch, ok := readClientBatch(client, 2*time.Second)
+	require.True(t, ok, "message was not delivered")
+	require.Len(t, batch, 1)
+	assert.Nil(t, batch[0].Columns)
 }
 
 func TestJoinWithZeroTailDeliversNothing(t *testing.T) {
@@ -133,10 +124,12 @@ func TestJoinWithZeroTailDeliversNothing(t *testing.T) {
 
 	client := clients.Join(0, false)
 
-	select {
-	case batch := <-client.ch:
+	if batch, ok := tryClientBatch(client); ok {
 		t.Fatalf("join with tail 0 delivered %d messages", len(batch))
-	case <-time.After(50 * time.Millisecond):
+	}
+	time.Sleep(50 * time.Millisecond)
+	if batch, ok := tryClientBatch(client); ok {
+		t.Fatalf("join with tail 0 delivered %d messages", len(batch))
 	}
 }
 
@@ -153,14 +146,11 @@ func TestJoinTailDeliversTheNewestMessages(t *testing.T) {
 
 	client := clients.Join(2, false)
 
-	select {
-	case batch := <-client.ch:
-		require.Len(t, batch, 2)
-		assert.Equal(t, `{"level":"c"}`, batch[0].Content)
-		assert.Equal(t, `{"level":"d"}`, batch[1].Content)
-	case <-time.After(2 * time.Second):
-		t.Fatal("join tail was not delivered")
-	}
+	batch, ok := readClientBatch(client, 2*time.Second)
+	require.True(t, ok, "join tail was not delivered")
+	require.Len(t, batch, 2)
+	assert.Equal(t, `{"level":"c"}`, batch[0].Content)
+	assert.Equal(t, `{"level":"d"}`, batch[1].Content)
 }
 
 func writeLayoutLoader(t *testing.T, body map[string]any) *columns.Loader {

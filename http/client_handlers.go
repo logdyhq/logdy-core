@@ -200,6 +200,40 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 		for {
 			var msgs []models.Message
 			select {
+			case payload, ok := <-ch.payloadCh:
+				if !ok || payload == nil {
+					return
+				}
+				mtx.Lock()
+				err := conn.WriteMessage(1, payload)
+				mtx.Unlock()
+				if err != nil {
+					utils.Logger.Error("Err", err)
+					clients.Close(clientId)
+					utils.Logger.WithField("client_id", clientId).Info("Closed client")
+					return
+				}
+				bts, err := json.Marshal(models.ClientMsgStatus{
+					BaseMessage: models.BaseMessage{
+						MessageType: models.MessageTypeClientMsgStatus,
+					},
+					Client: clients.ClientStats(ch.id),
+					Stats:  clients.Stats(),
+				})
+				if err != nil {
+					fmt.Println("Error while serializing message", err)
+					continue
+				}
+				mtx.Lock()
+				err = conn.WriteMessage(1, bts)
+				mtx.Unlock()
+				if err != nil {
+					utils.Logger.Error("Err", err)
+					clients.Close(clientId)
+					utils.Logger.WithField("client_id", clientId).Info("Closed client")
+					return
+				}
+				continue
 			case msgs = <-ch.ch:
 			case frame := <-ch.signalCh:
 				bts, err := json.Marshal(frame)
