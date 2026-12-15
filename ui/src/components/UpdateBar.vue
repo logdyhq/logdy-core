@@ -21,10 +21,6 @@ const store = useNotificationBarStore()
     .top-bar {
         padding-top: 50px !important;
     }
-
-    .layout {
-        height: calc(100vh - 109px) !important;
-    }
 }
 
 .update-bar {
