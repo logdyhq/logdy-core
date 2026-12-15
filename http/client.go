@@ -355,6 +355,10 @@ type ClientsStruct struct {
 	// (or source attach), in unix nanoseconds.
 	reaperIdle atomic.Int64
 	lastQuery  atomic.Int64
+
+	// bodies caches the recently resolved pinned-source bodies: the reads scan
+	// the same rows again and again (a page, a filter check, the live window).
+	bodies *bodyCache
 }
 
 // NewClients starts a client registry whose buffer is bounded by item count
@@ -447,6 +451,7 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		rowArenaCap: cap(arena),
 		tsSorted:    true,
 		generation:  utils.RandStringRunes(12),
+		bodies:      newBodyCache(bodyCacheMaxBytes),
 		stats: Stats{
 			MaxCount: maxCount,
 			Count:    0,
@@ -496,15 +501,28 @@ func (c *ClientsStruct) SetContentStore(store *contentstore.Store) {
 // instead of the buffer holding every body resident.
 func (c *ClientsStruct) materialize(m Message) Message {
 	if m.Content == "" && m.HasRef() {
-		var body []byte
-		var err error
 		if m.ContentRef.Seg < 0 {
-			body, err = contentstore.DefaultSources.Get(uint32(-int(m.ContentRef.Seg)), m.ContentRef.Off, m.ContentRef.Len)
-		} else if c.content != nil {
-			body, err = c.content.Get(m.ContentRef)
+			pin := uint32(-int(m.ContentRef.Seg))
+			key := bodyKey{pin: pin, off: m.ContentRef.Off, len: m.ContentRef.Len}
+			if c.bodies != nil {
+				if body, ok := c.bodies.get(key); ok {
+					m.Content = body
+					return m
+				}
+			}
+			body, err := contentstore.DefaultSources.Get(pin, m.ContentRef.Off, m.ContentRef.Len)
+			if err == nil {
+				m.Content = string(body)
+				if c.bodies != nil {
+					c.bodies.put(key, m.Content)
+				}
+			}
+			return m
 		}
-		if err == nil {
-			m.Content = string(body)
+		if c.content != nil {
+			if body, err := c.content.Get(m.ContentRef); err == nil {
+				m.Content = string(body)
+			}
 		}
 	}
 	return m
@@ -570,6 +588,10 @@ func (c *ClientsStruct) Reset() {
 	c.facetCacheMu.Lock()
 	c.facetCache = nil
 	c.facetCacheMu.Unlock()
+
+	if c.bodies != nil {
+		c.bodies.reset()
+	}
 
 	for _, client := range c.clients {
 		client.cursorSeq.Store(0)
