@@ -1118,23 +1118,42 @@ func (c *ClientsStruct) facetEpochOf(seq uint64) uint64 {
 }
 
 // eachRowChunk copies the buffer range in bounded chunks under short locks:
-// a full-window copy held the ring for the whole scan and left tens of MB of
-// garbage in flight per poll, while a chunk is collected between ticks.
+// a full-window copy held the ring for the whole scan, while a chunk is
+// collected between ticks. The chunk buffers come from a pool: a full-buffer
+// walk copies the whole buffer out of the ring (22 MB at 357k rows), and a
+// new chart question paid that allocation per walk.
 func (c *ClientsStruct) eachRowChunk(from, to int, fn func(rows []models.Row) bool) {
 	const chunk = 4096
+	if from >= to {
+		return
+	}
+	buf := rowChunkPool.Get().([]models.Row)
+	defer rowChunkPool.Put(buf)
+
 	for start := from; start < to; start += chunk {
 		end := start + chunk
 		if end > to {
 			end = to
 		}
+		n := end - start
 		c.ringMu.RLock()
-		rows := c.ring.Slice(start, end)
+		for i := 0; i < n; i++ {
+			row, ok := c.ring.At(start + i)
+			if !ok {
+				n = i
+				break
+			}
+			buf[i] = row
+		}
 		c.ringMu.RUnlock()
-		if !fn(rows) {
+		if !fn(buf[:n]) {
 			return
 		}
 	}
 }
+
+// rowChunkPool reuses the scan chunk buffers between walks.
+var rowChunkPool = sync.Pool{New: func() any { return make([]models.Row, 4096) }}
 
 // rowMessage materialises the wire form of one row, copying its facet range
 // out of the arena so a later reuse of the slot cannot rewrite it.

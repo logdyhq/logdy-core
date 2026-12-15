@@ -250,6 +250,14 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		state := c.histStateFor(req.CacheKey, int(window.Count))
 		c.histMu.Unlock()
 
+		// A question with no filter matches every examined row: preallocate the
+		// exact fit instead of growing into it (a full-buffer question's match
+		// array is the state's whole memory, and the doubling kept ~2x of it in
+		// flight). A filtered question grows as it matches.
+		if len(state.matched) == 0 && state.scannedUpTo == 0 && req.Filter == nil && req.FacetMatch == nil && examined > 0 {
+			state.matched = make([]histMatch, 0, examined)
+		}
+
 		c.beginScan("histogram", int64(examined))
 		defer c.endScan("histogram")
 
