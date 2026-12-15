@@ -1,6 +1,10 @@
 package http
 
-import "time"
+import (
+	"time"
+
+	"github.com/logdyhq/logdy-core/utils"
+)
 
 // The buffer reaper: an instance nobody reads should not hold a loaded
 // window's memory forever. After a period without a data read the buffer is
@@ -73,7 +77,12 @@ func (c *ClientsStruct) reapLoop(idle time.Duration, busy func() bool) {
 // instead of being dropped as they come.
 func (c *ClientsStruct) reap() bool {
 	cleared := false
-	if c.Window().Count > 0 {
+	if info := c.Window(); info.Count > 0 {
+		utils.Logger.WithFields(map[string]any{
+			"records": info.Count,
+			"bytes":   info.Bytes,
+			"idle":    c.reaperIdle.Load() / int64(time.Second),
+		}).Info("reaper: cleared the idle buffer")
 		c.Reset()
 		cleared = true
 	}
