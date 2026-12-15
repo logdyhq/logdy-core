@@ -1437,7 +1437,9 @@ func (c *ClientsStruct) Start() {
 		// materialize, the column rendering and the id formatting for them.
 		rows := false
 		for _, cl := range targets {
-			if !cl.signal {
+			// a stopped follower discards the records anyway: only a following
+			// row consumer needs the message assembled
+			if !cl.signal && cl.following.Load() {
 				rows = true
 				break
 			}
