@@ -51,6 +51,10 @@ type ReadWindowRequest struct {
 	// the facet scan may then read the arena in place instead of
 	// materialising every message.
 	LayoutFacets bool
+	// CacheKey names the facet question (query, selection, window): the same
+	// key over a growing buffer counts only the rows that arrived since the
+	// last read. Empty means no incremental state.
+	CacheKey string
 	// FacetMatch is the UI's facet selection, compiled against the arena's
 	// name ids (AND across names, OR within one). It is checked against the
 	// indexed facets — the arena or the memo — so a facet-only filter never
@@ -526,20 +530,47 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 			epoch = set.Epoch()
 		}
 
-		scanned, matched := 0, 0
-		// counts by the arena's name id; merged into result.Facets at the end
-		var byName []map[string]int
-		// the origins facet is synthetic (the interned origin table, not the
-		// arena): counted per row under the same self-excluding rule
-		var origins map[string]int
+		acc := facetCountAcc{}
 		sel := req.FacetMatch
-		want, exclusive := uint64(0), false
 		if req.SelfExclude && sel != nil {
-			want, exclusive = sel.exclusiveMask()
+			acc.want, acc.exclusive = sel.exclusiveMask()
 		}
-		// newest-first chunks, like windowedTail, until the budget is used
+
+		// The incremental question: the same key, the same epoch, the same
+		// buffer generation and first sequence. Only the rows after the
+		// watermark are counted and merged into the remembered counts.
+		if req.CacheKey != "" && req.Scan == 0 {
+			gen := c.facetCountGen.Load()
+			c.facetCountsMu.Lock()
+			if state := c.facetStateLocked(req.CacheKey); state != nil &&
+				state.epoch == epoch && state.gen == gen && state.firstSeq == window.FirstSeq {
+				state.acc.want, state.acc.exclusive = acc.want, acc.exclusive
+				start, end := c.ringIndexAfterSeq(state.watermark)
+				for start < end {
+					chunkEnd := start + 4096
+					if chunkEnd > end {
+						chunkEnd = end
+					}
+					for _, row := range c.sliceOnce(start, chunkEnd) {
+						c.countFacetRow(row, &req, sel, epoch, &state.acc)
+						if row.Seq > state.watermark {
+							state.watermark = row.Seq
+						}
+					}
+					start = chunkEnd
+				}
+				res := ReadWindowResult{Window: window}
+				c.facetResultFromAcc(&res, &state.acc)
+				c.facetCountsMu.Unlock()
+				return res, nil
+			}
+			c.facetCountsMu.Unlock()
+		}
+
+		// the full scan: newest-first chunks, like windowedTail, until the
+		// budget is used
 		end := hi
-		for end > lo && scanned < budget {
+		for end > lo && acc.scanned < budget {
 			start := end - 4096
 			if start < lo {
 				start = lo
@@ -547,88 +578,30 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 			c.ringMu.RLock()
 			chunk := c.ring.Slice(start, end)
 			for _, row := range chunk {
-				if outsideWindow(req, row.Ts) {
-					continue
-				}
-				if scanned >= budget {
+				if acc.scanned >= budget {
 					break
 				}
-				scanned++
-				hit := want
-				if exclusive {
-					// which selected names the row matches; the counting below
-					// exempts each group from its own selection
-					label := ""
-					if sel.wantsOrigin() {
-						label = c.originLabelOfRow(row)
-					}
-					hit = sel.arenaHitMask(&c.facets, row.FacetBase, row.FacetCount, label)
-				} else if sel != nil && !c.rowMatchesFacets(row, sel, epoch) {
-					c.tickScan("facets", false)
-					continue
-				}
-				if hit == want {
-					matched++
-					c.tickScan("facets", true)
-				} else {
-					c.tickScan("facets", false)
-				}
-
-				if req.Facets == nil {
-					continue
-				}
-				originQual := want
-				if exclusive {
-					originQual = want &^ sel.originBitMask
-				}
-				if hit&originQual == originQual {
-					if origins == nil {
-						origins = map[string]int{}
-					}
-					origins[c.originLabelOfRow(row)]++
-				}
-				if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
-					if exclusive {
-						byName = c.facets.tallyByNameMatch(row.FacetBase, row.FacetCount, byName, want, hit, sel.idBits)
-					} else {
-						byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
-					}
-				} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
-					// the memo already holds the re-evaluated facets: no
-					// message copy, no slice per facet
-					if exclusive {
-						result.Facets = addFacetCountsMatch(result.Facets, facets, want, hit, sel.nameBits)
-					} else {
-						result.Facets = addFacetCounts(result.Facets, facets)
-					}
-				} else {
-					facets := req.Facets(c.rowMessage(row))
-					if exclusive {
-						result.Facets = addFacetCountsMatch(result.Facets, facets, want, hit, sel.nameBits)
-					} else {
-						result.Facets = addFacetCounts(result.Facets, facets)
-					}
-				}
+				c.countFacetRow(row, &req, sel, epoch, &acc)
 			}
 			c.ringMu.RUnlock()
 			end = start
 		}
 
-		// the name-id counts become the name-keyed result
-		if byName != nil {
-			c.ringMu.RLock()
-			c.mergeNameCounts(&result.Facets, byName)
-			c.ringMu.RUnlock()
-		}
-		if len(origins) > 0 {
-			if result.Facets == nil {
-				result.Facets = map[string]map[string]int{}
-			}
-			result.Facets[ORIGIN_GROUP] = origins
+		// remember the counts under the question's key for the next read
+		if req.CacheKey != "" && req.Scan == 0 {
+			c.facetCountsMu.Lock()
+			c.facetStatePut(req.CacheKey, &facetCountsState{
+				epoch: epoch, firstSeq: window.FirstSeq, watermark: window.LastSeq,
+				gen: c.facetCountGen.Load(),
+				acc: facetCountAcc{
+					byName: acc.byName, stale: acc.stale, origins: acc.origins,
+					scanned: acc.scanned, matched: acc.matched,
+				},
+			})
+			c.facetCountsMu.Unlock()
 		}
 
-		result.Scanned = scanned
-		result.FacetRecords = matched
+		c.facetResultFromAcc(&result, &acc)
 		return result, nil
 	}
 

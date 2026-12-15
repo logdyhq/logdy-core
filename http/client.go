@@ -356,6 +356,13 @@ type ClientsStruct struct {
 	reaperIdle atomic.Int64
 	lastQuery  atomic.Int64
 
+	// facetCountsMu guards the incremental facet-count states (one per
+	// question: the sidebar asks the same one every tick).
+	facetCountsMu    sync.Mutex
+	facetCountStates map[string]*facetCountsState
+	facetCountOrder  []string
+	facetCountGen    atomic.Uint64
+
 	// bodies caches the recently resolved pinned-source bodies: the reads scan
 	// the same rows again and again (a page, a filter check, the live window).
 	bodies *bodyCache
@@ -592,6 +599,8 @@ func (c *ClientsStruct) Reset() {
 	if c.bodies != nil {
 		c.bodies.reset()
 	}
+	c.dropFacetStates()
+	c.facetCountGen.Add(1)
 
 	for _, client := range c.clients {
 		client.cursorSeq.Store(0)
@@ -605,6 +614,9 @@ func (c *ClientsStruct) PurgeSource(source string) int {
 	c.ringMu.Lock()
 	defer c.ringMu.Unlock()
 
+	// a source's rows leave the middle of the buffer: the incremental facet
+	// counts are no longer valid for any question
+	c.facetCountGen.Add(1)
 	return c.ring.RemoveGroup(source)
 }
 

@@ -338,6 +338,11 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 		// the sidebar keeps the sibling values of a selected group: a group
 		// counts the records that match every other selected name
 		req.SelfExclude = true
+		// the question's key: the same query, selection and window count
+		// incrementally; the layout epoch, the buffer generation and its
+		// first sequence invalidate the counts
+		req.CacheKey = query.Get("q") + "|" + strings.Join(query["facet"], ",") + "|" +
+			strconv.FormatInt(req.FromTs, 10) + "|" + strconv.FormatInt(req.ToTs, 10)
 
 		started := time.Now()
 		result, err := clients.FacetCounts(req)
