@@ -28,16 +28,28 @@ the HTTP reads. A row consumer (`should_follow=true`) still gets the rows.
 |---|---:|---:|
 | facet sidebar (full buffer) | 51–72 ms | 0.7–2.6 ms |
 | histogram (whole buffer) | 102–136 ms | 10–15 ms |
-| histogram, grouped by a facet | 320 ms → 174 ms → **see #1 work** | 10–27 ms |
+| histogram, grouped by a facet | 110 ms (the question's first read) | 10–27 ms |
+| histogram, a facet click (new selection) | **52 ms** (a view of the matches) | 28 ms |
 | records page (500, facet-filtered) | 21 ms | 21 ms |
 | expression query over the 20k tail | 370 ms | 77 ms |
 
-The sidebar and the chart keep one state per question (query, selection,
-window) and count only the rows after their seq watermark. Anything that
-changes the question — a new facet selection, a group change, a zoom —
-recomputes from the whole buffer. Making the facet selection stop changing
-the histogram's question is tracked as the next step (a selection currently
-costs a full walk, which is the 300 ms the sidebar click used to show).
+The sidebar and the chart keep one state per question (query, group, window,
+scan budget, layout epoch) and count only the rows after their seq watermark.
+A facet selection is a *view* of that question's matches — the indexes of the
+matches that carry it, their time range and how far the view has absorbed the
+state's matches (4 bytes per matched entry) — so clicking a facet filters the
+remembered matches instead of re-walking the buffer. The click went from
+320 ms (the selection was part of the question) to 52 ms on the box's 357k
+records; repeated ticks with a selection are 28 ms.
+
+The question still recomputes from the whole buffer when the query, the group
+or the window changes. The cache holds up to 4 questions, up to 8 selection
+views each, and is capped at 64 MB of match entries: one full-buffer question
+always fits, the second (the ungrouped/grouped pair) where the cap allows.
+Before the cap, the 2x-buffer allowance at the 1M-record limit was 2M entries
+(~110 MB); the box's RSS after several selection questions is now ~150 MB
+(was 170–230 MB), including the scan pool that removed the per-walk 22 MB of
+chunk copies.
 
 ## Allocation figures (committed benchmarks, 50k retained rows)
 
@@ -45,8 +57,9 @@ costs a full walk, which is the 300 ms the sidebar click used to show).
 |---|---:|---:|---:|
 | facet counts, full (`BenchmarkFacetCounts/full`) | 2.21 ms | 2.8 MB | 33 |
 | facet counts, incremental | 4.1 µs | 1.8 KB | 14 |
-| histogram, new grouped question | 2.83 ms | 13.8 MB | 58 |
-| histogram, incremental grouped | 0.79–0.92 ms | 2.8 MB | 26 |
+| histogram, new grouped question | 1.74 ms | 1.6 MB | 14 |
+| histogram, incremental grouped | 0.88–1.09 ms | 47 KB | 12 |
+| histogram, facet selection view (repeat) | 0.78 ms | 1 KB | 10 |
 | `Evaluate` declarative, per record | 535–632 ns | 1.2 KB | 7 |
 | `Evaluate` decoded (the old path) | 1518–1699 ns | 2.2 KB | 30 |
 | materialize, cached pinned body | 23–25 ns | 0 | 0 |
@@ -57,8 +70,11 @@ costs a full walk, which is the 300 ms the sidebar click used to show).
 
 The histogram's new-question bytes are the state's match array; the
 allocation-count regression (40,058 per-row group slices for one question) was
-fixed by storing the single group value inline (40-byte `histMatch`, pinned by
-`TestPerfStructSizes`).
+fixed by storing the single group value inline. The match entry is 48 bytes
+(the facet range and origin id it carries for the selection views, pinned by
+`TestPerfStructSizes`), the scan chunks come from a pool (the incremental read
+was 2.8 MB/op, now 47 KB) and an unfiltered question's matches are allocated at
+the examined size instead of grown into.
 
 ## Reproduce
 
