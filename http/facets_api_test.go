@@ -382,3 +382,24 @@ func TestFacetSelectionTailReadsTheWholeWindow(t *testing.T) {
 		assert.Equal(t, "/logs/err.log", item.Origin.File)
 	}
 }
+
+// The UI sends scan=all with a facet selection so a rare value's records are
+// not hidden by the scan budget. When the selection matches almost every
+// record, the read must still stop at the page: the walk used to copy and scan
+// the whole window (358k rows, ~1.8s on the box) before taking the newest 500.
+func TestFacetSelectionTailReadStopsAtThePage(t *testing.T) {
+	f := facetFixture(t, 500)
+	for i := 0; i < 500; i++ {
+		line := fmt.Sprintf(`{"level":"error","service":"api","n":%d}`, i)
+		f.ch <- Message{
+			Id: fmt.Sprint(1000 + i), Content: line, JsonContent: []byte(line), IsJson: true,
+			Mtype: MessageTypeStdout, Ts: 1700001000000 + int64(i),
+		}
+	}
+	waitForTotal(t, f.clients, 1000)
+
+	_, body := f.records(t, "limit=50&scan=all&facet=Level:error")
+	require.Len(t, body.Items, 50)
+	assert.Equal(t, 50, body.Returned)
+	assert.LessOrEqual(t, body.Scanned, 51, "the read stops once the page is full, not at the end of the buffer")
+}

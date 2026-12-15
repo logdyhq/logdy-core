@@ -30,8 +30,18 @@ the HTTP reads. A row consumer (`should_follow=true`) still gets the rows.
 | histogram (whole buffer) | 102–136 ms | 10–15 ms |
 | histogram, grouped by a facet | 110 ms (the question's first read) | 10–27 ms |
 | histogram, a facet click (new selection) | **52 ms** (a view of the matches) | 28 ms |
-| records page (500, facet-filtered) | 21 ms | 21 ms |
+| records page (500, facet-filtered, scan=all) | **~44 ms → see note** | 16–21 ms |
 | expression query over the 20k tail | 370 ms | 77 ms |
+
+The facet-filtered page read used to walk and copy the whole window when the
+UI sent `scan=all` (a rare value must not be hidden by the scan budget): 358k
+rows, ~1.78s on the box for a selection that matches 99.9% of the buffer. The
+tail read now walks backwards from the newest row and stops once the page
+(500) is full, unless it is counting facets (`facets=1`) or evaluating a
+query — those still need the whole window. The scan progress wrapper is only
+applied to query filters, so a facet-only read stays on the index path. The
+50k-row benchmark read is ~79µs (1002 allocs, the 500-row page); the box's
+`scan=all&facet=level:debug` page returns in ~2–5 ms.
 
 The sidebar and the chart keep one state per question (query, group, window,
 scan budget, layout epoch) and count only the rows after their seq watermark.

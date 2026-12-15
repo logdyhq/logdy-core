@@ -109,3 +109,26 @@ func BenchmarkHubFanout(b *testing.B) {
 		clients.flushHub()
 	}
 }
+
+// The UI's facet-selection page read: scan=all (a rare value must not be
+// hidden by a scan budget) with a selection that matches half the buffer. The
+// read stops at the page.
+func BenchmarkFacetSelectionTailRead(b *testing.B) {
+	f := facetFixtureCapped(b, 50000, 50000)
+	sel := f.clients.compileFacetMatch(parseFacetSelection([]string{"Level:error"}))
+	req := ReadWindowRequest{Limit: 500, Scan: -1, FacetMatch: sel}
+
+	// the fixture's 50k JS-facet ingestion allocates heavily; the measured
+	// loop is the read only
+	b.ResetTimer()
+	b.ReportAllocs()
+	for i := 0; i < b.N; i++ {
+		res, err := f.clients.ReadWindow(req)
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(res.Items) != 500 {
+			b.Fatalf("page has %d items", len(res.Items))
+		}
+	}
+}

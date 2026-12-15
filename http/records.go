@@ -410,8 +410,11 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 
 		// A full scan walks every record; publish its progress so the UI can
 		// show the search is moving. The wrapper sits outermost, so it counts
-		// what the facet selections finally matched.
-		if req.Scan < 0 {
+		// what the facet selections finally matched. Only a query filter needs
+		// the wrapper: a facet selection reads the index and the read stops at
+		// the page, and wrapping a nil filter would push that read into the
+		// filter path, which walks the whole window.
+		if req.Scan < 0 && req.Filter != nil {
 			baseFilter := req.Filter
 			clients.beginScan("records", int64(clients.Window().Count))
 			defer clients.endScan("records")

@@ -213,12 +213,22 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		rows := windowedTail(c.ring.Slice(lo, to), req, budget)
+		tail := req.Tail
+		if tail <= 0 {
+			tail = req.Limit
+		}
+		if tail < 0 {
+			tail = 0
+		}
 		if req.Filter == nil {
-			out, err := c.applyTailRows(result, rows, req)
+			// the scroll-up page (with or without a selection): the newest
+			// matches below the cursor, within the scan budget; the walk reads
+			// the ring in place and stops once the page is full
+			out, err := c.applyTailScan(result, req, lo, to, budget)
 			c.ringMu.RUnlock()
 			return out, err
 		}
+		rows := windowedTail(c.ring.Slice(lo, to), req, budget)
 		candidates := c.rowsToMessages(rows)
 		c.ringMu.RUnlock()
 
@@ -245,7 +255,7 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 			// Limit rows.
 			var items []models.Message
 			if tail > 0 {
-				items = c.rowsToMessages(windowedTail(c.ring.Slice(lo, hi), req, tail))
+				items = c.rowsToMessages(c.tailRows(lo, hi, tail, req))
 			}
 			c.ringMu.RUnlock()
 
@@ -262,15 +272,15 @@ func (c *ClientsStruct) ReadWindow(req ReadWindowRequest) (ReadWindowResult, err
 		if req.Scan > 0 && budget > req.Scan {
 			budget = req.Scan
 		}
-		rows := windowedTail(c.ring.Slice(lo, hi), req, budget)
 		if req.Filter == nil {
 			// no expression filter: the rows carry everything the scan needs
-			// (the selection and the facet count read the index), so only
-			// the returned page becomes messages
-			out, err := c.applyTailRows(result, rows, req)
+			// (the selection and the facet count read the index), so the scan
+			// stops once the page is full unless facets are being counted
+			out, err := c.applyTailScan(result, req, lo, hi, budget)
 			c.ringMu.RUnlock()
 			return out, err
 		}
+		rows := windowedTail(c.ring.Slice(lo, hi), req, budget)
 		items := c.rowsToMessages(rows)
 		c.ringMu.RUnlock()
 
@@ -365,16 +375,68 @@ func (c *ClientsStruct) applyReadRows(result ReadWindowResult, rows []models.Row
 // applyTailRows is the tail read without an expression filter: it walks the
 // rows, checks the facet selection and counts facets from the index, and only
 // the returned page is turned into messages. Callers hold ringMu.
-func (c *ClientsStruct) applyTailRows(result ReadWindowResult, rows []models.Row, req ReadWindowRequest) (ReadWindowResult, error) {
+// tailRows returns the newest tail window rows of [lo, hi), oldest first. It
+// walks backwards from the newest row and stops as soon as the page is full:
+// the whole window is never copied just to take its tail.
+func (c *ClientsStruct) tailRows(lo, hi, tail int, req ReadWindowRequest) []models.Row {
+	if tail <= 0 || hi <= lo {
+		return nil
+	}
+	rows := make([]models.Row, 0, tail)
+	for i := hi - 1; i >= lo && len(rows) < tail; i-- {
+		row, ok := c.ring.At(i)
+		if !ok {
+			break
+		}
+		if outsideWindow(req, row.Ts) {
+			continue
+		}
+		rows = append(rows, row)
+	}
+	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
+		rows[i], rows[j] = rows[j], rows[i]
+	}
+	return rows
+}
+
+// applyTailScan examines the newest rows of [lo, hi) within the time window and
+// the scan budget and returns the page: the newest Limit matches, oldest first.
+// It walks backwards from the newest row and stops once the page is full — a
+// facet selection over a buffer that is 99.9% one value must not copy and walk
+// the whole buffer to return the newest 500 rows. The facet counts, when asked
+// for, need the whole scanned window, so that walk continues. The caller holds
+// ringMu; the rows are read in place.
+func (c *ClientsStruct) applyTailScan(result ReadWindowResult, req ReadWindowRequest, lo, hi, budget int) (ReadWindowResult, error) {
 	epoch := uint64(0)
 	if set := c.currentSet(); set != nil {
 		epoch = set.Epoch()
 	}
 
-	scanned := 0
-	matched := make([]models.Row, 0, len(rows))
+	counting := req.Facets != nil
 	var byName []map[string]int
-	for _, row := range rows {
+	capHint := budget
+	if req.Limit > 0 && req.Limit < capHint {
+		capHint = req.Limit
+	}
+	if capHint < 0 {
+		capHint = 0
+	}
+	if capHint > 4096 {
+		capHint = 4096
+	}
+	page := make([]models.Row, 0, capHint)
+	scanned := 0
+	more := false
+
+	for i := hi - 1; i >= lo; i-- {
+		if budget > 0 && scanned >= budget {
+			more = true
+			break
+		}
+		row, ok := c.ring.At(i)
+		if !ok {
+			break
+		}
 		if outsideWindow(req, row.Ts) {
 			continue
 		}
@@ -384,7 +446,7 @@ func (c *ClientsStruct) applyTailRows(result ReadWindowResult, rows []models.Row
 			continue
 		}
 
-		if req.Facets != nil {
+		if counting {
 			if c.facetEpochOf(row.Seq) == epoch && row.FacetCount > 0 {
 				byName = c.facets.tallyByName(row.FacetBase, row.FacetCount, byName)
 			} else if facets, ok := c.cachedRowFacets(row.Seq, epoch); ok {
@@ -394,19 +456,23 @@ func (c *ClientsStruct) applyTailRows(result ReadWindowResult, rows []models.Row
 			}
 		}
 
-		matched = append(matched, row)
+		if req.Limit > 0 && len(page) >= req.Limit {
+			// the page is full: this match (and those older) are not returned
+			more = true
+			if !counting {
+				break
+			}
+			continue
+		}
+		page = append(page, row)
 	}
 
 	c.mergeNameCounts(&result.Facets, byName)
 
-	selected := make([]models.Message, 0, len(matched))
+	selected := make([]models.Message, 0, len(page))
 	bytes := 0
-	for i := len(matched) - 1; i >= 0; i-- {
-		if req.Limit > 0 && len(selected) >= req.Limit {
-			result.Truncated = true
-			break
-		}
-		msg := c.rowMessage(matched[i])
+	for _, row := range page {
+		msg := c.rowMessage(row)
 		size := messagePayloadSize(msg)
 		if req.Bytes > 0 && len(selected) > 0 && bytes+size > req.Bytes {
 			result.Truncated = true
@@ -415,11 +481,13 @@ func (c *ClientsStruct) applyTailRows(result ReadWindowResult, rows []models.Row
 		selected = append(selected, msg)
 		bytes += size
 	}
-
 	reverseMessages(selected)
 
 	result.Items = selected
 	result.Scanned = scanned
+	if more {
+		result.Truncated = true
+	}
 	if len(selected) > 0 {
 		result.NextSeq = selected[len(selected)-1].Seq
 	}
