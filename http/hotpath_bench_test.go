@@ -62,6 +62,24 @@ func BenchmarkHistogram(b *testing.B) {
 			}
 		}
 	})
+	// A facet click: the question (no selection) is warm; the selection is a
+	// view of its matches. Before the views this was a new question and a
+	// full walk (~the new-question cost above).
+	b.Run("selection-view-grouped", func(b *testing.B) {
+		warm := HistogramRequest{Buckets: 12, Group: "Level", CacheKey: "bench-inc"}
+		if _, err := f.clients.Histogram(warm); err != nil {
+			b.Fatal(err)
+		}
+		req := warm
+		req.FacetMatch = f.clients.compileFacetMatch(parseFacetSelection([]string{"Level:error"}))
+		req.FacetKey = "Level:error"
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if _, err := f.clients.Histogram(req); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 }
 
 // The row followers' shared pipeline: one batch marshaled once, the same

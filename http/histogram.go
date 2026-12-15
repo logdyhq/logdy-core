@@ -33,8 +33,14 @@ type HistogramRequest struct {
 	Buckets int
 	// CacheKey names the question for incremental evaluation: the same key
 	// on later ticks evaluates only records that arrived since. The caller
-	// composes it from the query, the facet selection and the group.
+	// composes it from the query, the group, the window, the scan budget and
+	// the layout epoch — not the facet selection, which is a view of the
+	// question's matches (FacetKey) rather than a different question.
 	CacheKey string
+	// FacetKey names the selection within the question's views: the same key
+	// reuses the remembered index view, a new one builds it from the matches
+	// instead of walking the buffer.
+	FacetKey string
 
 	// Scan caps how many buffered records are examined (<=0: all of them).
 	Scan int
@@ -250,11 +256,13 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		state := c.histStateFor(req.CacheKey, int(window.Count))
 		c.histMu.Unlock()
 
+		state.mu.Lock()
+
 		// A question with no filter matches every examined row: preallocate the
 		// exact fit instead of growing into it (a full-buffer question's match
 		// array is the state's whole memory, and the doubling kept ~2x of it in
 		// flight). A filtered question grows as it matches.
-		if len(state.matched) == 0 && state.scannedUpTo == 0 && req.Filter == nil && req.FacetMatch == nil && examined > 0 {
+		if len(state.matched) == 0 && state.scannedUpTo == 0 && req.Filter == nil && examined > 0 {
 			state.matched = make([]histMatch, 0, examined)
 		}
 
@@ -284,16 +292,17 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				}
 				state.evaluated++
 
+				// The facet selection is not applied here: the state holds the
+				// question's matches (the query, the window, the layout epoch)
+				// and a selection narrows them at read time, so clicking a
+				// facet does not start a new question and a full walk.
 				ok := true
-				if req.FacetMatch != nil {
-					// the selection is checked against the facet arena
+				if req.Filter != nil {
 					c.ringMu.RLock()
-					ok = c.rowMatchesFacets(msg, req.FacetMatch, epoch)
+					message := c.rowMessage(msg)
 					c.ringMu.RUnlock()
-				}
-				if ok && req.Filter != nil {
 					var err error
-					ok, err = req.Filter(c.materialize(c.rowMessage(msg)))
+					ok, err = req.Filter(c.materialize(message))
 					if err != nil {
 						filterErr = err
 						return false
@@ -326,16 +335,20 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 					ts:    msg.Ts,
 					group: groupFirst,
 					extra: groupExtra,
+					base:  msg.FacetBase,
+					pack:  msg.OriginID<<12 | uint32(msg.FacetCount),
 				})
 			}
 			return true
 		})
 		if filterErr != nil {
+			state.mu.Unlock()
 			return result, filterErr
 		}
 
 		// records the ring dropped take their matches with them (the slice
-		// is sorted, so the front goes in one reslice)
+		// is sorted, so the front goes in one reslice); the views' indexes
+		// stop being valid with it
 		if window.FirstSeq > 0 && len(state.matched) > 0 {
 			keep := sort.Search(len(state.matched), func(i int) bool {
 				return state.matched[i].seq >= window.FirstSeq
@@ -343,6 +356,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			if keep > 0 {
 				n := copy(state.matched, state.matched[keep:])
 				state.matched = state.matched[:n]
+				state.pruned++
 				// the dropped front may have held the range's ends
 				state.minTs, state.maxTs = 0, 0
 				for i, m := range state.matched {
@@ -353,24 +367,64 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 						state.maxTs = m.ts
 					}
 				}
+				for _, v := range state.views {
+					v.counted = 0
+					v.indexes = v.indexes[:0]
+				}
 			}
 		}
 
-		// the cache is bounded by the buffer itself: one entry per record is
-		// the natural ceiling, so a full-buffer question stays warm instead
-		// of being dropped on every tick (which made every chart read cold)
-		if window.Count > 0 && len(state.matched) > int(window.Count) {
-			c.dropHistState(req.CacheKey)
+		// the selection's view: the indexes of the matches that carry it,
+		// absorbed incrementally as the state's matches grow
+		var view *histView
+		if req.FacetMatch != nil {
+			view = state.views[req.FacetKey]
+			if view == nil || view.pruned != state.pruned || view.counted > len(state.matched) {
+				view = &histView{pruned: state.pruned}
+				if state.views == nil {
+					state.views = map[string]*histView{}
+				}
+				if len(state.views) >= histViewsCap {
+					for k := range state.views {
+						delete(state.views, k)
+						break
+					}
+				}
+				state.views[req.FacetKey] = view
+			}
+			for i := view.counted; i < len(state.matched); i++ {
+				m := &state.matched[i]
+				if !c.histMatchMatches(m, req.FacetMatch, epoch) {
+					continue
+				}
+				view.indexes = append(view.indexes, uint32(i))
+				if len(view.indexes) == 1 || m.ts < view.minTs {
+					view.minTs = m.ts
+				}
+				if len(view.indexes) == 1 || m.ts > view.maxTs {
+					view.maxTs = m.ts
+				}
+			}
+			view.counted = len(state.matched)
 		}
 
-		// The axis is the matches' own range: the question's key includes the
-		// window, so every remembered match is inside it and the range the
-		// state keeps is the one to draw.
+		// The axis is the bucketed matches' own range: the state's range for
+		// the whole question, the view's for a selection.
 		first, last = 0, 0
-		found = len(state.matched) > 0
-		if found {
+		found = false
+		matched := 0
+		if view != nil {
+			found = len(view.indexes) > 0
+			if found {
+				first, last = view.minTs, view.maxTs
+			}
+			matched = len(view.indexes)
+		} else if len(state.matched) > 0 {
+			found = true
 			first, last = state.minTs, state.maxTs
-		} else {
+			matched = len(state.matched)
+		}
+		if !found {
 			first, last = req.FromTs, req.ToTs
 			if first == 0 {
 				first = last
@@ -390,9 +444,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		}
 		result.BucketMs = bucketMs
 
-		matched := len(state.matched)
-		for _, m := range state.matched {
-
+		bucketMatch := func(m *histMatch) {
 			index := 0
 			if last > first {
 				index = int((m.ts - first) / bucketMs)
@@ -404,7 +456,6 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				index = buckets - 1
 			}
 			result.Counts[index]++
-
 			if series != nil {
 				addGroupCounts(series, buckets, index, m.group)
 				if m.extra != nil {
@@ -414,10 +465,31 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				}
 			}
 		}
+		if view != nil {
+			for _, idx := range view.indexes {
+				bucketMatch(&state.matched[idx])
+			}
+		} else {
+			for i := range state.matched {
+				bucketMatch(&state.matched[i])
+			}
+		}
 
 		result.Matched = matched
 		result.Scanned = int(state.evaluated)
 		result.Truncated = false
+
+		// the cache is bounded by the buffer itself: one entry per record is
+		// the natural ceiling, so a full-buffer question stays warm instead
+		// of being dropped on every tick (which made every chart read cold)
+		over := window.Count > 0 && len(state.matched) > int(window.Count)
+		state.matchedLen.Store(int64(len(state.matched)))
+		state.mu.Unlock()
+		if over {
+			c.histMu.Lock()
+			c.dropHistState(req.CacheKey)
+			c.histMu.Unlock()
+		}
 
 		return finalizeHistogram(result, series, buckets), nil
 	}
@@ -653,8 +725,12 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 			}
 			// the question includes the window (a zoom is a different set of
 			// matches) and the scan budget
-			req.CacheKey = fmt.Sprintf("%s|%v|%s|%d|%d|%d|%d", query.Get("q"), selection, req.Group, epoch,
+			// The question is the query, the group and the window. The facet
+			// selection is a view of its matches: clicking a facet filters them
+			// rather than rebuilding the state (and walking the buffer).
+			req.CacheKey = fmt.Sprintf("%s|%s|%d|%d|%d|%d", query.Get("q"), req.Group, epoch,
 				req.FromTs, req.ToTs, req.Scan)
+			req.FacetKey = fmt.Sprintf("%v", selection)
 		}
 
 		result, err := clients.Histogram(req)

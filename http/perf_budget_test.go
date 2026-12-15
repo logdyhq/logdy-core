@@ -18,10 +18,11 @@ import (
 
 func TestPerfStructSizes(t *testing.T) {
 	// histMatch is the per-match memory of a full-buffer chart question:
-	// adding a field multiplies across every match (a 56-byte entry was
-	// measured at 17.8 MB per question, 40 bytes at 13.8 MB)
-	if n := unsafe.Sizeof(histMatch{}); n != 40 {
-		t.Fatalf("histMatch is %d bytes, want 40; a full-buffer question keeps one per match", n)
+	// adding a field multiplies across every match. It carries the selection
+	// context (the facet range and origin) so a facet click filters the
+	// remembered matches instead of re-walking the buffer.
+	if n := unsafe.Sizeof(histMatch{}); n != histMatchSize {
+		t.Fatalf("histMatch is %d bytes, want %d; a full-buffer question keeps one per match", n, histMatchSize)
 	}
 	// Row is the buffer's per-record storage: the ring's mapped arena and
 	// every read copy it
@@ -63,6 +64,47 @@ func TestPerfIncrementalHistogramAllocations(t *testing.T) {
 	// thousands at a full buffer)
 	if allocs > 14 {
 		t.Fatalf("the incremental grouped histogram allocated %.0f objects, want <= 14", allocs)
+	}
+}
+
+// The budget formula: the 2x buffer allowance is capped in bytes.
+func TestHistogramBudgetIsCappedInBytes(t *testing.T) {
+	for _, tc := range []struct {
+		buffer int
+		want   int
+	}{
+		{100_000, histEntryCap},                 // the floor: the pair fits under it
+		{357_000, 714_000},                      // the box's buffer: still the pair
+		{1_000_000, (64 << 20) / histMatchSize}, // the 1M limit: the byte cap, not 2M entries
+		{2_000_000, 2_000_000},                  // one full-buffer question always fits
+	} {
+		if got := histBudgetEntries(tc.buffer); got != tc.want {
+			t.Errorf("histBudgetEntries(%d) = %d, want %d", tc.buffer, got, tc.want)
+		}
+	}
+}
+
+// A facet selection is a view of the question's matches: the repeat read
+// allocates only the bucketing result (a re-walk would allocate the matches).
+func TestPerfHistogramSelectionViewAllocations(t *testing.T) {
+	f := facetFixture(t, 2000)
+	warm := HistogramRequest{Buckets: 12, Group: "Level", CacheKey: "budget"}
+	if _, err := f.clients.Histogram(warm); err != nil {
+		t.Fatal(err)
+	}
+	req := warm
+	req.FacetMatch = f.clients.compileFacetMatch(map[string]map[string]bool{"Level": {"error": true}})
+	req.FacetKey = "Level:error"
+	if _, err := f.clients.Histogram(req); err != nil {
+		t.Fatal(err)
+	}
+	allocs := testing.AllocsPerRun(5, func() {
+		if _, err := f.clients.Histogram(req); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if allocs > 8 {
+		t.Fatalf("the repeated selection read allocated %.0f objects, want <= 8", allocs)
 	}
 }
 

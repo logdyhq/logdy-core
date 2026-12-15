@@ -1063,34 +1063,34 @@ func (c *ClientsStruct) originID(origin *MessageOrigin) uint32 {
 	c.origins = append(c.origins, origin)
 	id := uint32(len(c.origins))
 	c.originId[origin] = id
+	// the label cache is filled at the ingest, under the write lock: the read
+	// paths only read it
+	c.originLabels = append(c.originLabels, originLabelOf(origin))
 	return id
 }
 
 // originOf resolves an origin id back to its shared object.
 // originLabelOfRow resolves a buffered row's origin label from its interned
-// origin, caching the label per origin id. Callers hold ringMu.
+// origin. Callers hold ringMu; the label table is only read here (the ingest
+// fills it under its write lock).
 func (c *ClientsStruct) originLabelOfRow(row models.Row) string {
-	if row.OriginID == 0 {
+	return c.originLabelByID(row.OriginID)
+}
+
+// originLabelByID is originLabelOfRow for an origin id; callers hold ringMu.
+func (c *ClientsStruct) originLabelByID(id uint32) string {
+	if id == 0 {
 		return originLabelOf(nil)
 	}
-	idx := int(row.OriginID) - 1
-	if idx >= 0 && idx < len(c.originLabels) {
+	if idx := int(id) - 1; idx >= 0 && idx < len(c.originLabels) {
 		if label := c.originLabels[idx]; label != "" {
 			return label
 		}
 	}
-	label := originLabelOf(c.originOf(row.OriginID))
-	if idx >= len(c.originLabels) {
-		grown := make([]string, idx+1)
-		copy(grown, c.originLabels)
-		c.originLabels = grown
-	}
-	if idx >= 0 {
-		c.originLabels[idx] = label
-	}
-	return label
+	return originLabelOf(c.originOf(id))
 }
 
+// originOf resolves an origin id back to its shared object.
 func (c *ClientsStruct) originOf(id uint32) *MessageOrigin {
 	if id == 0 || int(id) > len(c.origins) {
 		return nil
