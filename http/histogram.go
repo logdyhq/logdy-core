@@ -254,7 +254,17 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		defer c.endScan("histogram")
 
 		var filterErr error
-		c.eachRowChunk(from, hi, func(rows []models.Row) bool {
+		// only the rows after the watermark are walked: the counted ones are
+		// skipped by their sequence, not visited
+		startIdx, ringLen := c.ringIndexAfterSeq(state.scannedUpTo)
+		if startIdx < from {
+			startIdx = from
+		}
+		endIdx := hi
+		if endIdx > ringLen {
+			endIdx = ringLen
+		}
+		c.eachRowChunk(startIdx, endIdx, func(rows []models.Row) bool {
 			for _, msg := range rows {
 				c.tickScan("histogram", true)
 				if msg.Seq <= state.scannedUpTo {
@@ -290,6 +300,12 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 					message := c.rowMessage(msg)
 					groups = groupValues(c.FacetsFor(message), message, req.Group)
 				}
+				if len(state.matched) == 0 || msg.Ts < state.minTs {
+					state.minTs = msg.Ts
+				}
+				if len(state.matched) == 0 || msg.Ts > state.maxTs {
+					state.maxTs = msg.Ts
+				}
 				state.matched = append(state.matched, histMatch{
 					seq:    msg.Seq,
 					ts:     msg.Ts,
@@ -311,6 +327,16 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			if keep > 0 {
 				n := copy(state.matched, state.matched[keep:])
 				state.matched = state.matched[:n]
+				// the dropped front may have held the range's ends
+				state.minTs, state.maxTs = 0, 0
+				for i, m := range state.matched {
+					if i == 0 || m.ts < state.minTs {
+						state.minTs = m.ts
+					}
+					if i == 0 || m.ts > state.maxTs {
+						state.maxTs = m.ts
+					}
+				}
 			}
 		}
 
@@ -321,29 +347,14 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			c.dropHistState(req.CacheKey)
 		}
 
-		// The axis follows the records that actually get bucketed. The cache
-		// remembers matches from earlier scan windows too; bucketing them
-		// against the narrower current window clamped every older match into
-		// the first bar (one 125k-record spike at the left edge).
+		// The axis is the matches' own range: the question's key includes the
+		// window, so every remembered match is inside it and the range the
+		// state keeps is the one to draw.
 		first, last = 0, 0
-		found = false
-		for _, m := range state.matched {
-			if !inWindow(m.ts) {
-				continue
-			}
-			if !found {
-				first, last = m.ts, m.ts
-				found = true
-				continue
-			}
-			if m.ts < first {
-				first = m.ts
-			}
-			if m.ts > last {
-				last = m.ts
-			}
-		}
-		if !found {
+		found = len(state.matched) > 0
+		if found {
+			first, last = state.minTs, state.maxTs
+		} else {
 			first, last = req.FromTs, req.ToTs
 			if first == 0 {
 				first = last
@@ -363,12 +374,8 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 		}
 		result.BucketMs = bucketMs
 
-		matched := 0
+		matched := len(state.matched)
 		for _, m := range state.matched {
-			if !inWindow(m.ts) {
-				continue
-			}
-			matched++
 
 			index := 0
 			if last > first {
@@ -639,7 +646,10 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 			if set := clients.currentSet(); set != nil {
 				epoch = set.Epoch()
 			}
-			req.CacheKey = fmt.Sprintf("%s|%v|%s|%d", query.Get("q"), selection, req.Group, epoch)
+			// the question includes the window (a zoom is a different set of
+			// matches) and the scan budget
+			req.CacheKey = fmt.Sprintf("%s|%v|%s|%d|%d|%d|%d", query.Get("q"), selection, req.Group, epoch,
+				req.FromTs, req.ToTs, req.Scan)
 		}
 
 		result, err := clients.Histogram(req)

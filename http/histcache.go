@@ -24,6 +24,10 @@ type histState struct {
 	// scannedUpTo): a dense slice at ~40B an entry against ~80B+ of map
 	// slot. Pruning drops from the front.
 	matched []histMatch
+	// minTs and maxTs are the matches' timestamp range, kept as the matches
+	// are appended (and recomputed when the front is pruned): the chart's
+	// axis without walking the matches.
+	minTs, maxTs int64
 }
 
 const histStateCap = 4
