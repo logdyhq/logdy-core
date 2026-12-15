@@ -89,8 +89,12 @@ func handleStatus(config *Config, clients *ClientsStruct) func(w http.ResponseWr
 func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter, r *http.Request) {
 
 	wsUpgrader := websocket.Upgrader{
-		ReadBufferSize:  1024,
-		WriteBufferSize: 1024,
+		// permessage-deflate (RFC 7692) when the client asks for it: the row
+		// consumers' JSON bulks shrink several-fold; a browser's tiny signal
+		// frames cost a few bytes more, so the negotiation is the client's choice
+		EnableCompression: true,
+		ReadBufferSize:    1024,
+		WriteBufferSize:   1024,
 		CheckOrigin: func(r *http.Request) bool {
 			return true
 		},
