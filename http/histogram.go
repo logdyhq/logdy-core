@@ -298,12 +298,13 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				// groups are only computed when the chart splits by a
 				// facet: ungrouped charts paid two facet-slice copies and a
 				// materialisation per row for nothing
-				var groups []string
+				var groupFirst string
+				var groupExtra []string
 				if req.Group != "" {
-					if g, ok := c.groupValuesOfRow(msg, req.Group, epoch); ok {
-						groups = g
+					if first, extra, ok := c.groupValueOfRow(msg, req.Group, epoch); ok {
+						groupFirst, groupExtra = first, extra
 					} else {
-						groups = c.groupValuesOfMessage(msg, req.Group)
+						groupFirst, groupExtra = c.groupValuesOfMessage(msg, req.Group)
 					}
 				}
 				if len(state.matched) == 0 || msg.Ts < state.minTs {
@@ -315,7 +316,8 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				state.matched = append(state.matched, histMatch{
 					seq:    msg.Seq,
 					ts:     msg.Ts,
-					groups: groups,
+					group:  groupFirst,
+					groups: groupExtra,
 				})
 			}
 			return true
@@ -396,23 +398,9 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			result.Counts[index]++
 
 			if series != nil {
+				addGroupCounts(series, buckets, index, m.group)
 				for _, value := range m.groups {
-					group, ok := series[value]
-					if !ok {
-						if len(series) >= MAX_GROUP_VALUES {
-							value = OTHER_GROUP_VALUE
-							group = series[value]
-							if group == nil {
-								group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
-								series[value] = group
-							}
-						} else {
-							group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
-							series[value] = group
-						}
-					}
-					group.Counts[index]++
-					group.Total++
+					addGroupCounts(series, buckets, index, value)
 				}
 			}
 		}
@@ -477,27 +465,16 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			if req.Group == "" {
 				continue
 			}
-			var values []string
-			if g, ok := c.groupValuesOfRow(msg, req.Group, epoch); ok {
-				values = g
+			var groupFirst string
+			var groupExtra []string
+			if first, extra, ok := c.groupValueOfRow(msg, req.Group, epoch); ok {
+				groupFirst, groupExtra = first, extra
 			} else {
-				values = c.groupValuesOfMessage(msg, req.Group)
+				groupFirst, groupExtra = c.groupValuesOfMessage(msg, req.Group)
 			}
-			for _, value := range values {
-				group, ok := series[value]
-				if !ok {
-					if len(series) >= MAX_GROUP_VALUES {
-						value = OTHER_GROUP_VALUE
-					}
-
-					if group, ok = series[value]; !ok {
-						group = &HistogramGroup{Value: value, Counts: make([]int, buckets)}
-						series[value] = group
-					}
-				}
-
-				group.Counts[index]++
-				group.Total++
+			addGroupCounts(series, buckets, index, groupFirst)
+			for _, value := range groupExtra {
+				addGroupCounts(series, buckets, index, value)
 			}
 		}
 		return true
