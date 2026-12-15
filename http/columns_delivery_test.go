@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func layoutLoader(t *testing.T, tsHandler string) *columns.Loader {
+func layoutLoader(t testing.TB, tsHandler string) *columns.Loader {
 	t.Helper()
 
 	dir := t.TempDir()

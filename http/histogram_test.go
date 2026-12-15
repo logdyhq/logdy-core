@@ -17,7 +17,7 @@ import (
 
 // histogramFixture buffers `records` JSON records whose timestamps are one
 // second apart, so bucket boundaries are predictable.
-func histogramFixture(t *testing.T, records int) *readApiFixture {
+func histogramFixture(t testing.TB, records int) *readApiFixture {
 	t.Helper()
 
 	f := newReadApiFixture(t, 1000, 0)
@@ -44,7 +44,7 @@ func histogramFixture(t *testing.T, records int) *readApiFixture {
 	return f
 }
 
-func (f *readApiFixture) histogram(t *testing.T, query string) (*httptest.ResponseRecorder, HistogramResult) {
+func (f *readApiFixture) histogram(t testing.TB, query string) (*httptest.ResponseRecorder, HistogramResult) {
 	t.Helper()
 
 	values, err := url.ParseQuery(query)

@@ -17,7 +17,7 @@ import (
 // waitForTotal waits until the delivery loop has buffered n messages. Polling
 // Stats is O(1); polling Messages would copy the whole ring on every tick and
 // starve the producer it is waiting for.
-func waitForTotal(t *testing.T, c *ClientsStruct, n uint64) {
+func waitForTotal(t testing.TB, c *ClientsStruct, n uint64) {
 	t.Helper()
 
 	require.Eventually(t, func() bool {

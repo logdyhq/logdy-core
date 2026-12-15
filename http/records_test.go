@@ -26,7 +26,7 @@ type readApiFixture struct {
 	ch      chan Message
 }
 
-func newReadApiFixture(t *testing.T, maxCount int64, maxBytes int64) *readApiFixture {
+func newReadApiFixture(t testing.TB, maxCount int64, maxBytes int64) *readApiFixture {
 	t.Helper()
 
 	t.Setenv("LOGDY_BUFFER_SIZE", "")
@@ -79,7 +79,7 @@ func (f *readApiFixture) ingestText(t *testing.T, n int) {
 	waitForTotal(t, f.clients, uint64(n))
 }
 
-func (f *readApiFixture) records(t *testing.T, query string) (*httptest.ResponseRecorder, recordsResponse) {
+func (f *readApiFixture) records(t testing.TB, query string) (*httptest.ResponseRecorder, recordsResponse) {
 	t.Helper()
 
 	// Parse and re-encode so tests can write readable queries (with quotes and
@@ -582,7 +582,7 @@ func TestRecordsPageForwardWithAfterSeq(t *testing.T) {
 
 // facetsOf reads the dedicated endpoint, which describes the buffer rather than
 // the page a client happens to be paging through.
-func (f *readApiFixture) facetsOf(t *testing.T, params url.Values) (*httptest.ResponseRecorder, facetsResponse) {
+func (f *readApiFixture) facetsOf(t testing.TB, params url.Values) (*httptest.ResponseRecorder, facetsResponse) {
 	t.Helper()
 
 	recorder := httptest.NewRecorder()

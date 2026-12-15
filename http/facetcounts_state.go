@@ -222,10 +222,3 @@ func (c *ClientsStruct) ringIndexAfterSeq(seq uint64) (start, end int) {
 	}
 	return lo, end
 }
-
-// sliceOnce takes one chunk of the ring for a counting pass.
-func (c *ClientsStruct) sliceOnce(start, end int) []models.Row {
-	c.ringMu.RLock()
-	defer c.ringMu.RUnlock()
-	return c.ring.Slice(start, end)
-}

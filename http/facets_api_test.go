@@ -17,7 +17,15 @@ import (
 
 // facetFixture is a read API fixture whose layout declares two faceted columns,
 // so messages are indexed with facets as they enter the buffer.
-func facetFixture(t *testing.T, records int) *readApiFixture {
+func facetFixture(t testing.TB, records int) *readApiFixture {
+	t.Helper()
+
+	return facetFixtureCapped(t, records, 1000)
+}
+
+// facetFixtureCapped is facetFixture with an explicit buffer cap: a benchmark
+// that wants the whole fixture retained needs a ring larger than the records.
+func facetFixtureCapped(t testing.TB, records int, maxCount int64) *readApiFixture {
 	t.Helper()
 
 	dir := t.TempDir()
@@ -41,7 +49,7 @@ func facetFixture(t *testing.T, records int) *readApiFixture {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, body, 0o644))
 
-	f := newReadApiFixture(t, 1000, 0)
+	f := newReadApiFixture(t, maxCount, 0)
 	f.cols = columns.NewLoader(path)
 	f.clients.SetColumnsLoader(f.cols)
 
@@ -308,7 +316,7 @@ func TestFacetSelectionNeedsNoBody(t *testing.T) {
 
 // originFacetFixture builds a buffer whose records carry origins (two files
 // of one source) and a level facet, with the origins alternating.
-func originFacetFixture(t *testing.T, n int) *readApiFixture {
+func originFacetFixture(t testing.TB, n int) *readApiFixture {
 	t.Helper()
 
 	f := facetFixture(t, 0)

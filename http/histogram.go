@@ -277,8 +277,11 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				state.evaluated++
 
 				ok := true
-				if req.FacetMatch != nil && !c.rowMatchesFacets(msg, req.FacetMatch, epoch) {
-					ok = false
+				if req.FacetMatch != nil {
+					// the selection is checked against the facet arena
+					c.ringMu.RLock()
+					ok = c.rowMatchesFacets(msg, req.FacetMatch, epoch)
+					c.ringMu.RUnlock()
 				}
 				if ok && req.Filter != nil {
 					var err error
@@ -297,8 +300,11 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				// materialisation per row for nothing
 				var groups []string
 				if req.Group != "" {
-					message := c.rowMessage(msg)
-					groups = groupValues(c.FacetsFor(message), message, req.Group)
+					if g, ok := c.groupValuesOfRow(msg, req.Group, epoch); ok {
+						groups = g
+					} else {
+						groups = c.groupValuesOfMessage(msg, req.Group)
+					}
 				}
 				if len(state.matched) == 0 || msg.Ts < state.minTs {
 					state.minTs = msg.Ts
@@ -429,8 +435,13 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 
-			if req.FacetMatch != nil && !c.rowMatchesFacets(msg, req.FacetMatch, epoch) {
-				continue
+			if req.FacetMatch != nil {
+				c.ringMu.RLock()
+				matched := c.rowMatchesFacets(msg, req.FacetMatch, epoch)
+				c.ringMu.RUnlock()
+				if !matched {
+					continue
+				}
 			}
 			if req.Filter != nil {
 				ok, err := req.Filter(c.materialize(c.rowMessage(msg)))
@@ -466,8 +477,13 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 			if req.Group == "" {
 				continue
 			}
-			message := c.rowMessage(msg)
-			for _, value := range groupValues(c.FacetsFor(message), message, req.Group) {
+			var values []string
+			if g, ok := c.groupValuesOfRow(msg, req.Group, epoch); ok {
+				values = g
+			} else {
+				values = c.groupValuesOfMessage(msg, req.Group)
+			}
+			for _, value := range values {
 				group, ok := series[value]
 				if !ok {
 					if len(series) >= MAX_GROUP_VALUES {

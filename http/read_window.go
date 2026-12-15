@@ -551,12 +551,17 @@ func (c *ClientsStruct) FacetCounts(req ReadWindowRequest) (ReadWindowResult, er
 					if chunkEnd > end {
 						chunkEnd = end
 					}
-					for _, row := range c.sliceOnce(start, chunkEnd) {
+					// the arena reads (selection, tally) need the ring lock the
+					// full scan holds around its chunks
+					c.ringMu.RLock()
+					rows := c.ring.Slice(start, chunkEnd)
+					for _, row := range rows {
 						c.countFacetRow(row, &req, sel, epoch, &state.acc)
 						if row.Seq > state.watermark {
 							state.watermark = row.Seq
 						}
 					}
+					c.ringMu.RUnlock()
 					start = chunkEnd
 				}
 				res := ReadWindowResult{Window: window}

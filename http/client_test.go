@@ -18,7 +18,7 @@ import (
 // setBulkWindow pins the flush window for the duration of a test. The window is
 // a package level variable, so leaking a value into the next test (which used
 // to happen on failure) is what made several of these tests order dependent.
-func setBulkWindow(t *testing.T, ms int64) {
+func setBulkWindow(t testing.TB, ms int64) {
 	t.Helper()
 
 	previous := BULK_WINDOW_MS
@@ -29,7 +29,7 @@ func setBulkWindow(t *testing.T, ms int64) {
 // waitForBuffered polls until the ring holds the expected message ids. Sends to
 // the input channel only guarantee that ClientsStruct received the value, not
 // that it was pushed into the ring yet, so tests must not sleep a fixed amount.
-func waitForBuffered(t *testing.T, c *ClientsStruct, count int, lastID string) []Message {
+func waitForBuffered(t testing.TB, c *ClientsStruct, count int, lastID string) []Message {
 	t.Helper()
 
 	var msgs []Message
