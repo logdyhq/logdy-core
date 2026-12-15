@@ -197,7 +197,9 @@ const connectToWs = () => {
   let wsProto = window.location.protocol === 'https:' ? 'wss' : 'ws'
   const endpoint = wsProto + '://' + window.location.host + window.location.pathname + 'ws'
   console.log("Connecting to WS", endpoint)
-  const socket = new WebSocket(endpoint + '?password=' + store.getPassword());
+  // The signal handshake: the socket only says that records arrived (a few
+  // bytes per window); the rows are read over HTTP by the same query.
+  const socket = new WebSocket(endpoint + '?password=' + store.getPassword() + '&signal=1');
   store.status = 'not connected'
   var wasOpened = false
 
@@ -229,6 +231,7 @@ const connectToWs = () => {
       case "client_joined":
         client.setAuthToken(m.client_id);
         break
+      case "new_data":
       case "log_bulk":
         // The UI keeps no rows of its own: new records are re-read through the
         // same query, so they obey the active filter and facet selection.

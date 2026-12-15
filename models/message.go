@@ -15,6 +15,7 @@ const MessageTypeLogBulk string = "log_bulk"
 const MessageTypeLogSingle string = "log_single"
 const MessageTypeClientJoined string = "client_joined"
 const MessageTypeClientMsgStatus string = "client_msg_status"
+const MessageTypeNewData string = "new_data"
 
 type MessageOrigin struct {
 	Port      string `json:"port"`
@@ -96,6 +97,15 @@ type ClientMsgStatus struct {
 	BaseMessage
 	Client ClientStats `json:"client"`
 	Stats  Stats       `json:"stats"`
+}
+
+// NewDataMessage is the signal client's frame: records arrived, the newest seq
+// and how many the frame stands for. The rows themselves are read over HTTP
+// (the records API), so the socket carries a few bytes instead of the records.
+type NewDataMessage struct {
+	BaseMessage
+	Seq   uint64 `json:"seq"`
+	Count int64  `json:"count"`
 }
 
 type LogdyVersionUpdateResponse struct {

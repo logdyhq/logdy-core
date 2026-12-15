@@ -1223,7 +1223,17 @@ export const useMainStore = defineStore("main", () => {
             // source loading says 'Loading sources…' in the sidebar
             if (dataSource.value) {
                 void dataSource.value.fetchScanStatus()
-                    .then(ops => { opProgress.value = ops })
+                    .then(ops => {
+                        const wasLoading = opProgress.value.sources?.running
+                        opProgress.value = ops
+                        // the load just finished: the row window and the chart
+                        // may have stopped updating while it ran (the re-reads
+                        // are throttled harder during a backfill), so refresh
+                        // now that the buffer is settled
+                        if (wasLoading && !ops.sources?.running) {
+                            markNewData()
+                        }
+                    })
                     .catch(() => { /* best effort */ })
             }
         }, 3000)
@@ -1350,7 +1360,7 @@ export const useMainStore = defineStore("main", () => {
 
             void loadPage("replace")
             void loadFacets()
-        }, 500)
+        }, opProgress.value.sources?.running ? 2000 : 500)
     }
 
     return {

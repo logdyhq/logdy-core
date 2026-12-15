@@ -42,6 +42,12 @@ const ORIGIN_OVERHEAD_BYTES int64 = 64
 // DEFAULT_BUFFER_BYTES is the default budget for the message buffer.
 const DEFAULT_BUFFER_BYTES int64 = 32 << 20
 
+// CLIENT_BATCH_QUEUE bounds how many flushed batches one follower may have
+// waiting for its writer: a handful, not the thousands a stalled socket used
+// to allow. A follower that falls behind loses the live rows and catches up
+// over HTTP (its cursor is the seq), never stalling the ingest.
+const CLIENT_BATCH_QUEUE = 8
+
 type CursorStatus string
 
 const CURSOR_STOPPED CursorStatus = "stopped"
@@ -57,28 +63,52 @@ type Client struct {
 	// level BULK_WINDOW_MS on every tick raced with configuration changes.
 	flushWindow time.Duration
 
-	// cursorStatus and buffer are guarded by bufferOpMu.
-	cursorStatus CursorStatus
+	// following says whether the delivery hands this client messages; buffer
+	// is guarded by bufferOpMu. The flag is atomic: the funnel reads it per
+	// record (a signal client stores no rows), the status handlers read it
+	// while the delivery runs.
+	following atomic.Bool
 	// cursorSeq is the seq of the last message handed to this client. It is
 	// atomic because status reads happen from HTTP handlers while the delivery
 	// loop is running.
 	cursorSeq atomic.Uint64
 	closeOnce sync.Once
+
+	// A signal client (the Web UI): the socket only says that records
+	// arrived. No rows are buffered or rendered for it; the flush sends one
+	// NewDataMessage carrying the newest seq and how many records it covers.
+	signal       bool
+	signalCh     chan models.NewDataMessage
+	pendingSeq   atomic.Uint64
+	pendingCount atomic.Int64
+	// droppedRows counts the batches a lagging follower lost: its HTTP cursor
+	// catches up where the live stream skipped.
+	droppedRows atomic.Int64
+}
+
+// setCursor marks the client following or stopped.
+func (c *Client) setCursor(s CursorStatus) { c.following.Store(s == CURSOR_FOLLOWING) }
+
+// cursor is the client's delivery state.
+func (c *Client) cursor() CursorStatus {
+	if c.following.Load() {
+		return CURSOR_FOLLOWING
+	}
+	return CURSOR_STOPPED
 }
 
 func (c *Client) handleMessage(m Message, force bool) {
-	if !force && c.cursorStatus == CURSOR_STOPPED {
+	if !force && !c.following.Load() {
 		utils.Logger.Debug("Client: Status stopped discarding message")
 		return
 	}
 	c.buffer = append(c.buffer, m)
 }
 
+// flushBuffer hands the buffered rows to the writer without blocking: the
+// queue is a handful of batches, so a follower whose socket stalled loses the
+// live rows instead of holding the ingest (its HTTP cursor catches up).
 func (c *Client) flushBuffer() {
-	if len(c.buffer) == 0 {
-		return
-	}
-
 	for i := 0; i < len(c.buffer); i += FLUSH_BUFFER_SIZE {
 		end := i + FLUSH_BUFFER_SIZE
 		if end > len(c.buffer) {
@@ -86,7 +116,42 @@ func (c *Client) flushBuffer() {
 		}
 
 		batch := c.buffer[i:end]
-		c.ch <- batch
+		select {
+		case c.ch <- batch:
+		default:
+			c.droppedRows.Add(int64(len(batch)))
+		}
+	}
+}
+
+// noteSignal records one record for a signal client: nothing is stored, the
+// next flush says that (and how much) arrived.
+func (c *Client) noteSignal(m Message) {
+	if !c.following.Load() {
+		return
+	}
+	c.pendingSeq.Store(m.Seq)
+	c.pendingCount.Add(1)
+}
+
+// flushSignal sends one NewDataMessage when records arrived since the last
+// one. A signal already waiting in the channel stands for them as well: the
+// counts stay pending and the next flush sends the newest state (the signal
+// frames coalesce, the rows never travel).
+func (c *Client) flushSignal() {
+	count := c.pendingCount.Load()
+	if count <= 0 || c.signalCh == nil {
+		return
+	}
+	frame := models.NewDataMessage{
+		BaseMessage: models.BaseMessage{MessageType: models.MessageTypeNewData},
+		Seq:         c.pendingSeq.Load(),
+		Count:       count,
+	}
+	select {
+	case c.signalCh <- frame:
+		c.pendingCount.Add(-count)
+	default:
 	}
 }
 
@@ -131,7 +196,14 @@ func (c *Client) startBufferFlushLoop() {
 			defer close(c.ch)
 			return
 		default:
+			if c.signal {
+				c.flushSignal()
+				continue
+			}
 
+			// Take the pending rows out under the lock and flush them after
+			// it is released: the ingest only appends, it never waits for a
+			// slow socket's writer.
 			c.bufferOpMu.Lock()
 			if len(c.buffer) == 0 {
 				c.bufferOpMu.Unlock()
@@ -143,21 +215,38 @@ func (c *Client) startBufferFlushLoop() {
 				c.cursorSeq.Store(last)
 			}
 
-			c.flushBuffer()
-			c.clearBuffer()
+			pending := c.buffer
+			c.buffer = nil
 			c.bufferOpMu.Unlock()
+
+			c.flushRows(pending)
+		}
+	}
+}
+
+// flushRows hands one swapped-out buffer to the writer in batches.
+func (c *Client) flushRows(rows []Message) {
+	for i := 0; i < len(rows); i += FLUSH_BUFFER_SIZE {
+		end := i + FLUSH_BUFFER_SIZE
+		if end > len(rows) {
+			end = len(rows)
+		}
+		batch := rows[i:end]
+		select {
+		case c.ch <- batch:
+		default:
+			c.droppedRows.Add(int64(len(batch)))
 		}
 	}
 }
 
 func NewClient() *Client {
 	c := &Client{
-		bufferOpMu:   sync.Mutex{},
-		done:         make(chan struct{}),
-		ch:           make(chan []Message, BULK_WINDOW_MS*25),
-		cursorStatus: CURSOR_STOPPED,
-		flushWindow:  time.Duration(BULK_WINDOW_MS) * time.Millisecond,
-		id:           utils.RandStringRunes(6),
+		bufferOpMu:  sync.Mutex{},
+		done:        make(chan struct{}),
+		ch:          make(chan []Message, CLIENT_BATCH_QUEUE),
+		flushWindow: time.Duration(BULK_WINDOW_MS) * time.Millisecond,
+		id:          utils.RandStringRunes(6),
 	}
 
 	go c.startBufferFlushLoop()
@@ -1159,7 +1248,7 @@ func (c *ClientsStruct) ResumeFollowing(clientId string, sinceCursor bool) {
 	}
 
 	cl.flushBuffer()
-	cl.cursorStatus = CURSOR_FOLLOWING
+	cl.setCursor(CURSOR_FOLLOWING)
 }
 
 func (c *ClientsStruct) PauseFollowing(clientId string) {
@@ -1169,7 +1258,7 @@ func (c *ClientsStruct) PauseFollowing(clientId string) {
 	}
 
 	cl.bufferOpMu.Lock()
-	cl.cursorStatus = CURSOR_STOPPED
+	cl.setCursor(CURSOR_STOPPED)
 	cl.bufferOpMu.Unlock()
 
 	cl.waitForBufferDrain()
@@ -1343,7 +1432,17 @@ func (c *ClientsStruct) Start() {
 		c.statsMu.Unlock()
 
 		targets := c.deliveryTargets()
-		if len(targets) > 0 {
+		// Only a row consumer needs the assembled message: the signal clients
+		// (the Web UI) re-read over HTTP, so the ingest skips the pinned-body
+		// materialize, the column rendering and the id formatting for them.
+		rows := false
+		for _, cl := range targets {
+			if !cl.signal {
+				rows = true
+				break
+			}
+		}
+		if rows {
 			// the live wire carries the id as a string: the ingest no longer
 			// formats it, the buffer keeps the int64
 			if msg.Id == "" && msg.IdMicros != 0 {
@@ -1360,16 +1459,33 @@ func (c *ClientsStruct) Start() {
 			msg = c.withColumns(msg)
 		}
 
-		for _, ch := range targets {
-			ch.bufferOpMu.Lock()
-			ch.handleMessage(msg, false)
-			ch.bufferOpMu.Unlock()
+		for _, cl := range targets {
+			if cl.signal {
+				cl.noteSignal(msg)
+				continue
+			}
+			cl.bufferOpMu.Lock()
+			cl.handleMessage(msg, false)
+			cl.bufferOpMu.Unlock()
 		}
 	}
 }
 
 func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
+	return c.JoinWith(tailLen, shouldFollow, false)
+}
+
+// JoinWith connects a client. A signal client (the Web UI) follows but stores
+// no rows: the flush sends one NewDataMessage per window and the rows are
+// read over HTTP. tailLen is ignored for it (the UI loads its own page).
+func (c *ClientsStruct) JoinWith(tailLen int, shouldFollow, signal bool) *Client {
 	cl := NewClient()
+	if signal {
+		cl.signal = true
+		cl.signalCh = make(chan models.NewDataMessage, 1)
+		shouldFollow = true
+		tailLen = 0
+	}
 
 	c.mu.Lock()
 	c.clients[cl.id] = cl
@@ -1397,7 +1513,7 @@ func (c *ClientsStruct) Join(tailLen int, shouldFollow bool) *Client {
 		cl.handleMessage(c.withColumns(msg), true)
 	}
 	if shouldFollow {
-		cl.cursorStatus = CURSOR_FOLLOWING
+		cl.setCursor(CURSOR_FOLLOWING)
 	}
 	cl.bufferOpMu.Unlock()
 

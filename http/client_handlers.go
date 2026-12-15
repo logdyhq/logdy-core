@@ -118,7 +118,17 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 
 		utils.Logger.Info("New Web UI client connected")
 
-		ch := clients.Join(100, r.URL.Query().Get("should_follow") == "true")
+		// The signal handshake: the socket only says that records arrived.
+		// The Web UI reads the rows over HTTP; external consumers keep the
+		// rows with should_follow=true.
+		query := r.URL.Query()
+		signal := query.Get("signal") == "1"
+		var ch *Client
+		if signal {
+			ch = clients.JoinWith(0, true, true)
+		} else {
+			ch = clients.Join(100, query.Get("should_follow") == "true")
+		}
 		clientId := ch.id
 
 		bts, err := json.Marshal(models.ClientJoined{
@@ -159,7 +169,7 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 		go func(clientId string) {
 			for {
 				time.Sleep(1 * time.Second)
-				if ch.cursorStatus == CURSOR_STOPPED {
+				if ch.cursor() == CURSOR_STOPPED {
 					bts, err = json.Marshal(models.ClientMsgStatus{
 						BaseMessage: models.BaseMessage{
 							MessageType: models.MessageTypeClientMsgStatus,
@@ -188,7 +198,26 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 		}(clientId)
 
 		for {
-			msgs := <-ch.ch
+			var msgs []models.Message
+			select {
+			case msgs = <-ch.ch:
+			case frame := <-ch.signalCh:
+				bts, err := json.Marshal(frame)
+				if err != nil {
+					fmt.Println("Error while serializing message", err)
+					continue
+				}
+				mtx.Lock()
+				err = conn.WriteMessage(1, bts)
+				mtx.Unlock()
+				if err != nil {
+					utils.Logger.Error("Err", err)
+					clients.Close(clientId)
+					utils.Logger.WithField("client_id", clientId).Info("Closed client")
+					break
+				}
+				continue
+			}
 			bulk := models.MessageBulk{
 				BaseMessage: models.BaseMessage{
 					MessageType: models.MessageTypeLogBulk,

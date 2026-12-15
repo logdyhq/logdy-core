@@ -381,10 +381,10 @@ func TestClientLoad(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// Test Load without concurrent producers or the background buffer flush loop.
 			client := &Client{
-				id:           "test-client",
-				ch:           make(chan []Message, 1),
-				cursorStatus: CURSOR_FOLLOWING,
+				id: "test-client",
+				ch: make(chan []Message, 1),
 			}
+			client.setCursor(CURSOR_FOLLOWING)
 			c := &ClientsStruct{
 				clients: map[string]*Client{client.id: client},
 				ring:    ring.NewBuffer[Row](1000, 0, nil),
@@ -402,7 +402,7 @@ func TestClientLoad(t *testing.T) {
 			}
 			assert.Equal(t, tc.firstID, messages[0].Id)
 			assert.Equal(t, tc.lastID, messages[24].Id)
-			assert.Equal(t, CURSOR_STOPPED, client.cursorStatus)
+			assert.Equal(t, CURSOR_STOPPED, client.cursor())
 		})
 	}
 }
