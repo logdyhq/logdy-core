@@ -99,6 +99,12 @@ type Set struct {
 	facetOut       []models.Facet
 	facetIntern    map[string]string
 	unescapeBuf    []byte
+	// evalFast is the same idea for the read-side rendering (Evaluate): every
+	// column declarative, read from the record's bytes in one pass.
+	evalFastCols  []evalFastCol
+	evalFastPaths [][]string
+	evalFastOK    bool
+	evalVals      []facetFastVal
 }
 
 var setEpoch atomic.Uint64
@@ -221,6 +227,7 @@ func Compile(layoutJSON []byte) (*Set, error) {
 	}
 
 	facetFastOK := true
+	evalFastOK := true
 
 	for _, col := range parsed.Columns {
 		id := col.ID
@@ -239,6 +246,9 @@ func Compile(layoutJSON []byte) (*Set, error) {
 				if !set.addFacetFast(col.Name, extract) {
 					facetFastOK = false
 				}
+			}
+			if !set.addEvalFast(id, col.Name, col.Faceted, extract) {
+				evalFastOK = false
 			}
 			set.columns = append(set.columns, Column{ID: id, Name: col.Name})
 			if col.Type == "timestamp" && set.tsExtract == nil {
@@ -271,6 +281,7 @@ func Compile(layoutJSON []byte) (*Set, error) {
 			set.facetJS++
 			facetFastOK = false
 		}
+		evalFastOK = false
 
 		set.hasJS = true
 		set.columns = append(set.columns, Column{ID: id, Name: col.Name})
@@ -285,6 +296,10 @@ func Compile(layoutJSON []byte) (*Set, error) {
 	if set.facetFastOK {
 		set.facetVals = make([]facetFastVal, len(set.facetFastPaths))
 		set.facetOut = make([]models.Facet, 0, len(set.facetFast))
+	}
+	set.evalFastOK = evalFastOK && len(set.evalFastCols) > 0
+	if set.evalFastOK {
+		set.evalVals = make([]facetFastVal, len(set.evalFastPaths))
 	}
 
 	for _, mw := range parsed.Settings.Middlewares {
@@ -657,7 +672,7 @@ func (s *Set) EvaluateMany(msgs []models.Message) ([]map[string]Cell, error) {
 
 	out := make([]map[string]Cell, len(msgs))
 	for i, msg := range msgs {
-		cells, err := s.evaluateLocked(msg)
+		cells, err := s.evaluateOneLocked(msg)
 		if err != nil {
 			return nil, err
 		}
@@ -676,6 +691,21 @@ func (s *Set) Evaluate(msg models.Message) (map[string]Cell, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.evaluateOneLocked(msg)
+}
+
+// evaluateOneLocked is evaluateLocked with the byte path: a declarative set
+// reads its columns from the record's JSON bytes in one pass, the decoded
+// path stays for layouts with JavaScript and for value shapes the byte pass
+// cannot render exactly.
+func (s *Set) evaluateOneLocked(msg models.Message) (map[string]Cell, error) {
+	if s.evalFastOK {
+		if data := facetData(msg); data != nil {
+			if cells, ok := s.evalFastLocked(data); ok {
+				return cells, nil
+			}
+		}
+	}
 	return s.evaluateLocked(msg)
 }
 

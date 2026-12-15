@@ -69,6 +69,11 @@ func declarativeFacetCases() []facetCase {
 			want: []models.Facet{{Name: "Level", Value: "true"}, {Name: "Msg", Value: "x"}},
 		},
 		{
+			name: "a number past the float64 round trip", layout: two,
+			line: `{"level":10000000000000001,"msg":"x"}`,
+			want: []models.Facet{{Name: "Level", Value: "10000000000000000"}, {Name: "Msg", Value: "x"}},
+		},
+		{
 			name: "a number column", layout: `{"name":"t","columns":[
 				{"id":"d","name":"Duration","from":"duration","type":"number","faceted":true}]}`,
 			line: `{"duration":12}`,

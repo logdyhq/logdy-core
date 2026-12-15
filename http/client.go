@@ -1358,6 +1358,10 @@ func (c *ClientsStruct) Start() {
 		// derived from the content when needed), shared label strings, and —
 		// with a content store — the body itself on disk. The buffer keeps a
 		// lean row; readers materialise the body at their boundary.
+		// The live delivery of this very record still has the body here: it is
+		// kept aside so a row consumer does not re-read the pinned file for a
+		// line the ingest just had in hand.
+		liveContent := msg.Content
 		msg.Dedup()
 		msg.Origin = shareOrigin(msg.Origin)
 		if c.content != nil {
@@ -1445,6 +1449,11 @@ func (c *ClientsStruct) Start() {
 			}
 		}
 		if rows {
+			// the body the ingest had (it was blanked for the lean row): no
+			// pinned-file read and no string copy for the live delivery
+			if msg.Content == "" && liveContent != "" {
+				msg.Content = liveContent
+			}
 			// the live wire carries the id as a string: the ingest no longer
 			// formats it, the buffer keeps the int64
 			if msg.Id == "" && msg.IdMicros != 0 {

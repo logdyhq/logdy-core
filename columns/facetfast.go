@@ -238,12 +238,15 @@ func (s *Set) renderFacetFast(col *facetFastCol, v facetFastVal) (string, bool) 
 // canonicalNumber reports whether the JSON number literal is already the
 // shortest decimal form the decoded path prints (strconv's 'f' with -1):
 // "12", "-0.5" are; "1.50", "1e3", "01" are not and get parsed and reprinted.
-// The literal is returned as the bytes it already is.
+// The literal is returned as the bytes it already is. More than 15 significant
+// digits do not survive the float64 round trip the decoded path formats from
+// (10000000000000001 prints as 10000000000000000), so those are reprinted.
 func canonicalNumber(b []byte) ([]byte, bool) {
 	i := 0
 	if i < len(b) && b[i] == '-' {
 		i++
 	}
+	numStart := i
 	if i >= len(b) {
 		return nil, false
 	}
@@ -256,12 +259,14 @@ func canonicalNumber(b []byte) ([]byte, bool) {
 	} else {
 		return nil, false
 	}
+	intDigits := i - numStart
 	if i == len(b) {
-		return b, true
+		return b, intDigits <= 15
 	}
 	if b[i] != '.' {
 		return nil, false
 	}
+	fracStart := i + 1
 	i++
 	runs := 0
 	for i < len(b) && b[i] >= '0' && b[i] <= '9' {
@@ -271,7 +276,16 @@ func canonicalNumber(b []byte) ([]byte, bool) {
 	if i != len(b) || runs == 0 || b[len(b)-1] == '0' {
 		return nil, false
 	}
-	return b, true
+	sig := intDigits
+	if intDigits == 1 && b[numStart] == '0' {
+		sig = 0
+	}
+	fs := fracStart
+	for fs < len(b) && b[fs] == '0' {
+		fs++
+	}
+	sig += len(b) - fs
+	return b, sig <= 15
 }
 
 // unescapeIfNeeded resolves the JSON escapes of a string value. The common

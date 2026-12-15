@@ -74,7 +74,11 @@ func TestRowClientStillGetsTheRows(t *testing.T) {
 	var joined models.ClientJoined
 	require.NoError(t, json.Unmarshal(payload, &joined))
 
-	f.ingest("row consumer line")
+	// a JSON line whose payload is the content: the wire carries the payload
+	// once (the equal json_content is dropped by Dedup, the content stays)
+	jsonLine := `{"level":"info","msg":"hello"}`
+	f.ch <- models.Message{Content: jsonLine, JsonContent: []byte(jsonLine), IsJson: true, Mtype: models.MessageTypeStdout, Ts: 1700000000000}
+	waitForTotal(t, f.clients, 1)
 
 	_, payload, err = conn.ReadMessage()
 	require.NoError(t, err)
@@ -82,7 +86,9 @@ func TestRowClientStillGetsTheRows(t *testing.T) {
 	require.NoError(t, json.Unmarshal(payload, &bulk))
 	assert.Equal(t, models.MessageTypeLogBulk, bulk.MessageType)
 	require.Len(t, bulk.Messages, 1)
-	assert.Equal(t, "row consumer line", bulk.Messages[0].Content)
+	assert.Equal(t, jsonLine, bulk.Messages[0].Content)
+	assert.Equal(t, "null", string(bulk.Messages[0].JsonContent), "the payload is not sent twice: the wire carries json_content null")
+	assert.NotContains(t, string(payload), "json_content\":{\"level\"")
 }
 
 // Signals coalesce: a flush that finds a frame already waiting leaves the
