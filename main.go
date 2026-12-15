@@ -240,6 +240,8 @@ func init() {
 	rootCmd.PersistentFlags().StringP("source-max-lines", "", "0", "Optional cap on how many lines a single source keeps in the buffer (0 = unlimited) (env: LOGDY_SOURCE_MAX_LINES)")
 	rootCmd.PersistentFlags().StringP("content-dir", "", "logdy-content", "Directory for the on-disk content store: record bodies live here and the buffer keeps lean rows (env: LOGDY_CONTENT_DIR)")
 	rootCmd.PersistentFlags().StringP("source-max-age", "", "0", "Optional age limit for loading a source's lines, e.g. 30d or 720h (0 = unlimited) (env: LOGDY_SOURCE_MAX_AGE)")
+	rootCmd.PersistentFlags().BoolP("source-reaper", "", true, "Clear the message buffer after a period without any data read; attached sources keep following (default on)")
+	rootCmd.PersistentFlags().StringP("source-reaper-idle", "", "10m", "How long the buffer waits without a data read before the reaper clears it (env: LOGDY_SOURCE_REAPER_IDLE)")
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "Verbose logs")
 	rootCmd.PersistentFlags().BoolP("disable-ansi-code-stripping", "", false, "Use this flag to disable Logdy from stripping ANSI sequence codes")
 	rootCmd.PersistentFlags().BoolP("append-to-file-raw", "", false, "When 'append-to-file' is set, raw lines without metadata will be saved to a file")

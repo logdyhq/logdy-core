@@ -261,6 +261,11 @@ type ClientsStruct struct {
 	// attached.
 	columnsLoader atomic.Pointer[columns.Loader]
 	stats         Stats
+
+	// the reaper: reaperIdle is 0 when off; lastQuery is the last data read
+	// (or source attach), in unix nanoseconds.
+	reaperIdle atomic.Int64
+	lastQuery  atomic.Int64
 }
 
 // NewClients starts a client registry whose buffer is bounded by item count
@@ -1452,6 +1457,12 @@ func InitializeClients(config Config) *ClientsStruct {
 	}
 	Clients = NewClientsWithLimits(mainChan, config.MaxMessageCount, maxBytes, sourceShare,
 		config.MaxSourceAge, config.MaxSourceLines)
+	// the reaper: on by default; a source backfill is activity, not idle time
+	var loading func() bool
+	if config.Sources != nil {
+		loading = func() bool { return config.Sources.LoadProgress().Loading }
+	}
+	Clients.SetReaper(config.Reaper, config.ReaperIdle, loading)
 
 	loader := columns.NewLoader(config.ConfigFilePath)
 	loader.SetFallback(config.DefaultLayout)

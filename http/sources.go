@@ -94,6 +94,9 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		if !uiPasswordAllowed(r, w, uiPass) {
 			return
 		}
+		if Clients != nil {
+			Clients.NoteQuery()
+		}
 		if src == nil {
 			jsonError(w, http.StatusServiceUnavailable, sourcesDisabledMessage)
 			return
@@ -259,6 +262,9 @@ func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWrite
 // handleSourcesDetach answers POST api/sources/detach.
 func handleSourcesDetach(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if Clients != nil {
+			Clients.NoteQuery()
+		}
 		if !uiPasswordAllowed(r, w, uiPass) {
 			return
 		}

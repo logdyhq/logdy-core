@@ -291,6 +291,7 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
 			return
 		}
+		clients.NoteQuery()
 
 		query := r.URL.Query()
 
@@ -369,6 +370,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
 			return
 		}
+		clients.NoteQuery()
 
 		query := r.URL.Query()
 

@@ -168,6 +168,22 @@ func getSourceMaxAgeCfgVal(cmd *cobra.Command, env string) time.Duration {
 	return http.DEFAULT_SOURCE_MAX_AGE
 }
 
+// getReaperIdleCfgVal reads --source-reaper-idle (env
+// LOGDY_SOURCE_REAPER_IDLE): how long the buffer waits without a data read
+// before the reaper clears it. Anything unparseable keeps the default.
+func getReaperIdleCfgVal(cmd *cobra.Command, env string) time.Duration {
+	raw := getStringCfgVal("source-reaper-idle", env, cmd)
+	if raw == "" {
+		return http.DEFAULT_REAPER_IDLE
+	}
+	if d, ok := parseAgeDuration(raw); ok {
+		return d
+	}
+	utils.Logger.WithFields(logrus.Fields{"value": raw}).
+		Warn("Invalid source-reaper-idle, using the default")
+	return http.DEFAULT_REAPER_IDLE
+}
+
 // parseAgeDuration parses "30d", "12h", "45m" or a plain Go duration;
 // "0" means no limit.
 func parseAgeDuration(raw string) (time.Duration, bool) {
@@ -222,6 +238,8 @@ func parseConfig(cmd *cobra.Command) {
 	config.MaxSourceShare = getSourceShareCfgVal(cmd, prefix+"MAX_SOURCE_SHARE")
 	config.MaxSourceLines = getSourceMaxLinesCfgVal(cmd, prefix+"SOURCE_MAX_LINES")
 	config.MaxSourceAge = getSourceMaxAgeCfgVal(cmd, prefix+"SOURCE_MAX_AGE")
+	config.Reaper = getBoolCfgVal("source-reaper", cmd)
+	config.ReaperIdle = getReaperIdleCfgVal(cmd, prefix+"SOURCE_REAPER_IDLE")
 	config.ContentDir = getStringCfgVal("content-dir", prefix+"CONTENT_DIR", cmd)
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)

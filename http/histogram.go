@@ -561,6 +561,7 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 			httpError("This endpoint accepts only GET method", w, http.StatusMethodNotAllowed)
 			return
 		}
+		clients.NoteQuery()
 
 		query := r.URL.Query()
 

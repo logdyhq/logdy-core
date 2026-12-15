@@ -116,7 +116,14 @@ loads whole. What does bound the buffer is its own size (`--max-message-count`,
 `--buffer-size`) plus `--max-source-share` (default 0.5): when the buffer is
 full, the fullest source rotates its own oldest records instead of everyone
 else's. For very chatty setups, `--source-max-lines` and `--source-max-age`
-are available as opt-in caps (both 0 = unlimited). Records whose timestamp is
+are available as opt-in caps (both 0 = unlimited). An unattended instance
+does not hold its window forever: the **reaper** (on by default) clears the
+buffer after 10 minutes without a data read — records, facets, faceted
+counts — while the attached sources keep following, so what arrives next
+fills the buffer again. Reads of the records/facets/histogram/signatures
+restart the countdown and attaching a source counts as use; a source backfill
+in progress is never cleared under. `--source-reaper=false` turns it off,
+`--source-reaper-idle` changes the 10m window. Records whose timestamp is
 clearly misparsed (kernel uptime seconds landing in 1970) are restamped with
 their arrival time — a correction, not a limit. Messages without a source
 label (piped stdin) are never capped.
@@ -361,6 +368,8 @@ Flags:
       --max-source-share string       How much of the message buffer a single source may hold (0-1] before it starts rotating its own tail instead of evicting other sources' records (env: LOGDY_MAX_SOURCE_SHARE) (default "0.5")
       --source-max-age string         Optional age limit for loading a source's lines, e.g. 30d or 720h (0 = unlimited) (env: LOGDY_SOURCE_MAX_AGE) (default "0")
       --source-max-lines string       Optional cap on how many lines a single source keeps in the buffer (0 = unlimited) (env: LOGDY_SOURCE_MAX_LINES) (default "0")
+      --source-reaper                 Clear the message buffer after a period without any data read; attached sources keep following (default on)
+      --source-reaper-idle string     How long the buffer waits without a data read before the reaper clears it (env: LOGDY_SOURCE_REAPER_IDLE) (default "10m")
   -n, --no-analytics                  Opt-out from sending anonymous analytical data that helps improve Logdy
   -u, --no-updates                    Opt-out from checking updates on program startup
   -p, --port string                   Port on which the Web UI will be served (env: LOGDY_PORT) (default "8080")

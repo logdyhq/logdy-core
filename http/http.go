@@ -271,6 +271,12 @@ type Config struct {
 	// MaxSourceAge drops source records older than this on the way in;
 	// 0 means DEFAULT_SOURCE_MAX_AGE.
 	MaxSourceAge time.Duration
+	// Reaper clears the message buffer after ReaperIdle without a data read,
+	// so an instance nobody queries does not hold a loaded window's memory
+	// forever. On by default (--source-reaper); ReaperIdle=0 means
+	// DEFAULT_REAPER_IDLE.
+	Reaper     bool
+	ReaperIdle time.Duration
 	// ContentDir is where record bodies live on disk (the content store).
 	// Empty means ./logdy-content.
 	ContentDir string
