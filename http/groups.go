@@ -10,7 +10,7 @@ import "github.com/logdyhq/logdy-core/models"
 // ok=false means the row belongs to an older layout epoch (its facets are not
 // the arena's) or the group is the synthetic origins one; the caller then takes
 // the decoded path. The returned slice is fresh, so the state can keep it.
-func (c *ClientsStruct) groupValueOfRow(row models.Row, group string, epoch uint64) (first string, extra []string, ok bool) {
+func (c *ClientsStruct) groupValueOfRow(row models.Row, group string, epoch uint64) (first string, extra *[]string, ok bool) {
 	c.ringMu.RLock()
 	defer c.ringMu.RUnlock()
 
@@ -37,7 +37,12 @@ func (c *ClientsStruct) groupValueOfRow(row models.Row, group string, epoch uint
 			first, found = rec.Value, true
 			continue
 		}
-		extra = append(extra, rec.Value)
+		if extra == nil {
+			rest := []string{rec.Value}
+			extra = &rest
+			continue
+		}
+		*extra = append(*extra, rec.Value)
 	}
 	if !found {
 		return NONE_GROUP_VALUE, nil, true
@@ -47,14 +52,15 @@ func (c *ClientsStruct) groupValueOfRow(row models.Row, group string, epoch uint
 
 // groupValuesOfMessage is the decoded fallback for a row the arena cannot
 // answer (an older layout's facets).
-func (c *ClientsStruct) groupValuesOfMessage(row models.Row, group string) (first string, extra []string) {
+func (c *ClientsStruct) groupValuesOfMessage(row models.Row, group string) (first string, extra *[]string) {
 	c.ringMu.RLock()
 	message := c.rowMessage(row)
 	c.ringMu.RUnlock()
 	values := groupValues(c.FacetsFor(message), message, group)
 	first = values[0]
 	if len(values) > 1 {
-		extra = values[1:]
+		rest := values[1:]
+		extra = &rest
 	}
 	return first, extra
 }

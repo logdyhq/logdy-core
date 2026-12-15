@@ -299,7 +299,7 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				// facet: ungrouped charts paid two facet-slice copies and a
 				// materialisation per row for nothing
 				var groupFirst string
-				var groupExtra []string
+				var groupExtra *[]string
 				if req.Group != "" {
 					if first, extra, ok := c.groupValueOfRow(msg, req.Group, epoch); ok {
 						groupFirst, groupExtra = first, extra
@@ -314,10 +314,10 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 					state.maxTs = msg.Ts
 				}
 				state.matched = append(state.matched, histMatch{
-					seq:    msg.Seq,
-					ts:     msg.Ts,
-					group:  groupFirst,
-					groups: groupExtra,
+					seq:   msg.Seq,
+					ts:    msg.Ts,
+					group: groupFirst,
+					extra: groupExtra,
 				})
 			}
 			return true
@@ -399,8 +399,10 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 
 			if series != nil {
 				addGroupCounts(series, buckets, index, m.group)
-				for _, value := range m.groups {
-					addGroupCounts(series, buckets, index, value)
+				if m.extra != nil {
+					for _, value := range *m.extra {
+						addGroupCounts(series, buckets, index, value)
+					}
 				}
 			}
 		}
@@ -466,15 +468,17 @@ func (c *ClientsStruct) Histogram(req HistogramRequest) (HistogramResult, error)
 				continue
 			}
 			var groupFirst string
-			var groupExtra []string
+			var groupExtra *[]string
 			if first, extra, ok := c.groupValueOfRow(msg, req.Group, epoch); ok {
 				groupFirst, groupExtra = first, extra
 			} else {
 				groupFirst, groupExtra = c.groupValuesOfMessage(msg, req.Group)
 			}
 			addGroupCounts(series, buckets, index, groupFirst)
-			for _, value := range groupExtra {
-				addGroupCounts(series, buckets, index, value)
+			if groupExtra != nil {
+				for _, value := range *groupExtra {
+					addGroupCounts(series, buckets, index, value)
+				}
 			}
 		}
 		return true

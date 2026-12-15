@@ -12,13 +12,13 @@ package http
 type histMatch struct {
 	seq uint64
 	ts  int64
-	// group is the record's group value and groups carries the remaining
+	// group is the record's group value and extra points at the remaining
 	// values of a multi-valued facet. A layout facet holds one value per
-	// record, so the common case stores a plain string: one allocation per
-	// matched record for a one-element slice was tens of thousands of them
-	// for a full-buffer question.
-	group  string
-	groups []string
+	// record: the common case stores a plain string and a nil pointer, so the
+	// entry is 40 bytes (the slice header would have been 24 more, tens of MB
+	// for a full-buffer question).
+	group string
+	extra *[]string
 }
 
 type histState struct {
