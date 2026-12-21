@@ -17,8 +17,10 @@ import (
 // runs unprivileged, so syslog lands on 5514 by default and appliances are
 // pointed there (or the address is overridden per descriptor with push_addr).
 const (
-	DefaultSyslogAddr = ":5514"
-	DefaultOTLPAddr   = ":4318" // the OTLP/HTTP standard port, unprivileged
+	// Loopback by default: a push listener is an unauthenticated ingest
+	// surface, so exposing it to the network must be an explicit push_addr.
+	DefaultSyslogAddr = "127.0.0.1:5514"
+	DefaultOTLPAddr   = "127.0.0.1:4318" // the OTLP/HTTP standard port, unprivileged
 )
 
 // pushEmitter receives one raw line from a push listener.

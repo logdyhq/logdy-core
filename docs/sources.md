@@ -73,11 +73,13 @@ labels (the origin fields; `origin.source` shows in the Origins facet).
 
 ## Push inputs
 
-Attaching a `push` source starts a listener: syslog (UDP/TCP) and OTLP — protobuf
-and JSON (`POST /v1/logs` on the OTLP receiver). Listeners default to all
-interfaces; bind them explicitly for a trusted network or put them behind a
-firewall. Request bodies are bounded; the receiver has the same server timeouts
-as the main HTTP server.
+Attaching a `push` source starts a listener: syslog (UDP/TCP) and OTLP — JSON
+(`POST /v1/logs` on the OTLP receiver; protobuf answers 415, put an OTel
+Collector in front for protobuf). The listeners bind **127.0.0.1** by default
+(`:5514`/`:4318`); set the descriptor's `read.push_addr` to `0.0.0.0:<port>` to
+receive from the network — an unauthenticated ingest surface, so keep it on a
+trusted network or behind a firewall. Request bodies are bounded; the receiver
+has the same server timeouts as the main HTTP server.
 
 ## Docker
 
