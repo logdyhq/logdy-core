@@ -34,11 +34,23 @@ done
 mkdir -p /var/lib/logdy
 chown "${SERVICE_USER}:${SERVICE_GROUP}" /var/lib/logdy
 
+# The unit binds 0.0.0.0, so it needs a UI password. Generate one on first
+# install and keep it in the environment file the unit reads.
+ENV_FILE="/etc/logdy/logdy.env"
+mkdir -p /etc/logdy
+if [[ ! -s "${ENV_FILE}" ]] || ! grep -q '^LOGDY_UI_PASS=' "${ENV_FILE}"; then
+  PASSWORD="$(head -c 24 /dev/urandom | base64 | tr -d '=+/' | cut -c1-24)"
+  (umask 077; echo "LOGDY_UI_PASS=${PASSWORD}" >> "${ENV_FILE}")
+  echo "Logdy UI password (saved in ${ENV_FILE}): ${PASSWORD}"
+fi
+chown root:"${SERVICE_GROUP}" "${ENV_FILE}"
+chmod 0640 "${ENV_FILE}"
+
 tmp_service="$(mktemp)"
 cp packaging/systemd/logdy.service "${tmp_service}"
 sed -i "s/^User=.*/User=${SERVICE_USER}/" "${tmp_service}"
 sed -i "s/^Group=.*/Group=${SERVICE_GROUP}/" "${tmp_service}"
-sed -i "s|^ExecStart=.*|ExecStart=${BIN_PATH} --ui-ip 0.0.0.0 --port 8080 service|" "${tmp_service}"
+sed -i "s|^ExecStart=.*|ExecStart=${BIN_PATH} --ui-ip 0.0.0.0 --ui-pass=\$LOGDY_UI_PASS --port 8080 service|" "${tmp_service}"
 
 install -m 0644 "${tmp_service}" "${SERVICE_PATH}"
 rm -f "${tmp_service}"

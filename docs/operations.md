@@ -67,9 +67,10 @@ progress. `/api/v1/scan-status` reports the heavy-scan progress.
 ## Security posture
 
 - **Never expose the UI without `--ui-pass`.** A non-loopback bind without a
-  password logs a warning at startup; the browser UI cannot read rows without
-  the password (the read API only accepts the API key or the UI password, and
-  the browser cannot send the API key).
+  password is refused at startup. The browser UI cannot read rows without the
+  password (the read API only accepts the API key or the UI password, and the
+  browser cannot send the API key). The Docker image reads `LOGDY_UI_PASS`;
+  the systemd unit reads `/etc/logdy/logdy.env`.
 - The read API's auth rules and the WebSocket's are in [read-api](read-api.md)
   and [websocket](websocket.md). The Host allow-list refuses a DNS-rebinding
   `Host`; a reverse proxy must listen on localhost or forward an IP Host.

@@ -231,8 +231,11 @@ func StartWebserver(config *Config) {
 		startDebugListener()
 	}
 	if !isLoopbackBind(config.ServerIp) && config.UiPass == "" {
-		utils.Logger.WithFields(logrus.Fields{"ui-ip": config.ServerIp}).Warn(
-			"The UI is bound to a non-loopback address without --ui-pass: anyone on the network can read the buffer and change the layout; set --ui-pass (see the README's security notes)")
+		// Exposing the UI (and with it the layout save, sources, docker) on a
+		// network interface without a password is a remote open book. Refuse
+		// rather than warn: the operator must opt in with --ui-pass.
+		utils.Logger.WithFields(logrus.Fields{"ui-ip": config.ServerIp}).Fatal(
+			"Refusing to expose the UI on a non-loopback address without --ui-pass: anyone on the network could read the buffer and change the layout. Set --ui-pass (or LOGDY_UI_PASS), or bind to 127.0.0.1")
 	}
 	go scavengeLoop()
 	utils.Logger.Debug("Starting webserver")

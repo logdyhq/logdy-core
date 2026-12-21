@@ -92,6 +92,6 @@ API. Container refs are URL-escaped; the daemon decides what exists.
   [read-api](read-api.md); the WebSocket in [websocket](websocket.md).
 - The sources API accepts only detection-listed item ids (a hardening fix) and
   refuses cross-origin requests.
-- A non-loopback UI needs `--ui-pass`; the startup log warns otherwise. A
-  reverse proxy must listen on localhost or forward an IP Host because of the
-  Host allow-list.
+- A non-loopback UI needs `--ui-pass`; the process refuses to start without
+  it. A reverse proxy must listen on localhost or forward an IP Host because of
+  the Host allow-list.

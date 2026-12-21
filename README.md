@@ -302,7 +302,11 @@ sudo ./scripts/install_rpi_service.sh /usr/local/bin/logdy
 ```
 
 By default, service mode starts:
-- `logdy --ui-ip 0.0.0.0 --port 8080 service`
+- `logdy --ui-ip 0.0.0.0 --ui-pass="$LOGDY_UI_PASS" --port 8080 service`
+
+The unit takes the password from `/etc/logdy/logdy.env` (generated and printed
+by the installer). A non-loopback bind without `--ui-pass` is refused at
+startup.
 
 which detects the host's log sources (docker, journald, pm2, nginx, apache,
 mongodb, …) and attaches them from the web UI. The install script adds the

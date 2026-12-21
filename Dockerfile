@@ -16,5 +16,9 @@ LABEL org.opencontainers.image.source="https://github.com/logdyhq/logdy-core"
 COPY bin/logdy_linux_${TARGETARCH} /logdy
 
 EXPOSE 8080
-ENTRYPOINT ["/logdy", "--ui-ip", "0.0.0.0" ]
+# The UI listens on the container's interfaces so `-p` can publish it, but the
+# process refuses to run off loopback without a password: set LOGDY_UI_PASS
+# (and publish to the host's loopback, `-p 127.0.0.1:8080:8080`, unless the
+# network is trusted). Use --api-key for programmatic readers.
+ENTRYPOINT ["sh", "-c", "exec /logdy --ui-ip 0.0.0.0 --ui-pass \"$LOGDY_UI_PASS\" \"$@\"", "--"]
 CMD [ "stdin" ]
