@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -26,9 +28,12 @@ func startStdinLogdy(t *testing.T, extra ...string) (string, io.WriteCloser) {
 	t.Helper()
 
 	port := freePort(t)
-	args := append([]string{"stdin", "--port", port}, extra...)
+	dir := t.TempDir()
+	args := append([]string{"stdin", "--port", port, "--no-analytics", "--no-updates",
+		"--content-dir", filepath.Join(dir, "content")}, extra...)
 	cmd := exec.Command(logdyBinary, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Dir = dir
 	stdin, err := cmd.StdinPipe()
 	require.NoError(t, err)
 	stdout, err := cmd.StdoutPipe()
@@ -196,4 +201,197 @@ func TestLogdyE2E_AuthAndOrigin(t *testing.T) {
 	require.NoError(t, err)
 	defer resp3.Body.Close()
 	assert.Equal(t, http.StatusOK, resp3.StatusCode)
+}
+
+// waitMeta polls /api/v1/meta until cond accepts the body. The meta endpoint
+// does not reset the reaper's idle countdown, which is why it is the poll used
+// by the reaper test.
+func waitMeta(t *testing.T, base string, cond func(map[string]any) bool) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(e2eTimeout)
+	var last map[string]any
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(base + "/api/v1/meta")
+		if err == nil {
+			var m map[string]any
+			err = json.NewDecoder(resp.Body).Decode(&m)
+			resp.Body.Close()
+			if err == nil {
+				last = m
+				if cond(m) {
+					return m
+				}
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("meta condition not met; last body: %v", last)
+	return nil
+}
+
+// getJSON fetches and decodes an API response.
+func getJSON(t *testing.T, url string) map[string]any {
+	t.Helper()
+	resp, err := http.Get(url)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode, "GET %s", url)
+	var m map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&m))
+	return m
+}
+
+// Buffer limits: the record cap evicts the oldest, reports the dropped count
+// and the retained window, and the runtime endpoint changes the limit.
+func TestLogdyE2E_BufferLimitsAndStats(t *testing.T) {
+	base, stdin := startStdinLogdy(t, "--max-message-count", "5", "--source-reaper=false")
+	for i := 1; i <= 12; i++ {
+		_, err := fmt.Fprintf(stdin, "line %d\n", i)
+		require.NoError(t, err)
+	}
+
+	meta := waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(5) })
+	assert.Equal(t, float64(5), meta["records_limit"])
+	assert.Equal(t, float64(7), meta["dropped_total"])
+	assert.Equal(t, float64(8), meta["first_seq"])
+	assert.Equal(t, float64(12), meta["last_seq"])
+	assert.Equal(t, float64(13), meta["next_seq"])
+
+	req, err := http.NewRequest(http.MethodPost, base+"/api/v1/buffer", strings.NewReader(`{"records":3,"bytes":0}`))
+	require.NoError(t, err)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	meta = waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(3) })
+	assert.Equal(t, float64(3), meta["records_limit"])
+}
+
+// Declarative columns render server-side cells, the faceted column counts over
+// the whole buffer, the selection filters by the index, and columns=0 opts out.
+func TestLogdyE2E_DeclarativeColumnsAndFacets(t *testing.T) {
+	dir := t.TempDir()
+	layout := `{"name":"e2e","columns":[
+		{"id":"level","name":"Level","from":"level","type":"string","faceted":true},
+		{"id":"ms","name":"Duration","from":"ms","type":"number"},
+		{"id":"when","name":"When","from":"when","type":"timestamp","dateFormat":"2006-01-02 15:04:05"}]}`
+	configPath := filepath.Join(dir, "layout.json")
+	require.NoError(t, os.WriteFile(configPath, []byte(layout), 0o600))
+
+	base, stdin := startStdinLogdy(t, "--config", configPath, "--source-reaper=false")
+	feed := []string{
+		`{"level":"error","ms":12,"when":"2026-12-21 10:00:00"}`,
+		`{"level":"info","ms":40,"when":"2026-12-21 10:00:01"}`,
+		`{"level":"error","ms":7,"when":"not-a-date"}`,
+		`{"ms":3}`,
+	}
+	for _, line := range feed {
+		_, err := fmt.Fprintln(stdin, line)
+		require.NoError(t, err)
+	}
+
+	meta := waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(4) })
+	cols, ok := meta["columns"].([]any)
+	require.True(t, ok, "meta.columns: %v", meta["columns"])
+	assert.Len(t, cols, 3)
+	assert.NotContains(t, meta, "columns_error")
+
+	// newest first: the 4th record (missing level) is first
+	page := getJSON(t, base+"/api/v1/records?limit=10&order=desc")
+	records, ok := page["items"].([]any)
+	require.True(t, ok)
+	require.Len(t, records, 4)
+	bySeq := map[float64]map[string]any{}
+	for _, raw := range records {
+		rec := raw.(map[string]any)
+		bySeq[rec["seq"].(float64)] = rec
+	}
+	// the last fed record is the newest: level missing -> empty cell
+	newest := bySeq[4.0]
+	cell := newest["columns"].(map[string]any)["level"].(map[string]any)
+	assert.Equal(t, "", cellText(cell))
+
+	// the first record: level error, ms 12, when rendered from the timestamp
+	first := bySeq[1.0]
+	cols1 := first["columns"].(map[string]any)
+	assert.Equal(t, "error", cellText(cols1["level"].(map[string]any)))
+	assert.Equal(t, "12", cellText(cols1["ms"].(map[string]any)))
+	assert.Contains(t, cellText(cols1["when"].(map[string]any)), "2026-12-21")
+	// the malformed date is an error cell, not a failed page
+	third := bySeq[3.0]
+	whenCell := third["columns"].(map[string]any)["when"].(map[string]any)
+	assert.NotEmpty(t, whenCell["error"], "cells: %v", third["columns"])
+	assert.Empty(t, cellText(whenCell), "an error cell carries no text")
+
+	// facets over the whole buffer
+	facets := getJSON(t, base+"/api/v1/facets")
+	levels := facets["facets"].(map[string]any)["Level"].([]any)
+	counts := map[string]float64{}
+	for _, raw := range levels {
+		v := raw.(map[string]any)
+		counts[v["value"].(string)] = v["count"].(float64)
+	}
+	assert.Equal(t, float64(2), counts["error"])
+	assert.Equal(t, float64(1), counts["info"])
+
+	// the facet selection is applied through the index
+	selected := getJSON(t, base+"/api/v1/records?facet=Level:error&limit=10&order=desc")
+	assert.Equal(t, float64(2), selected["returned"])
+
+	// columns=0 opts out of the rendering
+	plain := getJSON(t, base+"/api/v1/records?limit=1&columns=0")
+	plainRec := plain["items"].([]any)[0].(map[string]any)
+	_, hasColumns := plainRec["columns"]
+	assert.False(t, hasColumns, "columns=0 should omit the rendered columns")
+}
+
+// The reaper clears an idle buffer after the configured window; a data read
+// resets the countdown, and the next record starts a fresh window.
+func TestLogdyE2E_ReaperClearsAnIdleBuffer(t *testing.T) {
+	base, stdin := startStdinLogdy(t, "--source-reaper-idle", "1s")
+	for i := 1; i <= 3; i++ {
+		_, err := fmt.Fprintln(stdin, fmt.Sprintf("line %d", i))
+		require.NoError(t, err)
+	}
+	waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(3) })
+
+	resp, err := http.Get(base + "/api/v1/records?limit=10")
+	require.NoError(t, err)
+	resp.Body.Close()
+
+	// only the meta poll (which does not reset the countdown) from here on
+	waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(0) })
+
+	_, err = fmt.Fprintln(stdin, "after the clear")
+	require.NoError(t, err)
+	waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(1) })
+}
+
+// The default scan budget leaves records beyond the tail unseen; scan=all
+// walks the whole window.
+func TestLogdyE2E_FullBufferSearch(t *testing.T) {
+	base, stdin := startStdinLogdy(t, "--max-message-count", "30000", "--buffer-size", "64M", "--source-reaper=false")
+	for i := 0; i < 20050; i++ {
+		_, err := fmt.Fprintf(stdin, `{"msg":"line %d","needle":%v}`+"\n", i, i == 0)
+		require.NoError(t, err)
+	}
+	waitMeta(t, base, func(m map[string]any) bool { return m["records"] == float64(20050) })
+
+	q := "q=data.needle%20%3D%3D%20true"
+	defaultScan := getJSON(t, base+"/api/v1/records?limit=10&"+q)
+	assert.Equal(t, float64(0), defaultScan["returned"], "the default scan cannot reach the first record")
+
+	fullScan := getJSON(t, base+"/api/v1/records?limit=10&scan=all&"+q)
+	assert.Equal(t, float64(1), fullScan["returned"], "scan=all must find the first record")
+	assert.GreaterOrEqual(t, fullScan["scanned"].(float64), float64(20050))
+}
+
+// cellText reads a cell's text, which the JSON omits when it is empty.
+func cellText(cell map[string]any) string {
+	if t, ok := cell["text"].(string); ok {
+		return t
+	}
+	return ""
 }

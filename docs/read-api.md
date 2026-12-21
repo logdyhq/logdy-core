@@ -58,7 +58,7 @@ Requests whose `Host` is neither `localhost` nor an IP literal are refused
 | `before_seq` | page backwards: the newest matches with a seq below this |
 | `around_seq` + `before`/`after` | context around one record (default 5/5, max 500 each) |
 
-Response: `records` (the item shape: `seq`, `ts`, `content`, `raw`, `is_json`,
+Response: `items` (the record shape: `seq`, `ts`, `content`, `raw`, `is_json`,
 `json`, `origin`, `columns`), `first_seq`, `last_seq`, `dropped`, `scanned`,
 `returned`, `truncated`, `next_cursor`, `next_after_seq` and `elapsed_ms`.
 `next_after_seq` advances over records that were **scanned**, including ones the
