@@ -1,0 +1,97 @@
+# Native log sources
+
+`logdy service` turns the process into a log service: it detects the log sources
+present on the host, lets the UI (or the API) attach the concrete items, and
+follows them. This is the mode the systemd unit/installer uses.
+
+```bash
+logdy service                # detect and serve the sources panel
+logdy service --sources /etc/logdy/sources.d   # custom descriptors
+logdy service --attach nginx --auto            # attach at startup / open the UI auto-loaded
+logdy service --detect-only                    # print what would be detected and exit
+```
+
+## Detection, items and permissions
+
+Detection runs the built-in descriptors (docker, journald/units, pm2, nginx,
+apache, mongodb, …) plus anything in `--sources`. A detection reports whether a
+source is matched and **readable**, and lists its **items**: files (with size
+and dates) or systemd units. The UI's Sources panel shows the same list; the
+installer adds the service user to `docker`, `systemd-journal` and `adm` groups
+when present, and detection honestly reports a source it can see but not read.
+
+## Descriptor YAML
+
+Built-ins live in the repository; a custom descriptor names a source, a
+detection, the resolution of paths, and how to read/parse/map the lines:
+
+```yaml
+source: myapp
+description: My app's logs
+detect:
+  - dir: /var/log/myapp
+list:
+  files: ["/var/log/myapp/*.log"]
+read:
+  type: tail            # tail | journal | exec | stream | push
+  full_read: true       # read the existing content on attach
+  paths: ["/var/log/myapp/*.log"]
+parse:
+  type: json            # json | plain | logfmt | regex
+  ts_field: ts
+map:
+  source: myapp
+  service: "{service}"
+  level: "{level}"
+```
+
+`read.type: tail` follows files with rotation/truncation handling;
+`journal` reads a unit; `exec`/`stream` run/read a command; `push` starts a
+listener (syslog or OTLP). `parse` turns the line into fields; `map` attaches
+labels (the origin fields; `origin.source` shows in the Origins facet).
+`Descriptor.Validate` rejects a broken descriptor at load time.
+
+## Items, attach, detach, reset
+
+- `GET api/sources` → `{detections, attachments}` (requires the UI password
+  when set; 503 outside service mode).
+- `POST api/sources/attach`
+  `{"sources":["myapp"],"items":{"myapp":["/var/log/myapp/app.log"]},"follow":true,"reset":false}`
+  - `sources` is required; `items` restricts the pick to items the source's
+    **detection lists** (an arbitrary path is refused — a pick cannot read a
+    file the source did not offer); `follow:false` loads a snapshot;
+    `reset:true` detaches everything and clears the buffer first.
+  - Unknown sources, already-attached sources and bad items are reported per
+    source/item in `results[]` — one failure does not fail the request.
+- `POST api/sources/detach {"source":"myapp"}` → `{detached, removed, attachments}`;
+  detaching removes that source's records from the buffer.
+- `GET api/sources/fields?source=myapp&item=<id>` → the field inventory (presence,
+  kind, samples) the parser has seen. `GET api/sources/sample?source=…&item=…&lines=20`
+  returns sample lines and fields. Both are UI-password guarded.
+- `GET api/v1/scan-status` reports the backfill progress under `sources`
+  (`running`, `scanned`, `total`).
+
+## Push inputs
+
+Attaching a `push` source starts a listener: syslog (UDP/TCP) and OTLP — protobuf
+and JSON (`POST /v1/logs` on the OTLP receiver). Listeners default to all
+interfaces; bind them explicitly for a trusted network or put them behind a
+firewall. Request bodies are bounded; the receiver has the same server timeouts
+as the main HTTP server.
+
+## Docker
+
+`logdy docker` (or the docker source in service mode) follows container
+lifecycle events and opt-in resource stats, and the Docker API endpoints
+(`api/docker/containers|attach|detach`) are UI-password guarded like the sources
+API. Container refs are URL-escaped; the daemon decides what exists.
+
+## Security notes
+
+- The API passwords/keys and the read API auth are described in
+  [read-api](read-api.md); the WebSocket in [websocket](websocket.md).
+- The sources API accepts only detection-listed item ids (a hardening fix) and
+  refuses cross-origin requests.
+- A non-loopback UI needs `--ui-pass`; the startup log warns otherwise. A
+  reverse proxy must listen on localhost or forward an IP Host because of the
+  Host allow-list.

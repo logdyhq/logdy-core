@@ -10,12 +10,12 @@ library.
 
 | I want to… | Read |
 | --- | --- |
-| run on a host, attach files/units/containers, read fields | [README](../README.md), [performance](performance.md) |
-| call the buffer from an agent or a script | [Read API](../README.md#read-api-for-agents) |
-| write a live client (rows or just arrival signals) | [WebSocket](../README.md#websocket) |
-| author a layout: columns, facets, parser, middlewares | [Layout and columns](../README.md#layout-and-columns) |
-| understand counts, selection and the chart | [Facets](../README.md#facets), [Histogram](../README.md#histogram) |
-| tune memory, buffers, the reaper | [README: buffers](../README.md), [performance](performance.md) |
+| run on a host, attach files/units/containers, read fields | [sources](sources.md), [README](../README.md) |
+| call the buffer from an agent or a script | [Read API](read-api.md) |
+| write a live client (rows or just arrival signals) | [WebSocket](websocket.md) |
+| author a layout: columns, facets, parser, middlewares | [Layout and columns](columns.md) |
+| understand counts, selection and the chart | [Read API: facets/histogram](read-api.md), [README](../README.md#facets) |
+| tune memory, buffers, the reaper | [operations](operations.md) |
 | interpret or reproduce the numbers | [performance](performance.md) |
 
 ## Contracts that span the docs
