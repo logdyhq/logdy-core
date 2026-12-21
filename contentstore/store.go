@@ -64,7 +64,7 @@ func Open(dir string, segSize, budget int64) (*Store, error) {
 	if budget < 0 {
 		budget = 0
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("content store: %w", err)
 	}
 	s := &Store{dir: dir, segSize: segSize, budget: budget}
@@ -321,7 +321,7 @@ func (s *Store) rotateLocked() error {
 		s.current.Close()
 	}
 	s.currentN++
-	f, err := os.OpenFile(s.segmentPath(s.currentN), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	f, err := os.OpenFile(s.segmentPath(s.currentN), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("content store: %w", err)
 	}

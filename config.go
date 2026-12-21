@@ -244,6 +244,7 @@ func parseConfig(cmd *cobra.Command) {
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)
+	config.Pprof = getBoolCfgVal("pprof", cmd)
 	modes.FallthroughGlobal = getBoolCfgVal("fallthrough", cmd)
 	modes.DisableANSICodeStripping = getBoolCfgVal("disable-ansi-code-stripping", cmd)
 }

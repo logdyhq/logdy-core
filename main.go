@@ -241,6 +241,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("content-dir", "", "logdy-content", "Directory for the on-disk content store: record bodies live here and the buffer keeps lean rows (env: LOGDY_CONTENT_DIR)")
 	rootCmd.PersistentFlags().StringP("source-max-age", "", "0", "Optional age limit for loading a source's lines, e.g. 30d or 720h (0 = unlimited) (env: LOGDY_SOURCE_MAX_AGE)")
 	rootCmd.PersistentFlags().BoolP("source-reaper", "", true, "Clear the message buffer after a period without any data read; attached sources keep following (default on)")
+	rootCmd.PersistentFlags().BoolP("pprof", "", false, "Expose pprof debug endpoints on 127.0.0.1:6060 (heap/goroutine dumps can contain logs and secrets)")
 	rootCmd.PersistentFlags().StringP("source-reaper-idle", "", "10m", "How long the buffer waits without a data read before the reaper clears it (env: LOGDY_SOURCE_REAPER_IDLE)")
 	rootCmd.PersistentFlags().BoolP("verbose", "v", false, "Verbose logs")
 	rootCmd.PersistentFlags().BoolP("disable-ansi-code-stripping", "", false, "Use this flag to disable Logdy from stripping ANSI sequence codes")

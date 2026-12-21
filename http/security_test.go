@@ -77,3 +77,53 @@ func TestWsRefusesAForeignOrigin(t *testing.T) {
 	_, _, err = conn.ReadMessage()
 	require.NoError(t, err)
 }
+
+func TestHostAllowed(t *testing.T) {
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"localhost:8080", true},
+		{"localhost", true},
+		{"127.0.0.1:8080", true},
+		{"[::1]:8080", true},
+		{"10.0.0.5:8080", true},
+		{"", true},
+		{"evil.example:8080", false},
+		{"evil.example", false},
+		{"localHOST:1", true},
+	}
+	for _, c := range cases {
+		assert.Equal(t, c.want, hostAllowed(c.host), c.host)
+	}
+
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://evil.example:8080/api/v1/meta", nil)
+	hostCheck(next).ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusForbidden, rec.Code, "a DNS-rebinding Host is refused")
+
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "http://localhost:8080/api/v1/meta", nil)
+	hostCheck(next).ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+}
+
+// A huge Breser expression is refused before it reaches the parser.
+func TestReadApiRejectsAnOversizedQuery(t *testing.T) {
+	reached := false
+	h := readApiMiddleware(&Config{ServerIp: "127.0.0.1"}, func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	})
+	long := strings.Repeat("a", maxQueryLength+1)
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/v1/records?q="+long, nil))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.False(t, reached, "the handler must not run for an oversized query")
+
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/v1/records?q=a", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, reached)
+}

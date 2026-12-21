@@ -836,6 +836,12 @@ func queryObject(msg models.Message) (map[string]any, error) {
 // Anything else is refused: an unauthenticated remote reader gets 403.
 func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// A Breser expression is parsed and evaluated per record: an unbounded
+		// query is a CPU sink, so cap it before it reaches the parser.
+		if len(r.URL.Query().Get("q")) > maxQueryLength {
+			httpError("the q query is too long (max 4 KiB)", w, http.StatusBadRequest)
+			return
+		}
 		bearer, _ := strings.CutPrefix(r.Header.Get(API_KEY_HEADER_NAME), "Bearer ")
 
 		if config.UiPass != "" && (secretEqual(r.URL.Query().Get("password"), config.UiPass) || secretEqual(bearer, config.UiPass)) {
@@ -865,6 +871,9 @@ func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 		f(w, r)
 	}
 }
+
+// maxQueryLength bounds the Breser expression the read API accepts.
+const maxQueryLength = 4096
 
 func isLoopbackBind(ip string) bool {
 	switch ip {

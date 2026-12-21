@@ -227,14 +227,20 @@ func scavengeLoop() {
 }
 
 func StartWebserver(config *Config) {
-	startDebugListener()
+	if config.Pprof {
+		startDebugListener()
+	}
+	if !isLoopbackBind(config.ServerIp) && config.UiPass == "" {
+		utils.Logger.WithFields(logrus.Fields{"ui-ip": config.ServerIp}).Warn(
+			"The UI is bound to a non-loopback address without --ui-pass: anyone on the network can read the buffer and change the layout; set --ui-pass (see the README's security notes)")
+	}
 	go scavengeLoop()
 	utils.Logger.Debug("Starting webserver")
 	utils.Logger.WithFields(logrus.Fields{
 		"port": config.ServerPort,
 	}).Info("WebUI started, visit http://" + config.ServerIp + ":" + config.ServerPort + config.HttpPathPrefix)
 
-	err := listenAndServe(config.ServerIp+":"+config.ServerPort, nil)
+	err := listenAndServe(config.ServerIp+":"+config.ServerPort, hostCheck(http.DefaultServeMux))
 
 	if err != nil {
 		panic(err)
@@ -248,6 +254,9 @@ type Config struct {
 	BulkWindowMs      int64
 	HttpPathPrefix    string
 	ApiKey            string
+	// Pprof exposes the debug endpoints on 127.0.0.1:6060; opt-in, because a
+	// heap or goroutine dump can contain log contents and secrets.
+	Pprof bool
 
 	ServerPort string
 	ServerIp   string
