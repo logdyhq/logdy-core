@@ -251,7 +251,7 @@ test.describe("wheel scrolling", () => {
         // the layout change must reach the process: the facet index is built
         // server-side, so a browser-only layout can never grow a facet
         const saves: string[] = []
-        await page.route("**/api/config/save", async (route) => {
+        await page.route("**/api/config/save*", async (route) => {
             saves.push(route.request().postData() || "")
             await route.fulfill({ status: 200, contentType: "application/json", body: '{"location":"test"}' })
         })
