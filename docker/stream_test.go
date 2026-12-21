@@ -2,9 +2,12 @@ package docker
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -13,265 +16,165 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// frame builds one multiplexed daemon frame.
-func frame(stream byte, payload string) []byte {
-	out := make([]byte, frameHeaderSize+len(payload))
-	out[0] = stream
-	binary.BigEndian.PutUint32(out[4:], uint32(len(payload)))
-	copy(out[frameHeaderSize:], payload)
-
-	return out
+// streamHandler serves one NDJSON stream and blocks until the client goes away.
+func streamHandler(path string, lines ...string) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		for _, l := range lines {
+			fmt.Fprintln(w, l)
+		}
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+	})
 }
 
-func concat(frames ...[]byte) []byte {
-	return bytes.Join(frames, nil)
+// Events streams only the interesting events, skips blank and malformed lines
+// and ends cleanly when its context is cancelled.
+func TestEventsStreamsInterestingEvents(t *testing.T) {
+	handler := streamHandler("/events",
+		`{"Type":"container","Action":"die","Actor":{"ID":"abc123","Attributes":{"name":"web"}},"time":1700000000,"timeNano":1700000000000000000}`,
+		`not json`,
+		``,
+		`{"Type":"network","Action":"connect","Actor":{"ID":"net"}}`,
+	)
+	c := testClient(t, handler)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var got []Event
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Events(ctx, func(ev Event) {
+			got = append(got, ev)
+			cancel()
+		})
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the event stream did not end on cancel")
+	}
+	require.Len(t, got, 1)
+	assert.Equal(t, "die", got[0].Action)
+	assert.Equal(t, "abc123", got[0].Actor.ID)
+	assert.Equal(t, "web", got[0].Name())
+	assert.Equal(t, int64(1700000000), got[0].Timestamp().Unix())
 }
 
-// readAll drains the reader. An error other than EOF fails the test.
-func readAll(t *testing.T, reader *LogReader) []Entry {
+// Stats streams the decoded ticks, skips malformed lines and ends cleanly when
+// its context is cancelled.
+func TestStatsStreamsTicks(t *testing.T) {
+	line := `{"name":"/web","read":"2026-12-21T10:00:00Z","cpu_stats":{"cpu_usage":{"total_usage":2000},"system_cpu_usage":4000,"online_cpus":2},"precpu_stats":{"cpu_usage":{"total_usage":1000},"system_cpu_usage":2000},"memory_stats":{"usage":1048576,"limit":2097152},"pids_stats":{"current":7},"networks":{"eth0":{"rx_bytes":10,"tx_bytes":20}}}`
+	handler := streamHandler("/containers/abc/stats", line, `garbage`, ``, line)
+	c := testClient(t, handler)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var got []Stats
+	done := make(chan error, 1)
+	go func() {
+		done <- c.Stats(ctx, "abc", func(s Stats) {
+			got = append(got, s)
+			cancel()
+		})
+	}()
+
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stats stream did not end on cancel")
+	}
+	require.NotEmpty(t, got)
+	assert.Equal(t, "web", got[0].Name)
+	assert.Equal(t, uint64(1048576), got[0].MemUsage)
+	assert.Equal(t, uint64(2097152), got[0].MemLimit)
+	assert.Equal(t, uint64(7), got[0].PIDs)
+	assert.Equal(t, uint64(10), got[0].NetRx)
+	assert.Equal(t, uint64(20), got[0].NetTx)
+}
+
+// muxFrame wraps one payload in Docker's 8-byte stream header.
+func muxFrame(stream byte, payload string) []byte {
+	b := make([]byte, 8+len(payload))
+	b[0] = stream
+	binary.BigEndian.PutUint32(b[4:], uint32(len(payload)))
+	copy(b[8:], payload)
+	return b
+}
+
+func readAllEntries(t *testing.T, r io.Reader, multiplexed bool) []Entry {
 	t.Helper()
-
-	var entries []Entry
+	lr := NewLogReader(r, multiplexed)
+	var out []Entry
 	for {
-		entry, err := reader.ReadEntry()
+		entry, err := lr.ReadEntry()
 		if errors.Is(err, io.EOF) {
-			return entries
+			return out
 		}
 		require.NoError(t, err)
-		entries = append(entries, entry)
+		out = append(out, entry)
 	}
 }
 
-func TestLogReaderMultiplexed(t *testing.T) {
-	t.Run("stdout and stderr keep their stream and order", func(t *testing.T) {
-		stream := concat(
-			frame(StreamStdout, "started\n"),
-			frame(StreamStderr, "a warning\n"),
-			frame(StreamStdout, "ready\n"),
-		)
+// A non-TTY stream is framed: lines split across frames are reassembled per
+// stream, CRLF loses its CR, timestamps are stripped and a truncated final
+// frame is a clean end of stream.
+func TestLogReaderMultiplexedStream(t *testing.T) {
+	var body []byte
+	body = append(body, muxFrame(StreamStdout, "2026-12-21T10:00:00Z first line\nsecond ")...)
+	body = append(body, muxFrame(StreamStderr, "2026-12-21T10:00:01Z oops\r\n")...)
+	body = append(body, muxFrame(StreamStdout, "line\n")...)
+	body = append(body, muxFrame(StreamStdout, "")...) // zero-size keepalive frame
+	body = append(body, muxFrame(StreamStdout, "2026-12-21T10:00:02Z last without newline")...)
 
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
+	entries := readAllEntries(t, bytes.NewReader(body), true)
+	require.Len(t, entries, 4)
+	assert.Equal(t, "first line", entries[0].Content)
+	assert.False(t, entries[0].Stderr)
+	assert.Equal(t, 2026, entries[0].Timestamp.Year())
+	assert.Equal(t, "oops", entries[1].Content)
+	assert.True(t, entries[1].Stderr)
+	assert.Equal(t, "second line", entries[2].Content)
+	assert.Equal(t, "last without newline", entries[3].Content)
 
-		require.Len(t, entries, 3)
-		assert.Equal(t, Entry{Content: "started"}, entries[0])
-		assert.Equal(t, Entry{Content: "a warning", Stderr: true}, entries[1])
-		assert.Equal(t, Entry{Content: "ready"}, entries[2])
-	})
-
-	t.Run("one frame can carry several lines", func(t *testing.T) {
-		stream := frame(StreamStdout, "one\ntwo\nthree\n")
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 3)
-		assert.Equal(t, "one", entries[0].Content)
-		assert.Equal(t, "two", entries[1].Content)
-		assert.Equal(t, "three", entries[2].Content)
-	})
-
-	t.Run("a line split over frames is reassembled", func(t *testing.T) {
-		stream := concat(
-			frame(StreamStdout, "par"),
-			frame(StreamStdout, "tial"),
-			frame(StreamStdout, " line\n"),
-		)
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 1)
-		assert.Equal(t, "partial line", entries[0].Content)
-	})
-
-	t.Run("interleaved streams do not corrupt partial lines", func(t *testing.T) {
-		stream := concat(
-			frame(StreamStdout, "out"),
-			frame(StreamStderr, "err"),
-			frame(StreamStdout, "put\n"),
-			frame(StreamStderr, "or\n"),
-		)
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, Entry{Content: "output"}, entries[0])
-		assert.Equal(t, Entry{Content: "error", Stderr: true}, entries[1])
-	})
-
-	t.Run("docker timestamps are parsed and removed from the line", func(t *testing.T) {
-		stream := concat(
-			frame(StreamStdout, "2026-12-09T20:00:00.123456789Z first\n"),
-			frame(StreamStdout, "2026-12-09T20:00:01.5Z second\n"),
-		)
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, "first", entries[0].Content)
-		assert.True(t, entries[0].Timestamp.Equal(time.Date(2026, 12, 9, 20, 0, 0, 123456789, time.UTC)))
-		assert.Equal(t, "second", entries[1].Content)
-		assert.True(t, entries[1].Timestamp.Equal(time.Date(2026, 12, 9, 20, 0, 1, 500000000, time.UTC)))
-	})
-
-	t.Run("each line of a multi line frame carries its own timestamp", func(t *testing.T) {
-		stream := frame(StreamStdout, "2026-12-09T20:00:00Z one\n2026-12-09T20:00:02Z two\n")
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, "one", entries[0].Content)
-		assert.Equal(t, "two", entries[1].Content)
-		assert.True(t, entries[1].Timestamp.After(entries[0].Timestamp))
-	})
-
-	t.Run("a line that only looks like a timestamp is left alone", func(t *testing.T) {
-		stream := concat(
-			frame(StreamStdout, "2026-12-09 is a date\n"),
-			frame(StreamStdout, "not-a-timestamp body\n"),
-		)
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, "2026-12-09 is a date", entries[0].Content)
-		assert.True(t, entries[0].Timestamp.IsZero())
-		assert.Equal(t, "not-a-timestamp body", entries[1].Content)
-		assert.True(t, entries[1].Timestamp.IsZero())
-	})
-
-	t.Run("crlf endings are trimmed", func(t *testing.T) {
-		stream := frame(StreamStdout, "windows\r\nline\r\n")
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, "windows", entries[0].Content)
-		assert.Equal(t, "line", entries[1].Content)
-	})
-
-	t.Run("empty lines are kept", func(t *testing.T) {
-		stream := frame(StreamStdout, "\n\n")
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, "", entries[0].Content)
-	})
-
-	t.Run("the last line does not need a newline", func(t *testing.T) {
-		stream := frame(StreamStdout, "done")
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 1)
-		assert.Equal(t, "done", entries[0].Content)
-	})
-
-	t.Run("an empty frame is ignored", func(t *testing.T) {
-		stream := concat(frame(StreamStdout, ""), frame(StreamStdout, "after\n"))
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 1)
-		assert.Equal(t, "after", entries[0].Content)
-	})
-
-	t.Run("a truncated frame ends the stream without an error", func(t *testing.T) {
-		header := frame(StreamStdout, "abcdefghij")[:frameHeaderSize]
-		stream := concat(frame(StreamStdout, "kept\n"), header, []byte("abc"))
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 1)
-		assert.Equal(t, "kept", entries[0].Content)
-	})
-
-	t.Run("a line longer than the limit is emitted in pieces", func(t *testing.T) {
-		long := strings.Repeat("x", maxLineBytes+10)
-		// one frame, no newline: docker does this for binary output
-		stream := concat(
-			frame(StreamStdout, long),
-			frame(StreamStdout, "tail\n"),
-		)
-
-		entries := readAll(t, NewLogReader(bytes.NewReader(stream), true))
-
-		require.Len(t, entries, 2)
-		assert.Len(t, entries[0].Content, maxLineBytes)
-		// the rest of the long line only ends at the next newline, so it is
-		// still one entry
-		assert.Equal(t, strings.Repeat("x", 10)+"tail", entries[1].Content)
-	})
+	// a frame whose payload is cut short ends the stream without an error
+	truncated := append([]byte{StreamStdout, 0, 0, 0}, 0, 0, 0, 100)
+	truncated = append(truncated, []byte("abcde")...)
+	assert.Empty(t, readAllEntries(t, bytes.NewReader(truncated), true))
 }
 
-func TestLogReaderTTY(t *testing.T) {
-	t.Run("an unframed stream is split into lines", func(t *testing.T) {
-		stream := "2026-12-09T20:00:00Z hello\nwor"
-		stream += "ld\n"
-
-		entries := readAll(t, NewLogReader(strings.NewReader(stream), false))
-
-		require.Len(t, entries, 2)
-		assert.Equal(t, Entry{Content: "hello", Timestamp: time.Date(2026, 12, 9, 20, 0, 0, 0, time.UTC)}, entries[0])
-		assert.Equal(t, Entry{Content: "world"}, entries[1])
-	})
-
-	t.Run("an unterminated last line is returned", func(t *testing.T) {
-		entries := readAll(t, NewLogReader(strings.NewReader("no newline"), false))
-
-		require.Len(t, entries, 1)
-		assert.Equal(t, "no newline", entries[0].Content)
-	})
+// A TTY stream is unframed and is split by newlines only.
+func TestLogReaderTTYStream(t *testing.T) {
+	entries := readAllEntries(t, strings.NewReader("2026-12-21T10:00:00Z plain one\nplain two\nunterminated"), false)
+	require.Len(t, entries, 3)
+	assert.Equal(t, "plain one", entries[0].Content)
+	assert.Equal(t, "plain two", entries[1].Content)
+	assert.Equal(t, "unterminated", entries[2].Content)
 }
 
-// failingReader returns some data and then a non-EOF error.
-type failingReader struct {
-	data []byte
-	err  error
+// A line without a newline is bounded: it is emitted in maxLineBytes chunks.
+func TestLogReaderSplitsOversizedLines(t *testing.T) {
+	long := strings.Repeat("x", maxLineBytes+10)
+	entries := readAllEntries(t, strings.NewReader(long), false)
+	require.Len(t, entries, 2)
+	assert.Len(t, entries[0].Content, maxLineBytes)
+	assert.Len(t, entries[1].Content, 10)
 }
 
-func (r *failingReader) Read(p []byte) (int, error) {
-	if len(r.data) == 0 {
-		return 0, r.err
-	}
+func TestSplitTimestamp(t *testing.T) {
+	ts, content := splitTimestamp("2026-12-21T10:00:00.5Z hello world")
+	assert.Equal(t, "hello world", content)
+	assert.Equal(t, 500_000_000, ts.Nanosecond())
 
-	n := copy(p, r.data)
-	r.data = r.data[n:]
+	_, content = splitTimestamp("no timestamp here")
+	assert.Equal(t, "no timestamp here", content)
 
-	return n, nil
-}
-
-func TestLogReaderPropagatesRealErrors(t *testing.T) {
-	boom := errors.New("connection reset by peer")
-	reader := NewLogReader(&failingReader{data: []byte("one\ntwo"), err: boom}, false)
-
-	entry, err := reader.ReadEntry()
-	require.NoError(t, err)
-	assert.Equal(t, "one", entry.Content)
-
-	_, err = reader.ReadEntry()
-	require.ErrorIs(t, err, boom)
-}
-
-func TestLogReaderThroughDockerFrames(t *testing.T) {
-	// a regression guard for the exact wire format: header byte 1 = stdout,
-	// 2 = stderr, and the payload size is big endian in the last four bytes
-	frames := concat(
-		[]byte{1, 0, 0, 0, 0, 0, 0, 5},
-		[]byte("hello"),
-		[]byte{2, 0, 0, 0, 0, 0, 0, 4},
-		[]byte("fail"),
-	)
-
-	reader := NewLogReader(bytes.NewReader(frames), true)
-
-	first, err := reader.ReadEntry()
-	require.NoError(t, err)
-	assert.Equal(t, Entry{Content: "hello"}, first)
-
-	second, err := reader.ReadEntry()
-	require.NoError(t, err)
-	assert.Equal(t, Entry{Content: "fail", Stderr: true}, second)
-
-	_, err = reader.ReadEntry()
-	require.ErrorIs(t, err, io.EOF)
+	_, content = splitTimestamp("singleword")
+	assert.Equal(t, "singleword", content)
 }

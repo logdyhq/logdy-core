@@ -41,6 +41,10 @@ type fakeDocker struct {
 	logsQuery map[string]string
 	// logsRequests counts the requests per container.
 	logsRequests map[string]int
+	// events and stats are the NDJSON lines streamed on /events and
+	// /containers/<ref>/stats.
+	events []string
+	stats  []string
 }
 
 // find resolves a container the way the daemon does: by name or by id.
@@ -75,6 +79,28 @@ func startFakeDocker(t *testing.T, containers ...fakeContainer) (*docker.Client,
 		path := strings.TrimPrefix(r.URL.Path, "/containers/")
 
 		switch {
+		case r.URL.Path == "/events":
+			w.(http.Flusher).Flush()
+			daemon.mu.Lock()
+			lines := append([]string(nil), daemon.events...)
+			daemon.mu.Unlock()
+			for _, line := range lines {
+				fmt.Fprintln(w, line)
+			}
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+
+		case strings.HasSuffix(path, "/stats"):
+			w.(http.Flusher).Flush()
+			daemon.mu.Lock()
+			lines := append([]string(nil), daemon.stats...)
+			daemon.mu.Unlock()
+			for _, line := range lines {
+				fmt.Fprintln(w, line)
+			}
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+
 		case strings.HasSuffix(path, "/json"):
 			ref := strings.TrimSuffix(path, "/json")
 
@@ -402,4 +428,59 @@ func TestDockerSourceClientAccessor(t *testing.T) {
 	source := NewDockerSource(nil, make(chan Message, 1))
 
 	assert.Nil(t, source.Client())
+}
+
+// EnableEvents streams the daemon's events into the buffer: only interesting
+// events, labelled with the container and the docker source.
+func TestDockerSourceEvents(t *testing.T) {
+	client, daemon := startFakeDocker(t)
+	daemon.events = []string{
+		`{"Type":"container","Action":"die","Actor":{"ID":"cid","Attributes":{"name":"api"}},"time":1700000000,"timeNano":1700000000000000000}`,
+		`{"Type":"network","Action":"connect","Actor":{"ID":"net"}}`,
+	}
+	ch := make(chan Message, 10)
+	source := NewDockerSource(client, ch)
+	t.Cleanup(source.Close)
+	source.EnableEvents()
+
+	messages := collectMessages(t, ch, 1)
+	msg := messages[0]
+	assert.Contains(t, msg.Content, `"event":"die"`)
+	require.NotNil(t, msg.Origin)
+	assert.Equal(t, "api", msg.Origin.Container)
+	assert.Equal(t, "docker", msg.Origin.Source)
+	assert.Equal(t, "docker", msg.Origin.ApiSource)
+	assert.Equal(t, "api", msg.Origin.Service)
+	assert.Equal(t, "info", msg.Origin.Level)
+	assert.Equal(t, MessageTypeStdout, msg.Mtype)
+}
+
+// EnableStats streams resource stats alongside the logs, with the stats
+// interval throttling.
+func TestDockerSourceStats(t *testing.T) {
+	logs := frame(docker.StreamStdout, "2026-12-09T20:00:00Z started\n")
+	client, daemon := startFakeDocker(t, fakeContainer{id: "cid", name: "api", logs: logs, block: true})
+	daemon.stats = []string{`{"name":"/api","read":"2026-12-21T10:00:00Z","cpu_stats":{"cpu_usage":{"total_usage":2000},"system_cpu_usage":4000,"online_cpus":2},"precpu_stats":{"cpu_usage":{"total_usage":1000},"system_cpu_usage":2000},"memory_stats":{"usage":1048576,"limit":2097152},"pids_stats":{"current":7}}`}
+	ch := make(chan Message, 20)
+	source := NewDockerSource(client, ch)
+	t.Cleanup(source.Close)
+	source.EnableStats()
+
+	result := source.Attach(context.Background(), []string{"api"}, docker.LogOptions{
+		Tail:   docker.AllLogs,
+		Follow: true,
+	})
+	require.Empty(t, result.Failed)
+
+	messages := collectMessages(t, ch, 2)
+	var stats *Message
+	for i := range messages {
+		if messages[i].Origin != nil && strings.Contains(messages[i].Content, "docker_stats") {
+			stats = &messages[i]
+		}
+	}
+	require.NotNil(t, stats, "the stats tick did not arrive: %v", messages)
+	assert.Contains(t, stats.Content, `"container":"api"`)
+	assert.Equal(t, "api", stats.Origin.Container)
+	assert.Equal(t, "docker", stats.Origin.Source)
 }

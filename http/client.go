@@ -162,10 +162,6 @@ func (c *Client) flushSignal() {
 	}
 }
 
-func (c *Client) clearBuffer() {
-	c.buffer = []Message{}
-}
-
 func (c *Client) close() {
 	c.closeOnce.Do(func() {
 		c.done <- struct{}{}
