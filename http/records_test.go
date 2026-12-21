@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -904,4 +905,28 @@ func TestEngineVersionReportsTheBreserModuleVersion(t *testing.T) {
 	}
 
 	assert.Equal(t, "github.com/logdyhq/breser v0.0.0-test", engineVersion())
+}
+
+// A cancelled request stops a filtering scan: the filter is called per record,
+// so an expensive query must not pin CPU until the scan budget is used up.
+func TestWithRequestContextStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	filtered := withRequestContext(ctx, func(Message) (bool, error) {
+		calls++
+		return true, nil
+	})
+
+	ok, err := filtered(Message{})
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Equal(t, 1, calls)
+
+	cancel()
+	ok, err = filtered(Message{})
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, ok)
+	assert.Equal(t, 1, calls, "the cancelled context must short-circuit before the filter runs")
+
+	assert.Nil(t, withRequestContext(ctx, nil), "a nil filter stays nil")
 }

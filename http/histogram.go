@@ -707,6 +707,7 @@ func handleV1Histogram(clients *ClientsStruct) http.HandlerFunc {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return
 		}
+		filter = withRequestContext(r.Context(), filter)
 
 		// Facet selections are checked against the indexed facets, not the
 		// body: only the query filter materialises.

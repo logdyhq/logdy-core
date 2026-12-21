@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
@@ -161,4 +162,19 @@ func (c *ClientsStruct) queryMemoFor(query string) *queryMemo {
 	memo.base = firstSeq
 	c.queryMemos[key] = &queryMemoEntry{memo: memo, lastUsed: time.Now()}
 	return memo
+}
+
+// withRequestContext makes a record-by-record filter stop when the client goes
+// away: a cancelled request ends the scan instead of pinning CPU until the
+// scan budget is used up (an expensive Breser expression over a large window).
+func withRequestContext(ctx context.Context, filter func(models.Message) (bool, error)) func(models.Message) (bool, error) {
+	if filter == nil || ctx == nil {
+		return filter
+	}
+	return func(msg models.Message) (bool, error) {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		return filter(msg)
+	}
 }

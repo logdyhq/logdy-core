@@ -328,6 +328,7 @@ func handleV1Facets(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return
 		}
+		filter = withRequestContext(r.Context(), filter)
 
 		// Facet selections narrow the counts exactly as they narrow the records:
 		// checked against the indexed facets, never by materialising a message.
@@ -407,6 +408,7 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return
 		}
+		req.Filter = withRequestContext(r.Context(), req.Filter)
 
 		// A full scan walks every record; publish its progress so the UI can
 		// show the search is moving. The wrapper sits outermost, so it counts

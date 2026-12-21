@@ -113,6 +113,7 @@ func handleV1Signatures(config *Config, clients *ClientsStruct) http.HandlerFunc
 			httpError(err.Error(), w, http.StatusBadRequest)
 			return
 		}
+		req.Filter = withRequestContext(r.Context(), req.Filter)
 
 		result, err := clients.ReadWindow(req)
 		if err != nil {
