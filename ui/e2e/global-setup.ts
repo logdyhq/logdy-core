@@ -106,4 +106,7 @@ export default async function globalSetup() {
     process.env.LOGDY_E2E_URL = url
     process.env.LOGDY_E2E_PID = String(server.pid)
     process.env.LOGDY_E2E_DIR = workDir
+    // specs that need their own server (auth, live updates) spawn the same
+    // binary with their own temp working directory
+    process.env.LOGDY_E2E_BIN = binary
 }
