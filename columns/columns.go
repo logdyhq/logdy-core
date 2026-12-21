@@ -12,6 +12,7 @@ package columns
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -213,7 +214,7 @@ func Compile(layoutJSON []byte) (*Set, error) {
 	}
 
 	if strings.TrimSpace(parsed.Parser.TsCode) != "" {
-		value, err := set.vm.RunString("(" + parsed.Parser.TsCode + ")")
+		value, err := runCompile(set.vm, "("+parsed.Parser.TsCode+")", set.timeout)
 		if err != nil {
 			return nil, fmt.Errorf("parser: %w", err)
 		}
@@ -356,6 +357,26 @@ func transpile(tsCode string) (string, error) {
 	return string(result.Code), nil
 }
 
+// errCompileTimeout is the interrupt a layout's top-level code is stopped with:
+// the parser and the handler wrappers are evaluated at compile time, and a
+// layout with a top-level loop used to hang the compile (and every reader
+// waiting on the loader's mutex) forever.
+var errCompileTimeout = errors.New("layout code timed out while compiling")
+
+// runCompile evaluates the layout's top-level code with a deadline.
+func runCompile(vm *goja.Runtime, code string, d time.Duration) (goja.Value, error) {
+	if d <= 0 {
+		d = DefaultRecordTimeout
+	}
+	timer := time.AfterFunc(d, func() { vm.Interrupt(errCompileTimeout) })
+	defer timer.Stop()
+	value, err := vm.RunString(code)
+	if err != nil {
+		vm.ClearInterrupt()
+	}
+	return value, err
+}
+
 // compileHandler builds the same wrapper the UI builds in config.ts, including
 // its behaviour of stringifying a non-string `text` and turning a throw into an
 // error cell, so a handler behaves identically in both places.
@@ -376,7 +397,7 @@ func compileHandler(vm *goja.Runtime, js string) (goja.Callable, error) {
 		}
 	}})()`
 
-	value, err := vm.RunString(code)
+	value, err := runCompile(vm, code, DefaultRecordTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
 	}
@@ -401,7 +422,7 @@ func compileMiddleware(vm *goja.Runtime, js string) (goja.Callable, error) {
 		}
 	}})()`
 
-	value, err := vm.RunString(code)
+	value, err := runCompile(vm, code, DefaultRecordTimeout)
 	if err != nil {
 		return nil, fmt.Errorf("compile: %w", err)
 	}

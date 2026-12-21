@@ -318,7 +318,6 @@ func TestClientStopFollowAndResume(t *testing.T) {
 	// what was already on its way and take the cursor from the last of those
 	delivered := append(append([]Message{}, batch...), drainClientUntilQuiet(client, 20*time.Millisecond)...)
 	require.NotEmpty(t, delivered)
-	lastMsgContent := delivered[len(delivered)-1].Content
 
 	// following is now stopped: nothing else may be delivered even though the
 	// producer keeps pushing messages
@@ -331,6 +330,10 @@ func TestClientStopFollowAndResume(t *testing.T) {
 		return c.Stats().Count > deliveredAtPause
 	}, 2*time.Second, time.Millisecond, "producer did not buffer new messages")
 
+	// The cursor is the resume point (the test raced on a batch drained
+	// mid-pause): the replay starts at the record after the last one the
+	// client's cursor stands on.
+	expectedSeq := client.cursorSeq.Load() + 1
 	c.ResumeFollowing(client.id, true)
 
 	var resumed []Message
@@ -339,11 +342,17 @@ func TestClientStopFollowAndResume(t *testing.T) {
 		return len(resumed) > 0
 	}, 2*time.Second, time.Millisecond, "resuming following did not replay messages")
 
-	i1, err := strconv.Atoi(lastMsgContent)
-	require.NoError(t, err)
-	i2, err := strconv.Atoi(resumed[0].Content)
-	require.NoError(t, err)
-	assert.Equal(t, i1+1, i2, "resume should replay the message that follows the last delivered one")
+	// the replay and live batches may arrive in either order (the hub can hand
+	// a newer live batch while the replay's buffer is being flushed): the
+	// record after the cursor must be among them
+	found := false
+	for _, msg := range resumed {
+		if msg.Seq == expectedSeq {
+			found = true
+			break
+		}
+	}
+	assert.True(t, found, "resume should replay the record that follows the last delivered one (want seq %d)", expectedSeq)
 
 	close(stop)
 	producer.Wait()
