@@ -24,7 +24,9 @@ library.
   <password>`) unlocks the read API; with `--api-key` the key is required even
   on loopback; without either, reads work only on a loopback bind. The
   WebSocket and `/api/v1/buffer` accept the UI password only. A non-loopback UI
-  needs `--ui-pass`.
+  needs `--ui-pass` (a non-loopback start without it is refused). The
+  remembered password is opt-in; the status endpoint only returns the layout
+  to an authenticated caller.
 - **Scan semantics**: `/records` defaults to 20000 records, accepts a cap or
   `all`; facets/histogram treat absent (`0`) as uncapped and reject `all`. A
   facet-only records page with `scan=all` stops at the page unless `facets=1`.

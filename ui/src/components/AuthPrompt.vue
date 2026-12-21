@@ -7,7 +7,9 @@ const pass = ref<string>("")
 const input = ref<HTMLInputElement>()
 const loading = ref<boolean>()
 const msg = ref<string>()
-const remember = ref<boolean>(true)
+// Persisting the password is an explicit opt-in: it lives in localStorage,
+// which a stored-XSS or an extension shares with the page.
+const remember = ref<boolean>(false)
 
 const emit = defineEmits<{
     (e: 'success'): void,

@@ -71,6 +71,12 @@ progress. `/api/v1/scan-status` reports the heavy-scan progress.
   password (the read API only accepts the API key or the UI password, and the
   browser cannot send the API key). The Docker image reads `LOGDY_UI_PASS`;
   the systemd unit reads `/etc/logdy/logdy.env`.
+- The UI password travels in the request URL (the read API and WebSocket take
+  it as `?password=`), so terminate TLS at a reverse proxy when the network is
+  not trusted; the proxy's access logs will contain the password unless URL
+  logging is disabled. "Remember password" is opt-in (localStorage);
+  `allowHtmlInText` on a column is an explicit opt-in because the cell's HTML
+  renders in the UI's origin.
 - The read API's auth rules and the WebSocket's are in [read-api](read-api.md)
   and [websocket](websocket.md). The Host allow-list refuses a DNS-rebinding
   `Host`; a reverse proxy must listen on localhost or forward an IP Host.
