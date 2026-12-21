@@ -472,6 +472,15 @@ a key the API is only served when Logdy is bound to loopback (`--ui-ip
 key. This keeps `node app.js | logdy` usable without handing the buffer to the
 network.
 
+The UI password works here too: `?password=<ui password>` or `Authorization:
+Bearer <ui password>` unlocks the read API, which is what the browser UI uses.
+The precedence is: UI password, then the API key (when `--api-key` is set a
+missing key answers `401`, even on loopback), then the loopback-only rule
+(`403` otherwise). `/api/v1/buffer` and the WebSocket are guarded by the UI
+password only — the API key is not accepted there. When the UI is bound off
+loopback, set `--ui-pass`: the browser can send the password, never the API
+key, and without a password the UI shows no rows.
+
 `GET /api/v1/meta` describes what the buffer still holds:
 
 ```json
@@ -480,13 +489,19 @@ network.
  "dropped_total":150,"engine":"github.com/logdyhq/breser v0.1.0"}
 ```
 
-`GET /api/v1/records` returns a bounded page, newest first unless paged:
+`GET /api/v1/records` returns a bounded page, oldest first unless `order=desc`
+(the UI always sends `order=desc`):
 
 | query parameter | meaning |
 | --- | --- |
 | `limit` | records to return (default 50, max 500) |
 | `bytes` | payload budget for the page (default 256 KiB, max 1 MiB) |
-| `scan` | records to examine at most (default 20000); bounds a filtered read |
+| `scan` | records to examine at most: a positive cap, or the literal `all` (the whole window; progress via `/api/v1/scan-status`). Default 20000. A facet selection with `scan=all` stops once the page is full; add `facets=1` to count over the whole window |
+| `facet` | repeatable `Name:value` selection; values of one name are OR, different names AND. Applied against the facet index — no body |
+| `facets` | `facets=1` also returns the facet counts over the examined window |
+| `columns` | `columns=0` skips the layout column rendering |
+| `order` | `desc` for newest first (default `asc`) |
+| `before_seq` | page backwards: the newest matches with a seq below this |
 | `q` | a [Breser](https://logdy.dev/docs/breser) query over `{data, raw, ts, origin}` |
 | `from` / `to` | timestamps in ms that bound the *scan*, not just the result (see below) |
 | `after_seq` | continue after a seq number |
@@ -533,6 +548,39 @@ page.
 This means the TypeScript columns an agent sees through the API are the same ones
 a human sees in the browser: one implementation, not two.
 
+### Layout and columns
+
+The UI saves its layout to `logdy.config.json` in the working directory (or the
+file `--config` names). The server compiles it, applies it to every record, and
+reloads when the file changes. A column either declares its extraction — no
+JavaScript:
+
+```json
+{"id": "level", "name": "Level", "from": "level", "type": "string", "faceted": true}
+{"id": "ms", "name": "Duration", "from": "context.ms", "type": "number"}
+{"id": "when", "name": "When", "from": "when", "type": "timestamp", "dateFormat": "2006-01-02 15:04:05"}
+{"id": "ok", "name": "OK", "from": "flags.ok", "type": "bool"}
+```
+
+- `from` is a dotted path into the record's JSON payload (not the query
+  envelope). `type` is `string` (the default), `number`, `bool` or `timestamp`.
+  A timestamp renders as `YYYY-MM-DD HH:MM:SS`; `dateFormat` pins a Go layout
+  (the default `auto` recognises RFC 3339 and the common legacy forms). A value
+  that does not parse becomes an `error` cell and never fails the page; a
+  missing path is an empty cell.
+- `faceted: true` indexes the column at ingest. `GET /api/v1/facets` counts it
+  over the whole buffer; `facet=<name>:<value>` selects it on the records, the
+  facets and the histogram (the facet name is the column's `name`).
+- A column with `from` never pays for JavaScript. `handlerTsCode` stays the
+  escape hatch — the handler runs in the goja sandbox with a 100 ms per-record
+  timeout and a throw becomes an `error` cell. `parser.tsCode` turns a
+  plain-text line into fields (the timestamp it returns stamps the record) for
+  layouts that read non-JSON input; `settings.middlewares` transform the record
+  before it is buffered.
+- A layout that does not compile is reported as `columns_error` on
+  `GET /api/v1/meta` and left out until it does; `meta` lists the compiled
+  columns, `columns=0` skips the rendering.
+
 ### Facets
 
 `GET /api/v1/facets` counts the values of every faceted column for a query. The
@@ -553,6 +601,18 @@ records must not see the sidebar numbers move under it.
 
 `facet_records` is how many records matched; `scanned` is how many were examined
 — they differ when a timeframe leaves most of the buffer outside the window.
+
+A selection (`?facet=Name:value`) is matched against the indexed facet values,
+never the body. Values of one name are OR, different names AND, and a group
+keeps its sibling values of its own name: selecting `level=error` still lists
+`info` and its count (the self-excluding count). The same selection filters
+`/api/v1/records` and `/api/v1/histogram`.
+
+The synthetic facet `origins` splits records by where they came from:
+`origin_source_<source>` (with `|<file base>` for file tails),
+`origin_container_<name>`, `origin_file_<name>`, `origin_port_<port>`, or
+`origin_na`. It is selectable like any facet, and `group=origins` splits the
+chart by it.
 
 ### Histogram
 
@@ -611,6 +671,34 @@ response — there are no lifetime counts and no claim about what fell out of th
 buffer. `hash` is 16 hex characters (64-bit FNV-1a) so a client can cache a
 signature across polls.
 
+### WebSocket
+
+`GET /ws` upgrades to a WebSocket. `?password=<ui password>` is required when
+`--ui-pass` is set. There are two modes:
+
+**Row consumers (`?should_follow=true`)** get the classic log stream: the last
+100 records as a `log_bulk`, then live batches as `log_bulk` messages, with a
+`client_msg_status` after each (the client's cursor, whether it is following,
+and the buffer stats). A row that is valid JSON equal to its payload no longer
+ships a second copy: `json_content` is `null` when `content` is the JSON line
+itself — parse `content` when `is_json` is true. Batches are identical for every
+follower and are marshaled once per batch. A follower that falls behind drops
+batches (the seq cursor in `client_msg_status` and the read API's `dropped` let
+it catch up); a slow consumer never stalls the ingest. permessage-deflate
+(RFC 7692) is negotiated when the client offers it.
+
+**The Web UI (`?signal=1`)** is told only that records arrived and reads the rows
+over HTTP: one frame per flush window,
+`{"message_type":"new_data","seq":<newest seq>,"count":<records in the window>}`.
+The counts coalesce — when a frame is already waiting, the next carries the
+latest seq and the full count — and no rows, column rendering or bodies are
+produced for a signal client.
+
+`?should_follow=false` joins without following. Follow state is changed with
+`POST api/client/set-status?status=following|stopped&from_cursor=1` (the UI's
+pause/resume). The socket uses the same-origin check: a page on another origin
+cannot open it, while a non-browser client (no `Origin` header) still can.
+
 ## Testing
 
 ```bash
@@ -632,7 +720,7 @@ Two gates make a change that costs time or memory visible:
 - **Allocation budgets** live in the ordinary test run (`TestPerf…` in `http`,
   `columns`, `sources`): the incremental facet/histogram reads, the cached
   body materialize, the group extraction, the declarative `Evaluate` and the
-  JSON line ingest, plus the struct sizes (`histMatch` 40 bytes, `Row` 56).
+  JSON line ingest, plus the struct sizes (`histMatch` 48 bytes, `Row` 56).
 - **Benchmarks** are compared with the committed baseline:
   `make bench` (or `./scripts/bench.sh`) prints every benchmark against
   `bench/baseline.txt` and exits non-zero when the allocations, the bytes or
@@ -640,6 +728,9 @@ Two gates make a change that costs time or memory visible:
   intended change, record the new baseline with `make bench-baseline`.
   Timings are only gated on the machine/Go version the baseline was recorded
   on; allocations and bytes are compared everywhere.
+
+The recorded figures (the box, the local benchmarks, what changed and why) are
+in [docs/performance.md](docs/performance.md).
 
 `example-app` is a demo program and `tests/` is the e2e suite: neither contains
 backend logic, so both are excluded from the coverage number.

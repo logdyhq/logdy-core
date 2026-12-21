@@ -41,7 +41,7 @@ tail read now walks backwards from the newest row and stops once the page
 query — those still need the whole window. The scan progress wrapper is only
 applied to query filters, so a facet-only read stays on the index path. The
 50k-row benchmark read is ~79µs (1002 allocs, the 500-row page); the box's
-`scan=all&facet=level:debug` page returns in ~2–5 ms.
+`scan=all&facet=level:debug` page returns in ~0.3 ms (measured after the fix).
 
 The sidebar and the chart keep one state per question (query, group, window,
 scan budget, layout epoch) and count only the rows after their seq watermark.
