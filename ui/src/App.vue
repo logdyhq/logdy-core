@@ -436,8 +436,19 @@ onMounted(async () => {
   })
 })
 
-const postAuth = () => {
+const postAuth = async () => {
   store.modalShow = ""
+  // the status stops carrying the layout for an unauthenticated caller: now
+  // that the password is known to be valid (or none is required), fetch it
+  // again with the credential before loading the config
+  const password = store.getPassword()
+  if (password) {
+    const authed = await client.sendGet<InitSettings>("status?password=" + encodeURIComponent(password))
+    if (authed.status === 200 && authed.json) {
+      store.initSettings = authed.json
+      document.title = pageTitle(authed.json?.uiTitle)
+    }
+  }
   connectToWs()
   if (store.initSettings?.analyticsEnabled) {
     loadAnalytics(false)

@@ -409,3 +409,35 @@ func TestHandleStatusPrefersTheUsersFileOverTheDefaultLayout(t *testing.T) {
 	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &init))
 	assert.JSONEq(t, `{"name":"mine"}`, init.ConfigStr)
 }
+
+// The layout carries column JavaScript and data-derived names, and the UI asks
+// for the status before it knows whether a password is needed: the layout only
+// goes to an authenticated caller (the UI refetches after login).
+func TestHandleStatusHidesTheLayoutWithoutThePassword(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "custom.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"name":"from-flag"}`), 0o644))
+
+	config := &Config{UiTitle: "title", HttpPathPrefix: "/", ConfigFilePath: path, UiPass: "secret"}
+	f := newHandlersFixture(t)
+
+	get := func(target string, header http.Header) InitMessage {
+		recorder := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		for k, v := range header {
+			req.Header[k] = v
+		}
+		handleStatus(config, f.clients)(recorder, req)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		var init InitMessage
+		require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &init))
+		return init
+	}
+
+	assert.Empty(t, get("/api/status", nil).ConfigStr, "no password")
+	assert.Empty(t, get("/api/status?password=wrong", nil).ConfigStr, "wrong password")
+	assert.JSONEq(t, `{"name":"from-flag"}`, get("/api/status?password=secret", nil).ConfigStr, "the password")
+	assert.JSONEq(t, `{"name":"from-flag"}`, get("/api/status", http.Header{"Authorization": {"Bearer secret"}}).ConfigStr, "the bearer password")
+	// the rest of the status is what the pre-login UI needs
+	assert.Equal(t, "title", get("/api/status", nil).UiTitle)
+}

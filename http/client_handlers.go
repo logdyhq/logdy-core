@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -61,6 +62,16 @@ func handleStatus(config *Config, clients *ClientsStruct) func(w http.ResponseWr
 				"file": LOGDY_CONFIG_ENV_FILE,
 			}).Info("Loading local env file")
 			configStr = utils.LoadFile(LOGDY_CONFIG_ENV_FILE)
+		}
+
+		// The layout carries the column JavaScript and data-derived names, and
+		// the UI fetches the status before it has checked the password. Only an
+		// authenticated caller gets it; the UI refetches after login.
+		if config.UiPass != "" {
+			bearer, _ := strings.CutPrefix(r.Header.Get(API_KEY_HEADER_NAME), "Bearer ")
+			if !secretEqual(r.URL.Query().Get("password"), config.UiPass) && !secretEqual(bearer, config.UiPass) {
+				configStr = ""
+			}
 		}
 
 		newVersion, _ := utils.IsNewVersionAvailable()
