@@ -2,6 +2,9 @@
 import { ref } from 'vue';
 import { Layout } from '../config';
 import { client } from '../api';
+import { useMainStore } from '../store';
+
+const store = useMainStore()
 
 const props = defineProps<{
     layout: Layout
@@ -27,7 +30,7 @@ const copy = () => {
 }
 
 const save = async() => {
-    let res = await client.configSave(exportLayout())
+    let res = await client.configSave(exportLayout(), store.getPassword())
     if(res.status !== 200){
         savedError.value = true
         return

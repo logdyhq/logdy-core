@@ -77,8 +77,10 @@ class httpClient {
         }
     }
 
-    async configSave(layout: string) {
-        return this.sendPost("config/save", {
+    // The layout carries the column TypeScript handlers that run in the
+    // server, so it is authenticated like the docker/sources endpoints.
+    async configSave(layout: string, password: string) {
+        return this.sendPost(`config/save?password=${encodeURIComponent(password)}`, {
             layout
         })
     }

@@ -1,7 +1,6 @@
 package http
 
 import (
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -31,7 +30,7 @@ func handleLog(messageChannel chan models.Message) func(w http.ResponseWriter, r
 		}
 
 		var p LogRequest
-		err := json.NewDecoder(r.Body).Decode(&p)
+		err := decodeJSONBody(r, &p, 8<<20)
 
 		if err != nil {
 			httpError(err.Error(), w, http.StatusInternalServerError)

@@ -165,7 +165,40 @@ parse: {type: plain}
 
 	_, err = mgr.AttachItems("custom", []string{filepath.Join(dir, "missing.log")}, true)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "no such file")
+	assert.Contains(t, err.Error(), "unknown item")
+}
+
+// A pick may only name items the source's detection lists: an arbitrary path
+// must not turn the attach API into a read of any file the process can open.
+func TestAttachItemsRejectsPathsTheDetectionDoesNotList(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.log")
+	b := filepath.Join(dir, "b.log")
+	require.NoError(t, os.WriteFile(a, []byte("from a\n"), 0644))
+	require.NoError(t, os.WriteFile(b, []byte("from b\n"), 0644))
+
+	d, err := ParseDescriptor([]byte(`
+source: custom
+detect: [{dir: ` + dir + `}]
+read:
+  type: tail
+  paths: ["` + a + `"]
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	reg := &Registry{byName: map[string]*Descriptor{"custom": d}, order: []string{"custom"}, overridden: map[string]string{}}
+	mgr := NewManager(make(chan models.Message, 4), reg)
+	defer mgr.Close()
+
+	// b.log exists and is readable, but the source's detection lists only a.log
+	_, err = mgr.AttachItems("custom", []string{b}, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown item")
+
+	_, err = mgr.AttachItems("custom", []string{"/etc/hosts"}, true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown item")
 }
 
 // A picked load counts the files' lines so the panel can show how much of a

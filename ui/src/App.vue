@@ -105,7 +105,7 @@ const loadColumnsFromLayout = () => {
 // and other browsers see a stale layout.
 const persistLayout = () => {
   storageLayout.update('main', store.layout as Layout)
-  void client.configSave(JSON.stringify((store.layout as Layout).toObj(), null, '\t')).catch(() => {
+  void client.configSave(JSON.stringify((store.layout as Layout).toObj(), null, '\t'), store.getPassword()).catch(() => {
     // demo mode or a server that cannot write: the local copy still holds
   })
 }

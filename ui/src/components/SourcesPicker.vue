@@ -508,7 +508,7 @@ const applyWizard = async () => {
     // the layout must be on the server before the rows arrive: the per-line
     // parser and the column set are applied at ingest
     try {
-        await client.configSave(JSON.stringify((store.layout as any).toObj(), null, "\t"))
+        await client.configSave(JSON.stringify((store.layout as any).toObj(), null, "\t"), store.getPassword())
     } catch {
         // the attach still runs: the local copy holds the layout
     }

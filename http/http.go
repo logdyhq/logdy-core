@@ -140,7 +140,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		http.HandleFunc(config.HttpPathPrefix+"api/client/set-status", handleClientStatus(clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/client/load", handleClientLoad(clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/client/peek-log", handleClientPeek(clients))
-		http.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave())
+		http.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave(config.UiPass))
 		http.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		http.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
 
@@ -157,7 +157,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/set-status", handleClientStatus(clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/load", handleClientLoad(clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/peek-log", handleClientPeek(clients))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave())
+		serveMux.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave(config.UiPass))
 		serveMux.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		serveMux.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
 
@@ -171,8 +171,19 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 }
 
 // listenAndServe is a seam so tests can exercise the address wiring without
-// binding a port.
-var listenAndServe = http.ListenAndServe
+// binding a port. The default server sets the timeouts the bare ListenAndServe
+// lacks: a client that opens a connection and dribbles headers (slowloris)
+// must not hold a goroutine forever.
+var listenAndServe = func(addr string, handler http.Handler) error {
+	return (&http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}).ListenAndServe()
+}
 
 // startDebugListener serves pprof on localhost only — never on the public
 // address. A heap profile is how "117MB for 36MB of data" gets attributed

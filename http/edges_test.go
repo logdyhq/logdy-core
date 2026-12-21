@@ -71,7 +71,7 @@ func TestSettingsSaveReportsWriteFailures(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o500))
 
 	recorder := httptest.NewRecorder()
-	handleClientSettingsSave()(recorder, httptest.NewRequest(http.MethodPost, "/api/config/save",
+	handleClientSettingsSave("")(recorder, httptest.NewRequest(http.MethodPost, "/api/config/save",
 		stringsReader(`{"layout":"{}"}`)))
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)

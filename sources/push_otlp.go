@@ -83,7 +83,13 @@ func startOTLPListener(ctx context.Context, addr string, emit pushEmitter) (stri
 		w.WriteHeader(http.StatusOK)
 	})
 
-	server := &http.Server{Handler: mux}
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+		MaxHeaderBytes:    1 << 20,
+	}
 	bound := listener.Addr().String()
 	utils.Logger.WithFields(logrus.Fields{"addr": bound}).Info("Listening for OTLP/HTTP logs (JSON)")
 

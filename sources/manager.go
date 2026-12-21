@@ -348,6 +348,23 @@ func (m *Manager) AttachItems(source string, ids []string, follow bool) (*Attach
 		return nil, fmt.Errorf("unknown source %q", source)
 	}
 
+	if len(ids) > 0 {
+		// A pick may only name items the source's own detection lists. The ids
+		// come from the client, so accepting an arbitrary path here would turn
+		// the attach API into a file read of anything the process can open.
+		allowed := map[string]bool{}
+		for _, det := range DetectAll([]*Descriptor{d}) {
+			for _, item := range det.Items {
+				allowed[item.ID] = true
+			}
+		}
+		for _, id := range ids {
+			if !allowed[id] {
+				return nil, fmt.Errorf("unknown item %q for source %q", id, source)
+			}
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if r, exists := m.runs[source]; exists {

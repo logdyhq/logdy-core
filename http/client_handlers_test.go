@@ -223,7 +223,7 @@ func TestHandleClientSettingsSave(t *testing.T) {
 	layout := `{"name":"saved","columns":[]}`
 
 	recorder := httptest.NewRecorder()
-	handleClientSettingsSave()(recorder, httptest.NewRequest(http.MethodPost, "/api/config/save",
+	handleClientSettingsSave("")(recorder, httptest.NewRequest(http.MethodPost, "/api/config/save",
 		strings.NewReader(fmt.Sprintf(`{"layout":%q}`, layout))))
 	require.Equal(t, http.StatusOK, recorder.Code)
 
@@ -237,7 +237,7 @@ func TestHandleClientSettingsSave(t *testing.T) {
 
 	t.Run("invalid body", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
-		handleClientSettingsSave()(recorder, httptest.NewRequest(http.MethodPost, "/api/config/save", strings.NewReader("{")))
+		handleClientSettingsSave("")(recorder, httptest.NewRequest(http.MethodPost, "/api/config/save", strings.NewReader("{")))
 		assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	})
 }

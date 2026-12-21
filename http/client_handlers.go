@@ -26,7 +26,7 @@ func handleCheckPass(uiPass string) func(w http.ResponseWriter, r *http.Request)
 			return
 		}
 
-		if pass == "" || uiPass != pass {
+		if pass == "" || !secretEqual(uiPass, pass) {
 			utils.Logger.WithFields(logrus.Fields{
 				"ip": r.RemoteAddr,
 				"ua": r.Header.Get("user-agent"),
@@ -95,15 +95,16 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 		EnableCompression: true,
 		ReadBufferSize:    1024,
 		WriteBufferSize:   1024,
-		CheckOrigin: func(r *http.Request) bool {
-			return true
-		},
+		// No CheckOrigin override: gorilla's default requires the browser's
+		// Origin to match the request host, which is what stops a page on
+		// another site from hijacking this websocket (the rows of every log
+		// are the prize). Non-browser clients send no Origin and are allowed.
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 
 		if uiPass != "" {
 			pass := r.URL.Query().Get("password")
-			if pass == "" || uiPass != pass {
+			if pass == "" || !secretEqual(uiPass, pass) {
 				utils.Logger.WithFields(logrus.Fields{
 					"ip": r.RemoteAddr,
 					"ua": r.Header.Get("user-agent"),
@@ -119,6 +120,10 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 			fmt.Println(err)
 			return
 		}
+
+		// the browser UI only listens; a client that writes a message would
+		// only be able to grow the connection's read buffer
+		conn.SetReadLimit(1 << 20)
 
 		utils.Logger.Info("New Web UI client connected")
 
@@ -319,15 +324,21 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 	}
 }
 
-func handleClientSettingsSave() func(w http.ResponseWriter, r *http.Request) {
+func handleClientSettingsSave(uiPass string) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// the saved layout carries TypeScript column handlers that run in this
+		// process on every record: it must not be writable by a page on
+		// another origin or by a caller without the UI password
+		if !uiPasswordAllowed(r, w, uiPass) {
+			return
+		}
 		type Req struct {
 			Layout string `json:"layout"`
 		}
 
 		var p Req
 
-		err := json.NewDecoder(r.Body).Decode(&p)
+		err := decodeJSONBody(r, &p, 1<<20)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -429,7 +440,7 @@ func handleClientPeek(clients *ClientsStruct) func(w http.ResponseWriter, r *htt
 
 		// Try to decode the request body into the struct. If there is an error,
 		// respond to the client with the error message and a 400 status code.
-		err := json.NewDecoder(r.Body).Decode(&p)
+		err := decodeJSONBody(r, &p, 8<<20)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

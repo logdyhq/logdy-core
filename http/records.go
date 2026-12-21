@@ -249,7 +249,7 @@ func handleV1Buffer(clients *ClientsStruct, uiPass string) func(http.ResponseWri
 			Records int64 `json:"records"`
 			Bytes   int64 `json:"bytes"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := decodeJSONBody(r, &req, 1<<20); err != nil {
 			jsonError(w, http.StatusBadRequest, "invalid body")
 			return
 		}
@@ -838,7 +838,7 @@ func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		bearer, _ := strings.CutPrefix(r.Header.Get(API_KEY_HEADER_NAME), "Bearer ")
 
-		if config.UiPass != "" && (r.URL.Query().Get("password") == config.UiPass || bearer == config.UiPass) {
+		if config.UiPass != "" && (secretEqual(r.URL.Query().Get("password"), config.UiPass) || secretEqual(bearer, config.UiPass)) {
 			f(w, r)
 			return
 		}
@@ -848,7 +848,7 @@ func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 				httpError("Missing '"+API_KEY_HEADER_NAME+"' header with the api key", w, http.StatusUnauthorized)
 				return
 			}
-			if bearer != config.ApiKey {
+			if !secretEqual(bearer, config.ApiKey) {
 				httpError("Invalid api key", w, http.StatusUnauthorized)
 				return
 			}

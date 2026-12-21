@@ -69,11 +69,15 @@ type dockerDetachRequest struct {
 // not scoped to a websocket client (the buffer is shared by every tab, so there
 // is no client id to check). It writes the error response when it refuses.
 func uiPasswordAllowed(r *http.Request, w http.ResponseWriter, uiPass string) bool {
+	if !sameOriginRequest(r) {
+		httpError("cross-origin request refused", w, http.StatusForbidden)
+		return false
+	}
 	if uiPass == "" {
 		return true
 	}
 
-	if exporterPassword(r) == uiPass {
+	if secretEqual(exporterPassword(r), uiPass) {
 		return true
 	}
 
