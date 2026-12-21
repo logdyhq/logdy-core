@@ -1,13 +1,16 @@
 package sources
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/logdyhq/logdy-core/contentstore"
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -407,4 +410,497 @@ map:
 	assert.True(t, paths["timestamp"])
 	assert.True(t, paths["stream"], "the filename fields merge into the inventory")
 	assert.True(t, paths["app"])
+}
+
+// ---------------------------------------------------------------------------
+// composite labels, rule kinds and the ingest's side paths
+// ---------------------------------------------------------------------------
+
+// compositeJSONDescriptor exercises multi-part label templates over a filename
+// with fields of every JSON kind, and the exact/range/digit-class rule tiers.
+const compositeJSONDescriptor = `
+source: composite
+description: test
+detect: [{dir: .}]
+read:
+  type: tail
+  paths: ["testdata/pm2/*.log"]
+parse:
+  type: json
+  file_pattern: '^(?P<app>.+?)-(?P<stream>out|error)\.log$'
+map:
+  source: "svc:{app}"
+  service: "{app}/{stream}/{val}/{arr}/{obj}/{num}/{boolv}/{nul}/{empty}/{missing}"
+  unit: "{host.name}"
+  level:
+    from: level,stream
+    "400-499": warn
+    "400-450": warn
+    "500-599": error
+    "5xx": error
+    error: error
+    warn: warn
+    info: info
+    default: info
+`
+
+func TestJSONFastCompositeLabelsMatchReference(t *testing.T) {
+	d, err := ParseDescriptor([]byte(compositeJSONDescriptor))
+	require.NoError(t, err)
+
+	paths := []string{"/var/log/api-out.log", "/var/log/worker-error.log"}
+	lines := []string{
+		`{"timestamp":"2026-12-11T20:12:12.311Z","level":"error","val":"a\"b\ncaf\u00e9","arr":[1, 2, {"a": 3}],"obj":{},"num":42.5,"boolv":true,"nul":null,"empty":"","host":{"name":"srv-1"}}`,
+		`{"timestamp":"2026-12-11T20:12:12.311\u005a","level":"404","val":"plain","arr":[1,2],"obj":{"a": 1},"num":7,"boolv":false,"nul":null,"empty":"x","host":{"name":"srv-2"}}`,
+		`{"level":"503","val":"x","boolv":true,"host":{"name":"srv-3"}}`,
+		`{"level":404,"val":"x"}`,
+		`{"level":"   ","val":"x"}`,
+		`{"level":"ÄRNING","val":"x"}`,
+		`{"level":"ERROR","val":"x"}`,
+		`{"level":"warning","val":"x"}`,
+		`{"level":null,"val":"x"}`,
+		`{"level":"","stream":"error","val":"x"}`,
+		`{"level":"5","val":"x"}`,
+		`{"app":"explicit","level":"info"}`,
+		`{"app":"","level":"info"}`,
+		`{"app":{"nested":true},"level":"info"}`,
+		`{"app":{},"level":"info"}`,
+		`{"level":"info"}`,
+	}
+	// Exact-match, range, digit-class and fallback levels per line. Line 8
+	// (level null) falls through to the filename's stream, which differs for
+	// the two paths.
+	levels := []string{
+		"error", "warn", "error", "warn", "info", "info", "error", "info",
+		"", "error", "error", "info", "info", "info", "info", "info",
+	}
+	require.Len(t, levels, len(lines))
+
+	for _, path := range paths {
+		for i, line := range lines {
+			require.True(t, json.Valid([]byte(line)), "test line %d must be valid JSON", i)
+			msg := path + " line " + line
+
+			refTs, refOK, refLabs, refOrigin := referenceJSON(t, d, path, line)
+			fastTs, fastOK, fastLabs, fastOrigin := jsonFastResult(t, d, path, line)
+
+			assert.Equal(t, refOK, fastOK, msg)
+			if refOK && fastOK {
+				assert.True(t, refTs.Equal(fastTs), "%s: ts %v != %v", msg, refTs, fastTs)
+			}
+			assert.Equal(t, refLabs, fastLabs, msg)
+			assert.Equal(t, refOrigin, fastOrigin, msg)
+
+			wantLevel := levels[i]
+			if wantLevel == "" {
+				wantLevel = "info"
+				if path == paths[1] {
+					wantLevel = "error"
+				}
+			}
+			assert.Equal(t, wantLevel, fastLabs.Level, msg)
+		}
+	}
+
+	// the composite templates really render the line's values
+	_, _, labs, _ := jsonFastResult(t, d, paths[0], lines[0])
+	assert.Equal(t, "svc:api", labs.Source)
+	assert.Equal(t, "srv-1", labs.Unit)
+	assert.Equal(t,
+		"api/out/a\"b\ncafé/[1,2,{\"a\":3}]/{}/42.5/true///",
+		labs.Service)
+}
+
+// The modulo rule, the non-ASCII value path and the empty/absent fallbacks.
+func TestJSONFastModuloAndNonASCIILevelsMatchReference(t *testing.T) {
+	d, err := ParseDescriptor([]byte(richJSONDescriptor))
+	require.NoError(t, err)
+	lines := []string{
+		`{"severity":"9"}`,
+		`{"severity":"8"}`,
+		`{"severity":"11"}`,
+		`{"severity":" 3 "}`,
+		`{"severity":"ÄRNING"}`,
+		`{"severity":"   "}`,
+		`{"severity":null}`,
+		`{"severity":"3"}`,
+		`{"severity":3}`,
+	}
+	want := []string{"alert", "emerg", "err", "err", "unknown", "unknown", "unknown", "err", "err"}
+	require.Len(t, want, len(lines))
+
+	for i, line := range lines {
+		refTs, refOK, refLabs, refOrigin := referenceJSON(t, d, "/var/log/app.log", line)
+		fastTs, fastOK, fastLabs, fastOrigin := jsonFastResult(t, d, "/var/log/app.log", line)
+		msg := "line " + line
+		assert.Equal(t, refOK, fastOK, msg)
+		if refOK && fastOK {
+			assert.True(t, refTs.Equal(fastTs), "%s: ts %v != %v", msg, refTs, fastTs)
+		}
+		assert.Equal(t, refLabs, fastLabs, msg)
+		assert.Equal(t, refOrigin, fastOrigin, msg)
+		assert.Equal(t, want[i], fastLabs.Level, msg)
+	}
+}
+
+// An empty rendered source falls back to the template's raw text, exactly as
+// the field-map labeler does.
+func TestJSONFastSourceFallsBackToRawTemplate(t *testing.T) {
+	d, err := ParseDescriptor([]byte(`
+source: fallback
+detect: [{dir: .}]
+read: {type: tail, paths: ["x"]}
+parse:
+  type: json
+  file_pattern: '^(?P<app>.+?)-(?P<stream>out|error)\.log$'
+map:
+  source: "{missing}"
+  service: "svc-{app}"
+  level:
+    from: level
+    info: info
+    default: info
+`))
+	require.NoError(t, err)
+
+	lines := []string{`{"level":"info"}`, `{"level":"info","missing":"present"}`}
+	wantSource := []string{"{missing}", "present"}
+	for i, line := range lines {
+		refTs, refOK, refLabs, refOrigin := referenceJSON(t, d, "/var/log/api-out.log", line)
+		fastTs, fastOK, fastLabs, fastOrigin := jsonFastResult(t, d, "/var/log/api-out.log", line)
+		assert.Equal(t, refOK, fastOK, line)
+		if refOK && fastOK {
+			assert.True(t, refTs.Equal(fastTs), "%s: ts %v != %v", line, refTs, fastTs)
+		}
+		assert.Equal(t, refLabs, fastLabs, line)
+		assert.Equal(t, refOrigin, fastOrigin, line)
+		assert.Equal(t, wantSource[i], fastLabs.Source, line)
+		assert.Equal(t, "svc-api", fastLabs.Service, line)
+	}
+}
+
+func TestJSONFastBootClock(t *testing.T) {
+	boot := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	orig := readBootClock
+	readBootClock = func() (time.Time, bool) { return boot, true }
+	t.Cleanup(func() { readBootClock = orig })
+
+	d, err := ParseDescriptor([]byte(`
+source: bootjson
+detect: [{dir: .}]
+read: {type: tail, paths: ["x"]}
+parse:
+  type: json
+  ts_base: boot
+map:
+  source: bootjson
+`))
+	require.NoError(t, err)
+
+	jf := newJSONFast(d)
+	jf.scan(`{"timestamp":1234.5,"level":"info"}`)
+	ts, ok := jf.timestamp()
+	require.True(t, ok)
+	assert.True(t, boot.Add(1234*time.Second+500*time.Millisecond).Equal(ts),
+		"1234.5s after boot: want %v, got %v", boot.Add(1234500*time.Millisecond), ts)
+
+	// without /proc/uptime the raw uptime value is kept
+	readBootClock = func() (time.Time, bool) { return time.Time{}, false }
+	jf = newJSONFast(d)
+	jf.scan(`{"timestamp":1234.5}`)
+	ts, ok = jf.timestamp()
+	require.True(t, ok)
+	assert.True(t, time.Unix(1234, 500_000_000).Equal(ts), "raw uptime kept: got %v", ts)
+}
+
+// ---------------------------------------------------------------------------
+// helper tables
+// ---------------------------------------------------------------------------
+
+func TestJSONFastTemplateNames(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{"", nil},
+		{"plain", nil},
+		{"{a}", []string{"a"}},
+		{"svc:{app}", []string{"app"}},
+		{"{a}-{b}", []string{"a", "b"}},
+		{"{a", nil},
+		{"no{close", nil},
+		{"{a}tail{", []string{"a"}},
+	}
+	for _, tc := range cases {
+		got := templateNames(tc.in)
+		if tc.want == nil {
+			require.Nil(t, got, "%q", tc.in)
+			continue
+		}
+		require.Equal(t, tc.want, got, "%q", tc.in)
+	}
+}
+
+func TestJSONFastCompileTemplate(t *testing.T) {
+	ref := func(name string) templatePart {
+		return templatePart{ref: fieldRef{json: -1, name: name}}
+	}
+	lit := func(s string) templatePart {
+		return templatePart{lit: s, isLit: true}
+	}
+	cases := []struct {
+		in   string
+		want templateFast
+	}{
+		{"plain", templateFast{raw: "plain", literal: "plain"}},
+		{"{a", templateFast{raw: "{a", literal: "{a"}},
+		{"x{a", templateFast{raw: "x{a", literal: "x{a"}},
+		{"{a}", templateFast{raw: "{a}", single: true, parts: []templatePart{ref("a")}}},
+		{"{}", templateFast{raw: "{}", single: true, parts: []templatePart{ref("")}}},
+		{"svc:{app}", templateFast{raw: "svc:{app}", parts: []templatePart{lit("svc:"), ref("app"), lit("")}}},
+		{"{a}-{b}", templateFast{raw: "{a}-{b}", parts: []templatePart{ref("a"), lit("-"), ref("b"), lit("")}}},
+		{"x{a}y{b}z", templateFast{raw: "x{a}y{b}z", parts: []templatePart{lit("x"), ref("a"), lit("y"), ref("b"), lit("z")}}},
+		{"{a}{b}", templateFast{raw: "{a}{b}", parts: []templatePart{ref("a"), ref("b"), lit("")}}},
+		{"{a}{b", templateFast{raw: "{a}{b", parts: []templatePart{ref("a"), lit("{b")}}},
+		{"{a}-{b", templateFast{raw: "{a}-{b", parts: []templatePart{ref("a"), lit("-{b")}}},
+	}
+	for _, tc := range cases {
+		got := compileTemplate(tc.in, func(name string) fieldRef {
+			return fieldRef{json: -1, name: name}
+		})
+		require.Equal(t, tc.want, got, "%q", tc.in)
+	}
+}
+
+func TestJSONFastLineBytes(t *testing.T) {
+	assert.Nil(t, lineBytes(""))
+	assert.Equal(t, []byte("abc"), lineBytes("abc"))
+	assert.Equal(t, []byte(`{"a":1}`), lineBytes(`{"a":1}`))
+}
+
+func TestJSONFastIsDigitsBytes(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{"0", true},
+		{"42", true},
+		{"12a", false},
+		{"-1", false},
+		{" 1", false},
+		{"١٢", false},
+	} {
+		require.Equal(t, tc.want, isDigitsBytes([]byte(tc.in)), "%q", tc.in)
+	}
+}
+
+func TestJSONFastAtoiBytes(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int64
+		ok   bool
+	}{
+		{"", 0, false},
+		{"0", 0, true},
+		{"42", 42, true},
+		{"-42", -42, true},
+		{"-", 0, false},
+		{"--1", 0, false},
+		{"1a", 0, false},
+		{"9223372036854775799", 9223372036854775799, true},
+		{"9223372036854775807", 0, false}, // the conservative guard rejects it
+		{"9223372036854775808", 0, false},
+		{"99999999999999999999", 0, false},
+	}
+	for _, tc := range cases {
+		got, ok := atoiBytes([]byte(tc.in))
+		require.Equal(t, tc.ok, ok, "%q", tc.in)
+		if tc.ok {
+			require.Equal(t, tc.want, got, "%q", tc.in)
+		}
+	}
+}
+
+func TestJSONFastInternString(t *testing.T) {
+	jf := &jsonFast{}
+	long := strings.Repeat("x", labelInternLen+1)
+	assert.Equal(t, long, jf.internString(long))
+	assert.Empty(t, jf.intern, "long values are not interned")
+
+	assert.Equal(t, "short", jf.internString("short"))
+	require.Len(t, jf.intern, 1)
+	// a distinct allocation with the same content is served from the table
+	assert.Equal(t, "short", jf.internString(strings.Clone("short")))
+	require.Len(t, jf.intern, 1)
+}
+
+func TestJSONFastInternBytes(t *testing.T) {
+	jf := &jsonFast{}
+	long := bytes.Repeat([]byte("y"), labelInternLen+1)
+	assert.Equal(t, string(long), jf.internBytes(long))
+	assert.Empty(t, jf.intern, "long values are not interned")
+
+	assert.Equal(t, "short", jf.internBytes([]byte("short")))
+	require.Len(t, jf.intern, 1)
+	assert.Equal(t, "short", jf.internBytes([]byte("short")))
+	require.Len(t, jf.intern, 1)
+}
+
+func TestJSONFastUnescape(t *testing.T) {
+	jf := &jsonFast{}
+	out, ok := jf.unescape([]byte(`a\"b\n\u00e9`))
+	require.True(t, ok)
+	assert.Equal(t, "a\"b\né", string(out))
+
+	// the reusable buffer still serves the next value
+	out, ok = jf.unescape([]byte(`plain`))
+	require.True(t, ok)
+	assert.Equal(t, "plain", string(out))
+
+	_, ok = jf.unescape([]byte(`bad\q`))
+	assert.False(t, ok, "an invalid escape is an error")
+}
+
+func TestJSONFastMapLevelStringAndBytes(t *testing.T) {
+	moduloD, err := ParseDescriptor([]byte(richJSONDescriptor))
+	require.NoError(t, err)
+	mj := newJSONFast(moduloD)
+	for _, tc := range []struct{ in, want string }{
+		{"9", "alert"},
+		{"8", "emerg"},
+		{" 11 ", "err"},
+		{"-7", "alert"},
+		{"26", "unknown"},
+		{"abc", "unknown"},
+		{"   ", "unknown"},
+	} {
+		assert.Equal(t, tc.want, mj.mapLevel(tc.in), "mapLevel(%q)", tc.in)
+		assert.Equal(t, tc.want, mj.mapLevelBytes([]byte(tc.in)), "mapLevelBytes(%q)", tc.in)
+	}
+	assert.Equal(t, "unknown", mj.mapLevelBytes([]byte("ÄRNING")), "non-ASCII takes the string path")
+
+	compD, err := ParseDescriptor([]byte(compositeJSONDescriptor))
+	require.NoError(t, err)
+	cj := newJSONFast(compD)
+	for _, tc := range []struct{ in, want string }{
+		{"503", "error"},
+		{"404", "warn"},
+		{"ERROR", "error"},
+		{" ERROR ", "error"},
+		{"warning", "info"},
+		{"999", "info"},
+		{"", "info"},
+	} {
+		assert.Equal(t, tc.want, cj.mapLevel(tc.in), "mapLevel(%q)", tc.in)
+		assert.Equal(t, tc.want, cj.mapLevelBytes([]byte(tc.in)), "mapLevelBytes(%q)", tc.in)
+	}
+}
+
+func TestJSONFastSystemdUnitOf(t *testing.T) {
+	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
+	require.NoError(t, err)
+	jf := newJSONFast(d)
+	jf.scan(`{"_SYSTEMD_UNIT":"nginx.service","level":"info"}`)
+	assert.Equal(t, "nginx.service", jf.systemdUnitOf(nil))
+
+	// no field in the line: the filename-derived metadata is the fallback
+	jf = newJSONFast(d)
+	file := &fileFields{byName: map[string]string{"_SYSTEMD_UNIT": "api.service"}}
+	assert.Equal(t, "api.service", jf.systemdUnitOf(file))
+
+	// valueString is the shared reader: the filename value, and no value
+	assert.Equal(t, "ctr", jf.valueString(
+		fieldRef{json: -1, name: "CONTAINER_NAME"},
+		&fileFields{byName: map[string]string{"CONTAINER_NAME": "ctr"}}))
+	assert.Equal(t, "", jf.valueString(fieldRef{json: -1, name: "missing"}, nil))
+}
+
+func TestJSONFastTimestampEscapes(t *testing.T) {
+	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
+	require.NoError(t, err)
+	jf := newJSONFast(d)
+
+	// an escaped timestamp string is unescaped before it is parsed
+	jf.scan(`{"timestamp":"2026-12-11T20:12:12.311\u005a"}`)
+	ts, ok := jf.timestamp()
+	require.True(t, ok)
+	assert.Equal(t, time.Date(2026, 12, 11, 20, 12, 12, 311_000_000, time.UTC).UnixMilli(), ts.UnixMilli())
+
+	// an invalid escape cannot be a timestamp: the next candidate gets its turn
+	jf.scan(`{"_logdy_ts":"\q","timestamp":"2026-12-11T20:12:12Z"}`)
+	ts, ok = jf.timestamp()
+	require.True(t, ok)
+	assert.Equal(t, time.Date(2026, 12, 11, 20, 12, 12, 0, time.UTC).UnixMilli(), ts.UnixMilli())
+}
+
+func TestJSONFastScanWithoutPaths(t *testing.T) {
+	jf := &jsonFast{}
+	jf.scan(`{"level":"info"}`)
+	assert.Empty(t, jf.vals)
+}
+
+func TestJSONFastNestedScanSkipsMalformedValue(t *testing.T) {
+	d, err := ParseDescriptor([]byte(richJSONDescriptor))
+	require.NoError(t, err)
+	jf := newJSONFast(d)
+	jf.scan(`{"context":{"operationName":},"severity":"3","host":{"name":"srv"}}`)
+
+	labs := jf.labels(nil)
+	assert.Equal(t, "", labs.Service, "the malformed nested value is skipped")
+	assert.Equal(t, "err", labs.Level, "the other wanted fields are still read")
+	assert.Equal(t, "srv", labs.Unit)
+}
+
+// handleJSONLine's reader-side paths: an event-supplied time, an ANSI line,
+// a journal-style empty path and the two source-reference outcomes.
+func TestHandleJSONLinePaths(t *testing.T) {
+	d, err := ParseDescriptor([]byte(pm2JSONDescriptor))
+	require.NoError(t, err)
+	parser, err := ParseWith(d.Parse)
+	require.NoError(t, err)
+	reg := &Registry{byName: map[string]*Descriptor{d.Source: d}, order: []string{d.Source}, overridden: map[string]string{}}
+	ch := make(chan models.Message, 16)
+	m := NewManager(ch, reg)
+	t.Cleanup(m.Close)
+	m.Sources = &contentstore.Sources{}
+	r := &run{desc: d, parser: parser, labeler: NewLabeler(d.Map), jsonFast: newJSONFast(d)}
+
+	// an event time is used when the line carries none
+	eventTime := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
+	r.handleJSONLine(m, lineEvent{raw: `{"level":"info"}`, path: "/var/log/api-out.log", ts: eventTime, tsOK: true})
+	msg := <-ch
+	assert.Equal(t, eventTime.UnixMilli(), msg.Ts)
+	assert.Equal(t, "api", msg.Origin.Service)
+	assert.Equal(t, "info", msg.Origin.Level)
+
+	// a raw ANSI escape means the line cannot be JSON: nothing is scanned
+	r.handleJSONLine(m, lineEvent{raw: "\x1b[31m{\"level\":\"debug\"}\x1b[0m", path: "/var/log/api-out.log"})
+	msg = <-ch
+	assert.Equal(t, `{"level":"debug"}`, msg.Content, "ANSI codes are stripped for display")
+	assert.Equal(t, "api", msg.Origin.Service)
+	assert.Equal(t, "info", msg.Origin.Level, "the ANSI line is not scanned: the stream decides")
+
+	// journal entries have no path: the systemd unit names the item
+	r.handleJSONLine(m, lineEvent{raw: `{"_SYSTEMD_UNIT":"nginx.service","level":"warn"}`})
+	msg = <-ch
+	assert.Equal(t, "", msg.Origin.File)
+	assert.Equal(t, "warn", msg.Origin.Level)
+	stats := m.FieldStats(d.Source, "nginx.service")
+	require.Positive(t, stats.Records, "the sampled fields are keyed by the unit")
+
+	// a clean line keeps its source reference
+	ref := models.ContentRef{Seg: -1, Off: 0, Len: 5}
+	r.handleJSONLine(m, lineEvent{raw: `{"level":"info"}`, path: "/var/log/api-out.log", srcRef: ref})
+	msg = <-ch
+	assert.Equal(t, ref, msg.ContentRef)
+
+	// a rewritten (ANSI) line drops it and returns the source reference
+	r.handleJSONLine(m, lineEvent{
+		raw:    "\x1b[31m{\"level\":\"info\"}",
+		path:   "/var/log/api-out.log",
+		srcRef: models.ContentRef{Seg: -1, Off: 0, Len: 3},
+	})
+	msg = <-ch
+	assert.Equal(t, models.ContentRef{}, msg.ContentRef)
 }

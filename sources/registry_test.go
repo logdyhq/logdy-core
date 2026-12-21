@@ -158,3 +158,126 @@ func TestTemplateToRegexp(t *testing.T) {
 	_, err = templateToRegexp("broken <path")
 	assert.Error(t, err, "unbalanced placeholder must fail at load time")
 }
+
+// Missing or non-directory extra dirs are the normal case (a host without
+// /etc/logdy/sources.d), so Load skips them silently instead of failing.
+func TestLoadSkipsMissingAndNonDirExtraDirs(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-dir")
+	reg, err := Load(missing)
+	require.NoError(t, err)
+	_, ok := reg.Get("nginx")
+	assert.True(t, ok, "the embedded set still loads when an extra dir is absent")
+
+	notDir := filepath.Join(t.TempDir(), "file-not-dir")
+	require.NoError(t, os.WriteFile(notDir, []byte("x"), 0644))
+	reg, err = Load("", notDir)
+	require.NoError(t, err)
+	_, ok = reg.Get("nginx")
+	assert.True(t, ok)
+}
+
+func TestLoadExtraDirRejectsBrokenDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte(`
+source: broken
+detect: []
+read: {type: tail}
+`), 0644))
+
+	_, err := Load(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "broken.yaml")
+	assert.Contains(t, err.Error(), dir)
+}
+
+func TestLoadDirOnlyMissingDir(t *testing.T) {
+	_, err := LoadDirOnly(filepath.Join(t.TempDir(), "no-such-dir"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reading descriptors")
+}
+
+// Only *.yaml/*.yml files are descriptors: text files and subdirectories are
+// skipped, and both YAML spellings load.
+func TestLoadDirOnlySkipsNonDescriptors(t *testing.T) {
+	dir := t.TempDir()
+	desc := func(source string) []byte {
+		return []byte("source: " + source + "\ndetect: [{file: /x}]\nread: {type: tail, paths: [/x]}\n")
+	}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "one.yml"), desc("one"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "two.yaml"), desc("two"), 0644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "README.txt"), []byte("not a descriptor"), 0644))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "nested.yaml"), 0755))
+
+	reg, err := LoadDirOnly(dir)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"one", "two"}, reg.Names())
+}
+
+// A descriptor file that lists but cannot be read fails with its file name.
+func TestLoadDirOnlyUnreadableDescriptor(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "dangling.yaml")
+	if err := os.Symlink(filepath.Join(dir, "missing-target.yaml"), link); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	_, err := LoadDirOnly(dir)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "reading descriptor")
+	assert.Contains(t, err.Error(), "dangling.yaml")
+}
+
+// Later user directories win over earlier ones and over the embedded set.
+func TestLoadLaterDirWins(t *testing.T) {
+	dir1, dir2 := t.TempDir(), t.TempDir()
+	write := func(dir, description string) {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "custom.yaml"), []byte(`
+source: custom
+description: `+description+`
+detect: [{file: /x}]
+read: {type: tail, paths: [/x]}
+parse: {type: plain}
+`), 0644))
+	}
+	write(dir1, "from first")
+	write(dir2, "from second")
+
+	reg, err := Load(dir1, dir2)
+	require.NoError(t, err)
+	d, ok := reg.Get("custom")
+	require.True(t, ok)
+	assert.Equal(t, "from second", d.Description)
+
+	from, overridden := reg.OverriddenFrom("custom")
+	assert.True(t, overridden)
+	assert.Equal(t, filepath.Join(dir2, "custom.yaml"), from)
+
+	count := 0
+	for _, name := range reg.Names() {
+		if name == "custom" {
+			count++
+		}
+	}
+	assert.Equal(t, 1, count, "an override must not duplicate the registry name")
+}
+
+// Register works on a zero-value registry and replaces a same-named source
+// without duplicating its order entry.
+func TestRegistryRegisterAndDescriptors(t *testing.T) {
+	var reg Registry
+	reg.Register(&Descriptor{Source: "beta", Description: "first"})
+	reg.Register(&Descriptor{Source: "alpha", Description: "second"})
+	reg.Register(&Descriptor{Source: "beta", Description: "override"})
+
+	assert.Equal(t, []string{"beta", "alpha"}, reg.Names())
+
+	descs := reg.Descriptors()
+	require.Len(t, descs, 2)
+	assert.Equal(t, "beta", descs[0].Source)
+	assert.Equal(t, "override", descs[0].Description, "the later registration replaces the descriptor")
+	assert.Equal(t, "alpha", descs[1].Source)
+	assert.Equal(t, "second", descs[1].Description)
+
+	_, overridden := reg.OverriddenFrom("beta")
+	assert.False(t, overridden, "Register must initialise the override map")
+}

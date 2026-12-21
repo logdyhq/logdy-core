@@ -403,3 +403,233 @@ func TestFacetSelectionTailReadStopsAtThePage(t *testing.T) {
 	assert.Equal(t, 50, body.Returned)
 	assert.LessOrEqual(t, body.Scanned, 51, "the read stops once the page is full, not at the end of the buffer")
 }
+
+// reloadUppercaseLevelLayout attaches a new layout generation whose Level
+// facet is upper-cased: every buffered row is stale and has to be recomputed
+// through the new handlers.
+func reloadUppercaseLevelLayout(t *testing.T, f *readApiFixture) {
+	t.Helper()
+
+	loader := writeLayoutLoader(t, map[string]any{
+		"name": "changed",
+		"columns": []map[string]any{
+			{
+				"id": "level", "name": "Level", "faceted": true,
+				"handlerTsCode": `(line: Message): CellHandler => ({ text: line.json_content.level.toUpperCase() })`,
+			},
+		},
+	})
+	require.NotNil(t, loader.Current())
+	f.clients.SetColumnsLoader(loader)
+}
+
+// messageHitMaskLabel is the wire path of a self-excluding facet count: which
+// selected names a record matches, by facet value and origin label.
+func TestFacetSelectorHitMasks(t *testing.T) {
+	sel := &facetSelector{
+		names: []facetSelectorName{
+			{name: "Level", id: 1, known: true, values: map[string]bool{"error": true}},
+			{name: "Missing", id: 2, known: false, values: map[string]bool{"x": true}},
+			{name: ORIGIN_GROUP, origin: true, values: map[string]bool{"origin_source_pm2|err.log": true}},
+		},
+		byName: map[string]map[string]bool{
+			"Level":      {"error": true},
+			"Missing":    {"x": true},
+			ORIGIN_GROUP: {"origin_source_pm2|err.log": true},
+		},
+		idBits:        map[uint16]uint64{1: 1},
+		nameBits:      map[string]uint64{"Level": 1, "Missing": 2, ORIGIN_GROUP: 4},
+		originBitMask: 4,
+	}
+	facets := []Facet{{Name: "Level", Value: "error"}, {Name: "Service", Value: "web"}}
+
+	assert.Equal(t, uint64(5), sel.messageHitMaskLabel(facets, "origin_source_pm2|err.log"),
+		"the matching level and origin label set their bits")
+	assert.Equal(t, uint64(1), sel.messageHitMaskLabel(facets, "origin_source_pm2|out.log"),
+		"another origin label does not set the origin bit")
+	assert.Equal(t, uint64(4), sel.messageHitMaskLabel([]Facet{{Name: "Level", Value: "info"}}, "origin_source_pm2|err.log"),
+		"a non-selected facet value does not match, the origin still does")
+
+	assert.Equal(t, uint64(5), sel.messageHitMask(facets, &MessageOrigin{Source: "pm2", File: "/logs/err.log"}))
+	assert.Equal(t, uint64(1), sel.messageHitMask(facets, &MessageOrigin{Source: "pm2", File: "/logs/out.log"}))
+
+	// the selection itself (any origin selected) is checked through the origin
+	// label, and a nil selector matches nothing and rejects nothing
+	match := &facetSelector{
+		names: []facetSelectorName{
+			{name: "Level", id: 1, known: true, values: map[string]bool{"error": true}},
+			{name: ORIGIN_GROUP, origin: true, values: map[string]bool{"origin_source_pm2|err.log": true}},
+		},
+		byName: map[string]map[string]bool{
+			"Level":      {"error": true},
+			ORIGIN_GROUP: {"origin_source_pm2|err.log": true},
+		},
+		originBitMask: 4,
+	}
+	assert.True(t, match.matchesMessage(facets, &MessageOrigin{Source: "pm2", File: "/logs/err.log"}))
+	assert.False(t, match.matchesMessage(facets, &MessageOrigin{Source: "pm2", File: "/logs/out.log"}))
+	assert.True(t, match.matchesMessageLabel(facets, "origin_source_pm2|err.log"))
+	assert.False(t, match.matchesMessageLabel(facets, "origin_source_pm2|out.log"))
+	assert.False(t, match.matchesMessageLabel([]Facet{{Name: "Level", Value: "info"}}, "origin_source_pm2|err.log"))
+
+	var nilSel *facetSelector
+	assert.Equal(t, uint64(0), nilSel.messageHitMask(facets, nil))
+	assert.Equal(t, uint64(0), nilSel.messageHitMaskLabel(facets, ""))
+	assert.True(t, nilSel.matchesMessage(facets, nil))
+	assert.True(t, nilSel.matchesMessageLabel(facets, ""))
+}
+
+func TestFacetSelectorExclusiveMaskBounds(t *testing.T) {
+	var nilSel *facetSelector
+	want, ok := nilSel.exclusiveMask()
+	assert.False(t, ok)
+	assert.Equal(t, uint64(0), want)
+
+	empty := &facetSelector{}
+	_, ok = empty.exclusiveMask()
+	assert.False(t, ok, "no selected names cannot be excluded from themselves")
+
+	tooMany := &facetSelector{names: make([]facetSelectorName, 64)}
+	_, ok = tooMany.exclusiveMask()
+	assert.False(t, ok, "more than 63 names do not fit a uint64 mask")
+
+	small := &facetSelector{names: make([]facetSelectorName, 2)}
+	want, ok = small.exclusiveMask()
+	require.True(t, ok)
+	assert.Equal(t, uint64(0b11), want)
+}
+
+// The arena paths read the row's facet range in place. A range that reaches
+// past the slab, an unknown name and a zero count are the boundary cases.
+func TestFacetSelectorArenaMatching(t *testing.T) {
+	arena := &facetRuns{slab: []facetRec{
+		{NameID: 1, Value: "error"},
+		{NameID: 2, Value: "web"},
+	}}
+	sel := &facetSelector{
+		names: []facetSelectorName{
+			{name: "Level", id: 1, known: true, values: map[string]bool{"error": true}},
+			{name: ORIGIN_GROUP, origin: true, values: map[string]bool{"origin_na": true}},
+		},
+		idBits:        map[uint16]uint64{1: 1},
+		nameBits:      map[string]uint64{"Level": 1, ORIGIN_GROUP: 2},
+		originBitMask: 2,
+	}
+
+	assert.Equal(t, uint64(0b11), sel.arenaHitMask(arena, 0, 2, "origin_na"))
+	assert.True(t, sel.matchesArena(arena, 0, 2, "origin_na"))
+	assert.False(t, sel.matchesArena(arena, 0, 2, "origin_other"))
+	assert.Equal(t, uint64(0b10), sel.arenaHitMask(arena, 1, 10, "origin_na"),
+		"the row range is clamped to the slab and only the origin matches")
+	assert.Equal(t, uint64(0), sel.arenaHitMask(arena, 0, 0, "origin_other"),
+		"a zero facet count never matches a known name")
+
+	unknown := &facetSelector{names: []facetSelectorName{
+		{name: "Missing", id: 9, known: false, values: map[string]bool{"x": true}},
+	}}
+	assert.Equal(t, uint64(0), unknown.arenaHitMask(arena, 0, 2, ""))
+	assert.False(t, unknown.matchesArena(arena, 0, 2, ""))
+
+	// more than 63 names take the wide-mask path instead of shifting a bit
+	many := &facetSelector{}
+	for i := 0; i < 64; i++ {
+		many.names = append(many.names, facetSelectorName{
+			name: ORIGIN_GROUP, origin: true, values: map[string]bool{},
+		})
+	}
+	assert.False(t, many.matchesArena(arena, 0, 1, ""))
+
+	// a range that reaches past the slab is clamped for the match check too
+	assert.False(t, sel.matchesArena(arena, 1, 10, "origin_na"))
+
+	// the nil and empty selectors match every row and hit nothing
+	var nilSel *facetSelector
+	assert.Equal(t, uint64(0), nilSel.arenaHitMask(arena, 0, 2, "origin_na"))
+	assert.True(t, nilSel.matchesArena(arena, 0, 2, "origin_na"))
+	assert.True(t, (&facetSelector{}).matchesArena(arena, 0, 2, ""))
+}
+
+// The facet endpoint's layout fast path is an optimisation of the same count:
+// walking the messages has to produce exactly the same numbers, including the
+// self-excluding sibling counts and the origins group.
+func TestFacetCountsWalkPathMatchesTheLayoutFastPath(t *testing.T) {
+	f := facetFixture(t, 20)
+	sel := f.clients.compileFacetMatch(map[string]map[string]bool{
+		"Level":   {"error": true},
+		"Service": {"web": true},
+	})
+
+	layout, err := f.clients.FacetCounts(ReadWindowRequest{
+		FacetMatch: sel, Facets: f.clients.FacetsFor,
+		LayoutFacets: true, SelfExclude: true,
+	})
+	require.NoError(t, err)
+
+	walked, err := f.clients.FacetCounts(ReadWindowRequest{
+		FacetMatch: sel, Facets: f.clients.FacetsFor,
+		SelfExclude: true,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 5, layout.FacetRecords)
+	assert.Equal(t, layout.FacetRecords, walked.FacetRecords)
+	assert.Equal(t, layout.Scanned, walked.Scanned)
+	assert.Equal(t, layout.Facets, walked.Facets)
+
+	// error and web intersect in 5 records; each group keeps its siblings
+	assert.Equal(t, map[string]int{"error": 5, "info": 5}, walked.Facets["Level"])
+	assert.Equal(t, map[string]int{"api": 5, "web": 5}, walked.Facets["Service"])
+	assert.Equal(t, map[string]int{"origin_na": 5}, walked.Facets[ORIGIN_GROUP])
+}
+
+// Without SelfExclude the walk path filters the record's own facets and no
+// facet contributes a sibling value.
+func TestFacetCountsWalkPathWithoutSelfExclusion(t *testing.T) {
+	f := facetFixture(t, 20)
+	sel := f.clients.compileFacetMatch(map[string]map[string]bool{
+		"Level":   {"error": true},
+		"Service": {"web": true},
+	})
+
+	result, err := f.clients.FacetCounts(ReadWindowRequest{
+		FacetMatch: sel, Facets: f.clients.FacetsFor,
+	})
+	require.NoError(t, err)
+
+	assert.Equal(t, 5, result.FacetRecords)
+	assert.Equal(t, map[string]int{"error": 5}, result.Facets["Level"])
+	assert.Equal(t, map[string]int{"web": 5}, result.Facets["Service"])
+}
+
+// The origins group is added even when the counted facets are empty.
+func TestFacetCountsWalkPathKeepsOriginsOnly(t *testing.T) {
+	f := facetFixture(t, 4)
+
+	result, err := f.clients.FacetCounts(ReadWindowRequest{
+		Facets: func(Message) []Facet { return nil },
+	})
+	require.NoError(t, err)
+
+	assert.Nil(t, result.Facets["Level"])
+	assert.Equal(t, map[string]int{"origin_na": 4}, result.Facets[ORIGIN_GROUP])
+}
+
+func TestRowMatchesFacetsWithStaleRows(t *testing.T) {
+	f := facetFixture(t, 4)
+
+	f.clients.ringMu.RLock()
+	row, found := f.clients.ring.At(0)
+	f.clients.ringMu.RUnlock()
+	require.True(t, found)
+
+	assert.True(t, f.clients.rowMatchesFacets(row, nil, 0), "no selection matches every row")
+
+	reloadUppercaseLevelLayout(t, f)
+	sel := f.clients.compileFacetMatch(map[string]map[string]bool{"Level": {"ERROR": true}})
+	epoch := f.clients.currentSet().Epoch()
+
+	assert.True(t, f.clients.rowMatchesFacets(row, sel, epoch),
+		"a stale row is recomputed from the body for the new layout")
+	assert.True(t, f.clients.rowMatchesFacets(row, sel, epoch),
+		"the second check reads the recomputed facets from the memo")
+}

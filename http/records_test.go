@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -806,4 +807,101 @@ func TestQuerySeesWhichContainerALineCameFrom(t *testing.T) {
 	assert.True(t, matches(`origin.container_id == "3f5c1a"`), "and so is its id")
 	assert.False(t, matches(`origin.container == "db"`))
 	assert.False(t, matches(`origin.container == ""`))
+}
+
+func TestV1MetaRejectsNonGet(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+
+	recorder := httptest.NewRecorder()
+	handleV1Meta(f.config, f.clients, f.cols)(recorder, httptest.NewRequest(http.MethodPost, "/api/v1/meta", nil))
+
+	assert.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+}
+
+func TestV1BufferHandlerAuthMethodAndBody(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+
+	cases := []struct {
+		name   string
+		method string
+		path   string
+		body   string
+		want   int
+	}{
+		{"no password", http.MethodPost, "/api/v1/buffer", `{"records":5}`, http.StatusForbidden},
+		{"wrong password", http.MethodPost, "/api/v1/buffer?password=wrong", `{"records":5}`, http.StatusForbidden},
+		{"wrong method", http.MethodGet, "/api/v1/buffer?password=secret", "", http.StatusMethodNotAllowed},
+		{"invalid body", http.MethodPost, "/api/v1/buffer?password=secret", "not-json", http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			handleV1Buffer(f.clients, "secret")(recorder,
+				httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+			assert.Equal(t, tc.want, recorder.Code)
+		})
+	}
+
+	recorder := httptest.NewRecorder()
+	handleV1Buffer(f.clients, "secret")(recorder, httptest.NewRequest(http.MethodPost,
+		"/api/v1/buffer?password=secret", strings.NewReader(`{"records":5,"bytes":4096}`)))
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var limits map[string]int64
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &limits))
+	assert.Equal(t, int64(5), limits["records_limit"])
+	assert.Equal(t, int64(4096), limits["bytes_limit"])
+}
+
+func TestParseReadWindowRequestRejectsBadBoundsAndBeforeSeq(t *testing.T) {
+	for _, query := range []string{"to=-1", "before_seq=abc", "before_seq=-2"} {
+		values, err := url.ParseQuery(query)
+		require.NoError(t, err)
+
+		_, _, parseErr := parseReadWindowRequest(values)
+		assert.Error(t, parseErr, "query %q should be rejected", query)
+	}
+}
+
+func TestParseReadWindowRequestClampsAroundCounts(t *testing.T) {
+	values, err := url.ParseQuery("around_seq=7&before=501&after=501")
+	require.NoError(t, err)
+
+	req, _, err := parseReadWindowRequest(values)
+	require.NoError(t, err)
+	require.NotNil(t, req.Around)
+	assert.Equal(t, uint64(7), *req.Around)
+	assert.Equal(t, MAX_RECORDS_LIMIT, req.Before)
+	assert.Equal(t, MAX_RECORDS_LIMIT, req.AfterCount)
+}
+
+func TestSeqRangeFindsTheOldestAndNewest(t *testing.T) {
+	oldest, newest := seqRange([]Message{{Seq: 5}, {Seq: 2}, {Seq: 9}, {Seq: 4}})
+	assert.Equal(t, uint64(2), oldest)
+	assert.Equal(t, uint64(9), newest)
+
+	oldest, newest = seqRange(nil)
+	assert.Equal(t, uint64(0), oldest)
+	assert.Equal(t, uint64(0), newest)
+}
+
+func TestEngineVersionReportsTheBreserModuleVersion(t *testing.T) {
+	previousRead := readBuildInfo
+	previousSet := engineVersionSet
+	previousText := engineVersionText
+	t.Cleanup(func() {
+		readBuildInfo = previousRead
+		engineVersionSet = previousSet
+		engineVersionText = previousText
+	})
+
+	engineVersionSet = false
+	engineVersionText = ""
+	readBuildInfo = func() (*debug.BuildInfo, bool) {
+		return &debug.BuildInfo{Deps: []*debug.Module{
+			{Path: "github.com/logdyhq/breser", Version: "v0.0.0-test"},
+		}}, true
+	}
+
+	assert.Equal(t, "github.com/logdyhq/breser v0.0.0-test", engineVersion())
 }

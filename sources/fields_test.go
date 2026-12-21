@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -685,4 +686,303 @@ func TestParseWith_Errors(t *testing.T) {
 func TestParseWith_EmptyTypeIsPlain(t *testing.T) {
 	p := mustParser(t, ParseSpec{})
 	require.Equal(t, ParsedLine{}, p(`whatever`))
+}
+
+// ---------------------------------------------------------------------------
+// parser edges and helpers
+// ---------------------------------------------------------------------------
+
+// A '$' that starts no variable is a literal of the format.
+func TestLogFormatToRegexp_DollarLiteral(t *testing.T) {
+	p := mustParser(t, ParseSpec{Type: ParseLogFmt, Format: `cost $ $msg`})
+	out := p(`cost $ 42`)
+	require.NotNil(t, out.Fields)
+	require.Equal(t, "42", out.Fields["msg"])
+
+	// a format that ends in a literal '$'
+	re, err := LogFormatToRegexp(`price $`)
+	require.NoError(t, err)
+	require.NotNil(t, re.FindStringSubmatch(`price $`))
+	require.Nil(t, re.FindStringSubmatch(`price 100`))
+}
+
+func TestSplitRequest_Arity(t *testing.T) {
+	// no request field at all
+	fields := map[string]string{}
+	splitRequest(fields)
+	require.Empty(t, fields)
+
+	// a request that is not METHOD PATH PROTO is left alone
+	for _, req := range []string{"GET", "GET /x", "GET /x HTTP/1.1 extra"} {
+		fields = map[string]string{"request": req}
+		splitRequest(fields)
+		require.Equal(t, req, fields["request"])
+		require.NotContains(t, fields, "request_method", req)
+		require.NotContains(t, fields, "request_path", req)
+		require.NotContains(t, fields, "request_proto", req)
+	}
+
+	fields = map[string]string{"request": "GET /x HTTP/1.1"}
+	splitRequest(fields)
+	require.Equal(t, "GET", fields["request_method"])
+	require.Equal(t, "/x", fields["request_path"])
+	require.Equal(t, "HTTP/1.1", fields["request_proto"])
+}
+
+func TestTsFromFields_EmptyMap(t *testing.T) {
+	_, ok := tsFromFields(map[string]string{}, "", "")
+	require.False(t, ok)
+}
+
+func TestEpochAndFractionEdges(t *testing.T) {
+	// an epoch whose integer part overflows int64 is not a time
+	_, ok := epochToTime("99999999999999999999999999")
+	require.False(t, ok)
+	_, ok = parseAutoTs("99999999999999999999999999")
+	require.False(t, ok)
+
+	// more than nine fractional digits truncate to nanoseconds
+	require.Equal(t, int64(123456789), fracToNanos("1234567890123"))
+	require.Equal(t, int64(500000000), fracToNanos("5"))
+	require.Equal(t, int64(0), fracToNanos(""))
+	// a non-numeric fraction cannot convert: zero, not a panic
+	require.Equal(t, int64(0), fracToNanos("abc"))
+
+	want, ok := parseAutoTs("1700000000.1234567890123")
+	require.True(t, ok)
+	require.True(t, time.Unix(1700000000, 123456789).Equal(want))
+}
+
+func TestFlattenJSONFast_InvalidAndMinify(t *testing.T) {
+	for _, line := range []string{
+		`not json`,
+		`{"a":1`,
+		`[1,2]`,
+		`{"a":"\q"}`, // invalid escape: the string decoder rejects it
+	} {
+		out := map[string]string{}
+		require.Error(t, flattenJSONFast("", []byte(line), out), "line %q", line)
+	}
+
+	out := map[string]string{}
+	require.NoError(t, flattenJSONFast("", []byte(`{"arr":["a\"b", "c\\d"], "obj":{"x": 1}}`), out))
+	require.Equal(t, `["a\"b","c\\d"]`, out["arr"])
+	require.Equal(t, "1", out["obj.x"])
+	require.NotContains(t, out, "obj", "a non-empty object flattens into its children")
+}
+
+func TestMinifyJSONRaw(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{`[1, 2, 3]`, `[1,2,3]`},
+		{`{"a": "b c"}`, `{"a":"b c"}`},
+		{`["a\"b", "c\\d"]`, `["a\"b","c\\d"]`},
+		{"[1,\n\t2]", "[1,2]"},
+		{`[ ]`, `[]`},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, minifyJSONRaw([]byte(tc.in)), "%q", tc.in)
+	}
+}
+
+func TestReadKVValue_Edges(t *testing.T) {
+	// the value starts at the end of the line
+	v, next := readKVValue("k=", 2)
+	require.Equal(t, "", v)
+	require.Equal(t, 2, next)
+
+	// an unterminated quote consumes the rest of the line
+	const unterminated = `a="unterminated`
+	v, next = readKVValue(unterminated, 2)
+	require.Equal(t, "unterminated", v)
+	require.Equal(t, len(unterminated), next)
+
+	// a trailing backslash before the end is kept verbatim
+	const trailing = `a="abc\`
+	v, next = readKVValue(trailing, 2)
+	require.Equal(t, `abc\`, v)
+	require.Equal(t, len(trailing), next)
+
+	// known escapes decode, an unknown escape is kept as backslash+char
+	v, next = readKVValue(`a="x\"y\\z\n"`, 2)
+	require.Equal(t, `x"y\z\n`, v)
+	require.Equal(t, len(`a="x\"y\\z\n"`), next)
+
+	// single quotes work the same way
+	v, _ = readKVValue(`a='it\'s'`, 2)
+	require.Equal(t, "it's", v)
+
+	// unquoted values end at whitespace
+	v, next = readKVValue("a=one\ttwo", 2)
+	require.Equal(t, "one", v)
+	require.Equal(t, 5, next)
+}
+
+func TestAuditTs_Edges(t *testing.T) {
+	cases := []struct {
+		in     string
+		wantOK bool
+		want   time.Time
+	}{
+		{"123.123", true, time.Unix(123, 123*int64(time.Millisecond))},
+		{"123.123456", true, time.Unix(123, 123*int64(time.Millisecond))}, // >3 digits truncate
+		{"123.4", true, time.Unix(123, 400*int64(time.Millisecond))},      // short fraction pads
+		{"123", true, time.Unix(123, 0)},
+		{"abc.123", false, time.Time{}}, // bad seconds
+		{"123.abc", false, time.Time{}}, // bad fraction
+	}
+	for _, tc := range cases {
+		got, ok := auditTs(tc.in)
+		require.Equal(t, tc.wantOK, ok, "%q", tc.in)
+		if tc.wantOK {
+			require.True(t, tc.want.Equal(got), "%q: want %v, got %v", tc.in, tc.want, got)
+		}
+	}
+}
+
+func TestParseEpochBytes_Edges(t *testing.T) {
+	got, ok := parseEpochBytes([]byte("1700000000.1234567890123"))
+	require.True(t, ok)
+	want, ok := parseEpochBytes([]byte("1700000000.123456789"))
+	require.True(t, ok)
+	require.True(t, want.Equal(got), "fraction beyond nanoseconds is truncated")
+
+	for _, in := range []string{
+		"",                     // empty
+		"-1",                   // negative
+		".5",                   // no integer digits
+		"12a",                  // non-digit
+		"1.2.3",                // two dots
+		"123.",                 // dangling dot
+		"99999999999999999999", // integer overflow
+	} {
+		_, ok := parseEpochBytes([]byte(in))
+		require.False(t, ok, "input %q", in)
+	}
+}
+
+func TestParseIsoBytes_Edges(t *testing.T) {
+	for _, in := range []string{
+		"2026-12-11T20:12:12+ab:00", // non-digit offset
+		"2026-12-11T20:12:12+02:60", // minute out of range
+		"2026-12-11T20:12:12+24:00", // hour out of range
+		"2026-12-11T20:12:12 UTC",   // named zone: left to the string parser
+		"2026-12-11T20:12:12.1234567890Z",
+		"2026-12-11T20:12:12.",
+		"2026-12-11t20:12:12z",
+	} {
+		_, ok := parseIsoBytes([]byte(in))
+		require.False(t, ok, "input %q", in)
+	}
+}
+
+func TestLooksLike5424(t *testing.T) {
+	cases := []struct {
+		in   string
+		want bool
+	}{
+		{"", false},
+		{"1234 rest", false}, // longer than a version
+		{"1 host", true},
+		{"12", true},
+		{"12x", false},
+		{"abc", false},
+		{"-", false},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, looksLike5424(tc.in), "%q", tc.in)
+	}
+}
+
+func TestParseSyslog_Edges(t *testing.T) {
+	p := mustParser(t, ParseSpec{Type: ParseSyslog})
+
+	// Three-digit PRI is accepted and decoded: 999 = facility 124, severity 7.
+	out := p(`<999>Oct 11 22:14:15 host app: hello`)
+	require.NotNil(t, out.Fields)
+	require.Equal(t, "999", out.Fields["priority"])
+	require.Equal(t, "124", out.Fields["facility"])
+	require.Equal(t, "7", out.Fields["severity"])
+	require.Equal(t, "debug", out.Fields["severity_text"])
+	require.Equal(t, "hello", out.Content)
+
+	// Four digits is not a PRI: the line is not syslog at all.
+	out = p(`<1000>Oct 11 22:14:15 host app: hello`)
+	require.Nil(t, out.Fields)
+
+	// an unknown month abbreviation matches the shape but is not a date
+	out = p(`<34>Foo 11 22:14:15 host app: hello`)
+	require.Nil(t, out.Fields)
+
+	// a clock that is not a time of day is rejected
+	out = p(`<34>Jan 11 99:99:99 host app: hello`)
+	require.Nil(t, out.Fields)
+
+	// RFC5424 with a garbage timestamp keeps its fields, without a Ts
+	out = p(`<34>1 not-a-date host app - - - message`)
+	require.NotNil(t, out.Fields)
+	require.Equal(t, "message", out.Content)
+	require.Equal(t, "1", out.Fields["version"])
+	require.False(t, out.TsOK)
+}
+
+func TestDaysInMonth(t *testing.T) {
+	cases := []struct {
+		year, month, want int
+	}{
+		{2026, 1, 31}, {2026, 3, 31}, {2026, 5, 31}, {2026, 7, 31},
+		{2026, 8, 31}, {2026, 10, 31}, {2026, 12, 31},
+		{2026, 4, 30}, {2026, 6, 30}, {2026, 9, 30}, {2026, 11, 30},
+		{2026, 2, 28}, {2024, 2, 29},
+		{2000, 2, 29}, // divisible by 400
+		{1900, 2, 28}, // divisible by 100 but not 400
+		{2026, 0, 0}, {2026, 13, 0},
+	}
+	for _, tc := range cases {
+		require.Equal(t, tc.want, daysInMonth(tc.year, tc.month),
+			"daysInMonth(%d, %d)", tc.year, tc.month)
+	}
+}
+
+func TestBootWallClock(t *testing.T) {
+	orig := readUptime
+	t.Cleanup(func() { readUptime = orig })
+
+	// The real seam reads the kernel source when the host has one; the result
+	// is platform-dependent, but the call must stay safe either way.
+	if got, ok := bootWallClock(); ok {
+		require.False(t, got.IsZero())
+	}
+
+	cases := []struct {
+		name   string
+		data   string
+		err    error
+		wantOK bool
+	}{
+		{"read error", "", errors.New("no /proc/uptime"), false},
+		{"empty file", "", nil, false},
+		{"unparseable uptime", "abc 1.0\n", nil, false},
+		{"negative uptime", "-5.0 1.0\n", nil, false},
+		{"valid", "1234.50 200.00\n", nil, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := tc.data, tc.err
+			readUptime = func() ([]byte, error) {
+				if err != nil {
+					return nil, err
+				}
+				return []byte(data), nil
+			}
+			got, ok := bootWallClock()
+			require.Equal(t, tc.wantOK, ok)
+			if !tc.wantOK {
+				require.True(t, got.IsZero())
+				return
+			}
+			// bootWallClock computes from "now": allow a tiny scheduling delta.
+			want := time.Now().Add(-1234500 * time.Millisecond)
+			require.WithinDuration(t, want, got, 2*time.Second)
+		})
+	}
 }

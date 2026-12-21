@@ -294,27 +294,3 @@ func (c *ClientsStruct) rowMatchesFacets(row models.Row, sel *facetSelector, epo
 
 	return sel.matchesMessageLabel(c.FacetsFor(c.rowMessage(row)), originLabel)
 }
-
-// messageMatchesFacets reports whether a record carries at least one selected
-// value for every selected facet.
-func messageMatchesFacets(facets []models.Facet, selection map[string]map[string]bool) bool {
-	for name, values := range selection {
-		matched := false
-
-		for _, facet := range facets {
-			if facet.Name != name {
-				continue
-			}
-			if values[facet.Value] {
-				matched = true
-				break
-			}
-		}
-
-		if !matched {
-			return false
-		}
-	}
-
-	return true
-}

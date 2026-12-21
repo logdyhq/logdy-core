@@ -241,6 +241,13 @@ var (
 	unitsAt     time.Time
 )
 
+// listSystemctlUnits runs the unit listing; a seam so tests can feed a
+// listing without systemd.
+var listSystemctlUnits = func() ([]byte, error) {
+	cmd := exec.Command("systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager")
+	return cmd.Output()
+}
+
 // unitItems lists the systemd services journald carries. The journal is the
 // union of what runs, so the unit list is the natural picker.
 func unitItems() []Item {
@@ -252,8 +259,7 @@ func unitItems() []Item {
 	}
 
 	out := []Item{}
-	cmd := exec.Command("systemctl", "list-units", "--type=service", "--all", "--plain", "--no-legend", "--no-pager")
-	raw, err := cmd.Output()
+	raw, err := listSystemctlUnits()
 	if err == nil {
 		for _, line := range strings.Split(string(raw), "\n") {
 			fields := strings.Fields(line)

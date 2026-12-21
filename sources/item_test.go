@@ -1,6 +1,7 @@
 package sources
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -254,4 +255,261 @@ func TestSampleFieldsInfersColumns(t *testing.T) {
 	assert.Equal(t, "number", byPath["context.duration"].Kind)
 	assert.Equal(t, "insertMany", byPath["context.operationName"].Sample)
 	assert.NotContains(t, byPath, "not json at all", "non-json lines contribute nothing")
+}
+
+// ---------------------------------------------------------------------------
+// item enumeration and sampling
+// ---------------------------------------------------------------------------
+
+func parseTestDescriptor(t *testing.T, yaml string) *Descriptor {
+	t.Helper()
+	d, err := ParseDescriptor([]byte(yaml))
+	require.NoError(t, err)
+	return d
+}
+
+// exec, stream and push sources attach whole: there is nothing to pick.
+func TestItemsNonPickableReadTypes(t *testing.T) {
+	for _, yaml := range []string{
+		`
+source: execsrc
+detect: [{dir: .}]
+read:
+  type: exec
+  cmd: "true"
+parse: {type: plain}
+`,
+		`
+source: streamsrc
+detect: [{dir: .}]
+read:
+  type: stream
+  stream: docker
+parse: {type: plain}
+`,
+		`
+source: pushsrc
+detect: [{dir: .}]
+read:
+  type: push
+  push: syslog
+parse: {type: plain}
+`,
+	} {
+		d := parseTestDescriptor(t, yaml)
+		assert.Nil(t, Items(d), "source %s", d.Source)
+	}
+}
+
+// stubUnitListing replaces the systemctl seam and clears the listing cache for
+// one test, restoring both afterwards.
+func stubUnitListing(t *testing.T, fn func() ([]byte, error)) {
+	t.Helper()
+	origFn := listSystemctlUnits
+	unitsMu.Lock()
+	origCached, origAt := unitsCached, unitsAt
+	unitsCached, unitsAt = nil, time.Time{}
+	unitsMu.Unlock()
+	listSystemctlUnits = fn
+	t.Cleanup(func() {
+		unitsMu.Lock()
+		unitsCached, unitsAt = origCached, origAt
+		unitsMu.Unlock()
+		listSystemctlUnits = origFn
+	})
+}
+
+func TestUnitItemsSortsAndCaches(t *testing.T) {
+	calls := 0
+	stubUnitListing(t, func() ([]byte, error) {
+		calls++
+		return []byte("UNIT LOAD ACTIVE SUB DESCRIPTION\n\n" +
+			"ssh.service loaded active running OpenSSH\n" +
+			"api.service loaded active running API\n"), nil
+	})
+
+	items := unitItems()
+	require.Equal(t, []Item{
+		{ID: "api.service", Kind: "unit", Label: "api"},
+		{ID: "ssh.service", Kind: "unit", Label: "ssh"},
+	}, items)
+	require.Equal(t, 1, calls)
+
+	require.Equal(t, items, unitItems())
+	require.Equal(t, 1, calls, "a second call within the window uses the cache")
+
+	// Age the cache past its 30s window: the next call shells out again.
+	unitsMu.Lock()
+	unitsAt = time.Now().Add(-31 * time.Second)
+	unitsMu.Unlock()
+	listSystemctlUnits = func() ([]byte, error) {
+		calls++
+		return []byte("worker.service loaded active running Worker\n"), nil
+	}
+	refreshed := unitItems()
+	require.Equal(t, []Item{{ID: "worker.service", Kind: "unit", Label: "worker"}}, refreshed)
+	require.Equal(t, 2, calls)
+}
+
+func TestUnitItemsErrorYieldsNil(t *testing.T) {
+	stubUnitListing(t, func() ([]byte, error) {
+		return nil, errors.New("no systemd here")
+	})
+	assert.Nil(t, unitItems(), "an unavailable systemctl yields no items, not an error")
+}
+
+func TestItemsJournalUsesUnitListing(t *testing.T) {
+	stubUnitListing(t, func() ([]byte, error) {
+		return []byte("api.service loaded active running API\n"), nil
+	})
+	d := parseTestDescriptor(t, `
+source: journal
+detect: [{dir: .}]
+read:
+  type: journal
+parse: {type: plain}
+`)
+	assert.Equal(t, []Item{{ID: "api.service", Kind: "unit", Label: "api"}}, Items(d))
+}
+
+// Rotated compressed siblings are not text: the picker does not offer them.
+func TestFileItemsSkipsCompressedFiles(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "api.log")
+	gz := filepath.Join(dir, "api.log.gz")
+	zst := filepath.Join(dir, "api.log.zst")
+	for _, p := range []string{plain, gz, zst} {
+		require.NoError(t, os.WriteFile(p, []byte("x"), 0644))
+	}
+
+	d := parseTestDescriptor(t, `
+source: custom
+detect: [{dir: `+dir+`}]
+read:
+  type: tail
+  paths: ["`+plain+`", "`+gz+`", "`+zst+`"]
+parse: {type: plain}
+`)
+	items := Items(d)
+	require.Len(t, items, 1)
+	assert.Equal(t, plain, items[0].ID)
+}
+
+func TestCompressedFile(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"access.log.gz", true},
+		{"access.GZ", true},
+		{"access.log.10.gz", true},
+		{"access.log.zst", true},
+		{"access.log.bz2", true},
+		{"access.log.xz", true},
+		{"access.log.zip", true},
+		{"access.log", false},
+		{"access.log.10", false},
+	} {
+		assert.Equal(t, tc.want, compressedFile(tc.path), tc.path)
+	}
+}
+
+// fakeFileInfo is an os.FileInfo whose Sys() is whatever the test wants.
+type fakeFileInfo struct {
+	sys any
+}
+
+func (fakeFileInfo) Name() string       { return "fake.log" }
+func (fakeFileInfo) Size() int64        { return 0 }
+func (fakeFileInfo) Mode() os.FileMode  { return 0 }
+func (fakeFileInfo) ModTime() time.Time { return time.Time{} }
+func (fakeFileInfo) IsDir() bool        { return false }
+func (f fakeFileInfo) Sys() any         { return f.sys }
+
+type fakeTimespec struct {
+	Sec, Nsec int64
+}
+
+func TestCreatedMillis(t *testing.T) {
+	const sec = int64(1_797_000_000)
+	const nsec = int64(123_000_000)
+	want := time.Unix(sec, nsec).UnixMilli()
+
+	// nil and non-conforming Sys values are unknown, not panics
+	assert.Equal(t, int64(0), createdMillis(nil))
+	assert.Equal(t, int64(0), createdMillis(fakeFileInfo{}), "Sys() == nil")
+	assert.Equal(t, int64(0), createdMillis(fakeFileInfo{sys: int64(7)}), "Sys() is not a struct")
+	assert.Equal(t, int64(0), createdMillis(fakeFileInfo{sys: struct{ Other int }{}}),
+		"no creation field")
+	assert.Equal(t, int64(0), createdMillis(fakeFileInfo{sys: struct {
+		Ctim struct{ Nsec int64 }
+	}{}}), "a time field without Sec is unusable")
+
+	// pointer and value structs, and the Linux/macOS field spellings
+	assert.Equal(t, want, createdMillis(fakeFileInfo{sys: &struct {
+		Ctim fakeTimespec
+	}{Ctim: fakeTimespec{Sec: sec, Nsec: nsec}}}))
+	assert.Equal(t, want, createdMillis(fakeFileInfo{sys: struct {
+		Ctimespec fakeTimespec
+	}{Ctimespec: fakeTimespec{Sec: sec, Nsec: nsec}}}))
+	assert.Equal(t, want, createdMillis(fakeFileInfo{sys: struct {
+		Birthtimespec fakeTimespec
+	}{Birthtimespec: fakeTimespec{Sec: sec, Nsec: nsec}}}))
+
+	// a field with only seconds still yields a millisecond timestamp
+	assert.Equal(t, sec*1000, createdMillis(fakeFileInfo{sys: struct {
+		Ctim struct{ Sec int64 }
+	}{Ctim: struct{ Sec int64 }{Sec: sec}}}))
+}
+
+func TestSampleFieldsMixedKindsAndOrdering(t *testing.T) {
+	lines := []string{
+		`{"zeta":"one","alpha":1,"when":"2026-12-11T10:00:00Z","blank":""}`,
+		`{"zeta":2,"alpha":1,"when":"2026-12-11T10:00:01Z","blank":"filled"}`,
+	}
+	fields := SampleFields(lines)
+
+	paths := make([]string, 0, len(fields))
+	byPath := map[string]FieldSample{}
+	for _, f := range fields {
+		paths = append(paths, f.Path)
+		byPath[f.Path] = f
+	}
+	// timestamp columns first, then alphabetically by path
+	assert.Equal(t, []string{"when", "alpha", "blank", "zeta"}, paths)
+
+	assert.Equal(t, "timestamp", byPath["when"].Kind)
+	assert.Equal(t, "number", byPath["alpha"].Kind)
+	assert.Equal(t, "mixed", byPath["zeta"].Kind, "a numeric later line changes the kind")
+	assert.Equal(t, "one", byPath["zeta"].Sample, "the first sample is kept")
+	assert.Equal(t, "filled", byPath["blank"].Sample, "an empty sample is filled by a later line")
+}
+
+func TestReadSample(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing.log")
+	_, err := ReadSample(missing, 10)
+	require.Error(t, err, "a missing file is an error")
+
+	path := filepath.Join(dir, "sample.log")
+	require.NoError(t, os.WriteFile(path, []byte("alpha\r\n\n   \nbeta\ngamma\n"), 0644))
+
+	lines, err := ReadSample(path, 10)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha", "beta", "gamma"}, lines,
+		"blank lines are skipped and CRLF is trimmed")
+
+	lines, err = ReadSample(path, 2)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha", "beta"}, lines, "n caps the number of lines")
+
+	lines, err = ReadSample(path, 0)
+	require.NoError(t, err)
+	assert.Empty(t, lines)
+
+	blank := filepath.Join(dir, "blank.log")
+	require.NoError(t, os.WriteFile(blank, []byte("\n \n\t\n"), 0644))
+	lines, err = ReadSample(blank, 10)
+	require.NoError(t, err)
+	assert.Empty(t, lines)
 }

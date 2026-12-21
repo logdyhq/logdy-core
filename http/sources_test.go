@@ -2,6 +2,7 @@ package http
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	. "github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/sources"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -21,6 +23,7 @@ type fakeSources struct {
 	attached     map[string]*sources.AttachmentInfo
 	attachErr    map[string]string
 	attachCalls  []string
+	followCalls  []bool
 	detachCalls  []string
 	loadProgress sources.LoadProgress
 }
@@ -54,6 +57,7 @@ func (f *fakeSources) FieldStats(source, item string) sources.FieldStats {
 
 func (f *fakeSources) AttachItems(source string, ids []string, follow bool) (*sources.AttachmentInfo, error) {
 	f.attachCalls = append(f.attachCalls, source+":"+strings.Join(ids, ","))
+	f.followCalls = append(f.followCalls, follow)
 	if msg, ok := f.attachErr[source]; ok {
 		return nil, errorsNew(msg)
 	}
@@ -281,4 +285,239 @@ func TestSourcesSample(t *testing.T) {
 
 	// an item the detection does not know is refused, per item
 	assert.Contains(t, out.Samples[2].Error, "not part of the detected")
+}
+
+// Every sources handler answers the same way to a wrong method, a missing
+// registry and a missing or wrong UI password.
+func TestSourcesHandlersMethodRegistryAndPassword(t *testing.T) {
+	type handlerFunc func(SourcesLogs, string) func(http.ResponseWriter, *http.Request)
+	cases := []struct {
+		name    string
+		handler handlerFunc
+		method  string
+		path    string
+		body    string
+	}{
+		{"list", handleSourcesList, http.MethodGet, "/api/sources", ""},
+		{"attach", handleSourcesAttach, http.MethodPost, "/api/sources/attach", `{"sources":["nginx"]}`},
+		{"detach", handleSourcesDetach, http.MethodPost, "/api/sources/detach", `{"source":"nginx"}`},
+		{"fields", handleSourcesFields, http.MethodGet, "/api/sources/fields?source=pm2", ""},
+		{"sample", handleSourcesSample, http.MethodGet, "/api/sources/sample?source=pm2&item=/tmp/x.log", ""},
+	}
+	wrongMethod := map[string]string{
+		"list": http.MethodPost, "attach": http.MethodGet, "detach": http.MethodGet,
+		"fields": http.MethodPost, "sample": http.MethodPost,
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := newFakeSources()
+
+			// a wrong method is refused once the password is fine
+			recorder := httptest.NewRecorder()
+			tc.handler(fake, "")(recorder, httptest.NewRequest(wrongMethod[tc.name], tc.path, strings.NewReader(tc.body)))
+			assert.Equal(t, http.StatusMethodNotAllowed, recorder.Code)
+
+			// no native sources: the registry is nil
+			recorder = httptest.NewRecorder()
+			tc.handler(nil, "")(recorder, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+			assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), "logdy service")
+
+			// no password and a wrong password are both refused
+			recorder = httptest.NewRecorder()
+			tc.handler(fake, "secret")(recorder, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))
+			assert.Equal(t, http.StatusForbidden, recorder.Code)
+
+			recorder = httptest.NewRecorder()
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			query := req.URL.Query()
+			query.Set("password", "wrong")
+			req.URL.RawQuery = query.Encode()
+			tc.handler(fake, "secret")(recorder, req)
+			assert.Equal(t, http.StatusForbidden, recorder.Code)
+
+			// the right password reaches the handler
+			recorder = httptest.NewRecorder()
+			req = httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+			query = req.URL.Query()
+			query.Set("password", "secret")
+			req.URL.RawQuery = query.Encode()
+			tc.handler(fake, "secret")(recorder, req)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+		})
+	}
+}
+
+// reset:true starts from scratch — everything attached is detached and the
+// buffer cleared — and follow:false loads a snapshot that stops.
+func TestSourcesAttachResetClearsTheBuffer(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+	f.ingestText(t, 1)
+
+	previous := Clients
+	Clients = f.clients
+	t.Cleanup(func() { Clients = previous })
+
+	fake := newFakeSources()
+	_, err := fake.Attach("old")
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	body := strings.NewReader(`{"sources":["nginx"],"reset":true,"follow":false}`)
+	handleSourcesAttach(fake, "")(recorder, httptest.NewRequest(http.MethodPost, "/api/sources/attach", body))
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	assert.Contains(t, fake.detachCalls, "old", "reset detaches what was attached")
+	assert.Equal(t, 0, f.clients.Window().Count, "reset clears the buffer")
+	assert.Equal(t, []bool{false}, fake.followCalls, "a snapshot attaches with follow=false")
+	assert.Contains(t, fake.attachCalls, "nginx:")
+	_, oldStillThere := fake.attached["old"]
+	assert.False(t, oldStillThere)
+	_, attached := fake.attached["nginx"]
+	assert.True(t, attached)
+}
+
+// An item id the source's detection does not list is a per-source error; the
+// other sources in the same request still attach.
+func TestSourcesAttachReportsPerItemErrors(t *testing.T) {
+	fake := newFakeSources()
+	fake.attachErr["nginx"] = `unknown item "/etc/passwd" for source "nginx"`
+
+	recorder := httptest.NewRecorder()
+	body := strings.NewReader(`{"sources":["nginx","pm2"],"items":{"nginx":["/etc/passwd"]}}`)
+	handleSourcesAttach(fake, "")(recorder, httptest.NewRequest(http.MethodPost, "/api/sources/attach", body))
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var out struct {
+		Results []struct {
+			Source   string                  `json:"source"`
+			Attached *sources.AttachmentInfo `json:"attached"`
+			Error    string                  `json:"error"`
+		} `json:"results"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &out))
+	require.Len(t, out.Results, 2)
+	assert.Equal(t, "nginx", out.Results[0].Source)
+	assert.Contains(t, out.Results[0].Error, "unknown item")
+	assert.Nil(t, out.Results[0].Attached)
+	assert.Equal(t, "pm2", out.Results[1].Source)
+	assert.Empty(t, out.Results[1].Error)
+	assert.NotNil(t, out.Results[1].Attached)
+}
+
+// A file the detection lists but that cannot be read is reported for that
+// item only: the readable files still describe their schema. Items of another
+// source, or of a non-file kind, are ignored.
+func TestSourcesSampleReportsUnreadableItems(t *testing.T) {
+	fake := newFakeSources()
+	dir := t.TempDir()
+	readable := filepath.Join(dir, "ok.log")
+	missing := filepath.Join(dir, "missing.log")
+	require.NoError(t, os.WriteFile(readable, []byte(`{"message":"hello"}`+"\n"), 0o644))
+
+	fake.detections = []sources.Detection{
+		{
+			Source: "pm2",
+			Items: []sources.Item{
+				{ID: readable, Kind: "file", Label: "ok.log"},
+				{ID: missing, Kind: "file", Label: "missing.log"},
+				{ID: "pm2.service", Kind: "unit", Label: "pm2.service"},
+			},
+		},
+		{
+			Source: "nginx",
+			Items:  []sources.Item{{ID: readable, Kind: "file", Label: "ok.log"}},
+		},
+	}
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet,
+		"/api/sources/sample?source=pm2&item="+url.QueryEscape(readable)+
+			"&item="+url.QueryEscape(missing), nil)
+	handleSourcesSample(fake, "")(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+
+	var out struct {
+		Samples []struct {
+			Item   string                `json:"item"`
+			Lines  []string              `json:"lines"`
+			Fields []sources.FieldSample `json:"fields"`
+			Error  string                `json:"error"`
+		} `json:"samples"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &out))
+	require.Len(t, out.Samples, 2)
+
+	assert.Equal(t, readable, out.Samples[0].Item)
+	assert.NotEmpty(t, out.Samples[0].Lines)
+	assert.Empty(t, out.Samples[0].Error)
+
+	assert.Equal(t, missing, out.Samples[1].Item)
+	assert.NotEmpty(t, out.Samples[1].Error, "an unreadable item is reported, not fatal")
+	assert.Empty(t, out.Samples[1].Lines)
+}
+
+func TestSourcesSampleRequiresSourceAndItem(t *testing.T) {
+	fake := newFakeSources()
+	for _, path := range []string{
+		"/api/sources/sample",
+		"/api/sources/sample?source=pm2",
+		"/api/sources/sample?item=/tmp/x.log",
+	} {
+		recorder := httptest.NewRecorder()
+		handleSourcesSample(fake, "")(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		assert.Equal(t, http.StatusBadRequest, recorder.Code, path)
+	}
+}
+
+func TestSourcesDetachRejectsABrokenBody(t *testing.T) {
+	fake := newFakeSources()
+
+	recorder := httptest.NewRecorder()
+	handleSourcesDetach(fake, "")(recorder, httptest.NewRequest(http.MethodPost, "/api/sources/detach", strings.NewReader("not-json")))
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Empty(t, fake.detachCalls)
+}
+
+// Detaching removes the source's records from the buffer; the response says
+// how many rows that was.
+func TestSourcesDetachPurgesTheSourcesRows(t *testing.T) {
+	f := newReadApiFixture(t, 100, 0)
+	base := int64(1700000000000)
+	for i := 0; i < 6; i++ {
+		origin := &MessageOrigin{Source: "pm2"}
+		if i%2 == 0 {
+			origin = &MessageOrigin{Source: "nginx"}
+		}
+		f.ch <- Message{
+			Id:      fmt.Sprint(i),
+			Content: "line",
+			Mtype:   MessageTypeStdout,
+			Ts:      base + int64(i)*1000,
+			Origin:  origin,
+		}
+	}
+	waitForTotal(t, f.clients, 6)
+
+	previous := Clients
+	Clients = f.clients
+	t.Cleanup(func() { Clients = previous })
+
+	fake := newFakeSources()
+	_, err := fake.Attach("nginx")
+	require.NoError(t, err)
+
+	recorder := httptest.NewRecorder()
+	handleSourcesDetach(fake, "")(recorder, httptest.NewRequest(http.MethodPost, "/api/sources/detach", strings.NewReader(`{"source":"nginx"}`)))
+	require.Equal(t, http.StatusOK, recorder.Code)
+
+	var out struct {
+		Detached bool `json:"detached"`
+		Removed  int  `json:"removed"`
+	}
+	require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &out))
+	assert.True(t, out.Detached)
+	assert.Equal(t, 3, out.Removed)
+	assert.Equal(t, 3, f.clients.Window().Count, "the source's lines left the buffer")
 }

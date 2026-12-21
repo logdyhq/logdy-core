@@ -445,51 +445,6 @@ func minifyJSONRaw(data []byte) string {
 	return b.String()
 }
 
-// flattenJSON walks a decoded JSON value and writes leaf values into out.
-// Nested objects become dotted keys, arrays (and empty objects) keep compact
-// JSON text, null becomes an empty value.
-func flattenJSON(prefix string, val interface{}, out map[string]string) {
-	switch v := val.(type) {
-	case map[string]interface{}:
-		if len(v) == 0 {
-			if prefix != "" {
-				out[prefix] = "{}"
-			}
-			return
-		}
-		for k, child := range v {
-			key := k
-			if prefix != "" {
-				key = prefix + "." + k
-			}
-			flattenJSON(key, child, out)
-		}
-	case []interface{}:
-		out[prefix] = compactJSON(v)
-	case string:
-		out[prefix] = v
-	case json.Number:
-		out[prefix] = v.String()
-	case bool:
-		out[prefix] = strconv.FormatBool(v)
-	case float64: // only reachable without UseNumber
-		out[prefix] = strconv.FormatFloat(v, 'f', -1, 64)
-	case nil:
-		out[prefix] = ""
-	}
-}
-
-// compactJSON renders a value as compact JSON text (no HTML escaping).
-func compactJSON(v interface{}) string {
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return ""
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
 // ---------------------------------------------------------------------------
 // nginx log_format / combined log format
 // ---------------------------------------------------------------------------
@@ -890,10 +845,16 @@ const tsBaseBoot = "boot"
 // /proc/uptime (the real one reads it).
 var readBootClock = bootWallClock
 
+// readUptime reads the kernel's uptime source; a seam so tests can feed
+// /proc/uptime content on hosts (or in sandboxes) without one.
+var readUptime = func() ([]byte, error) {
+	return os.ReadFile("/proc/uptime")
+}
+
 // bootWallClock returns the wall time of the kernel boot from /proc/uptime,
 // and whether it could be read (Linux only).
 func bootWallClock() (time.Time, bool) {
-	data, err := os.ReadFile("/proc/uptime")
+	data, err := readUptime()
 	if err != nil {
 		return time.Time{}, false
 	}

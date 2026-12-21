@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/logdyhq/logdy-core/models"
+	"github.com/logdyhq/logdy-core/utils"
+	"github.com/sirupsen/logrus"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -104,4 +106,71 @@ func TestTimestampFieldIsExplicit(t *testing.T) {
 
 	msg := <-ch
 	assert.Equal(t, arrival.UnixMilli(), msg.Ts)
+}
+
+func TestProduceMessageParsedLineKeepsRefAndStripsAnsi(t *testing.T) {
+	previous := DisableANSICodeStripping
+	DisableANSICodeStripping = false
+	t.Cleanup(func() { DisableANSICodeStripping = previous })
+
+	ref := models.ContentRef{Seg: 3, Off: 7, Len: 5}
+	arrival := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	ch := make(chan models.Message, 1)
+
+	ProduceMessageParsedLine(ch, "\x1b[31m{\"a\":1}\x1b[0m", models.MessageTypeStderr,
+		&models.MessageOrigin{File: "/var/log/app.log", Port: "8475"}, arrival, ref)
+
+	msg := <-ch
+	assert.Equal(t, `{"a":1}`, msg.Content)
+	assert.Equal(t, ref, msg.ContentRef)
+	assert.Equal(t, arrival.UnixMilli(), msg.Ts)
+	assert.Equal(t, models.MessageTypeStderr, msg.Mtype)
+	assert.True(t, msg.IsJson)
+
+	DisableANSICodeStripping = true
+	ch = make(chan models.Message, 1)
+	ProduceMessageParsedLine(ch, "\x1b[31mred\x1b[0m", models.MessageTypeStdout, nil, arrival, models.ContentRef{})
+	msg = <-ch
+	assert.Contains(t, msg.Content, "\x1b[31m")
+	assert.False(t, msg.IsJson)
+	assert.Nil(t, msg.Origin)
+}
+
+func TestProduceMessageDebugPathWithOriginFields(t *testing.T) {
+	previousLevel := utils.Logger.GetLevel()
+	utils.Logger.SetLevel(logrus.DebugLevel)
+	t.Cleanup(func() { utils.Logger.SetLevel(previousLevel) })
+
+	ch := make(chan models.Message, 3)
+	arrival := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+	ProduceMessageParsedLine(ch, `{"level":"info"}`, models.MessageTypeStdout,
+		&models.MessageOrigin{File: "/var/log/app.log", Port: "8475"}, arrival, models.ContentRef{})
+	ProduceMessageParsedLine(ch, `plain`, models.MessageTypeStdout,
+		&models.MessageOrigin{}, arrival, models.ContentRef{})
+	ProduceMessageParsedLine(ch, `plain`, models.MessageTypeStdout, nil, arrival, models.ContentRef{})
+
+	assert.Len(t, ch, 3, "the debug path still delivers every message")
+	for i := 0; i < 3; i++ {
+		<-ch
+	}
+}
+
+func TestLooksLikeJSON(t *testing.T) {
+	cases := []struct {
+		line string
+		want bool
+	}{
+		{`{"a":1}`, true},
+		{`[1,2]`, true},
+		{"  \t{\"a\":1}", true},
+		{"\n[1]", true},
+		{`plain text`, false},
+		{"", false},
+		{"   ", false},
+		{`x{"a":1}`, false},
+	}
+
+	for _, c := range cases {
+		assert.Equal(t, c.want, looksLikeJSON(c.line), "%q", c.line)
+	}
 }

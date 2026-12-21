@@ -432,12 +432,10 @@ func handleV1Records(config *Config, clients *ClientsStruct, cols *columns.Loade
 		}
 
 		if isTruthy(query.Get("facets")) {
+			// Counting facets walks the window; the parsed Scan is always a
+			// positive cap or -1 (scan=all), so an unbounded facet request is
+			// bounded by the caller's scan budget.
 			req.Facets = clients.FacetsFor
-			if req.Scan == 0 {
-				// Counting facets walks the window, so an unbounded request would walk
-				// the whole buffer on every poll.
-				req.Scan = DEFAULT_SCAN_LIMIT
-			}
 		}
 
 		// Facet selections filter on the values the layout produced, not on JSON
