@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Load sources modal — 4 UX variants</title>
+<style>
+:root{
+  --bg:#f8f8f8; --font:#303030; --muted:#56606b; --surface:#fff; --modal:#f1f1f1;
+  --line:#d9d9d9; --line-soft:#e8e8e8; --input:#fff;
+  --accent:#4b57d6; --accent-ink:#fff; --accent-soft:#eef0ff; --accent-line:#b9c0f2;
+  --green:#3f9a4f; --green-soft:#e9f4ec;
+  --red:#c94c4c; --red-soft:#fbeaea;
+  --amber:#a5701c; --amber-soft:#fbf1dd;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{font-family:Inter,system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--bg);color:var(--font);font-size:13px;line-height:1.45;-webkit-font-smoothing:antialiased}
+button{font-family:inherit}
+.ic{width:15px;height:15px;flex:0 0 auto;display:inline-block;vertical-align:-2px}
+.muted{color:var(--muted)}
+.mono{font-family:'Roboto Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
+.kbd{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10.5px;border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:1px 5px;background:#fff;color:var(--muted)}
+/* ---------- fake app behind the modal ---------- */
+.app{position:fixed;inset:0;display:flex;flex-direction:column}
+.topbar{height:50px;flex:0 0 50px;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--line-soft);background:#fbfbfb}
+.logo{width:34px;height:34px;border-radius:9px;background:#e8532d;color:#fff;display:grid;place-items:center;font-weight:900;font-size:21px;letter-spacing:-1.5px}
+.tb{border:1px solid var(--line-soft);background:#fff;border-radius:8px;padding:6px 10px;font-size:12px;color:#3a3a3a;white-space:nowrap}
+.tb.search{width:min(560px,48vw);height:36px;display:flex;align-items:center;gap:8px;color:#8a8a8a;margin:0 auto;border-radius:8px;overflow:hidden;padding:0 10px}
+.tb.search .txt{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ticon{width:34px;height:34px;border:1px solid transparent;border-radius:8px;display:grid;place-items:center;color:#555;flex:0 0 auto}
+.app-body{flex:1;display:flex;min-height:0}
+.sidebar{width:320px;flex:0 0 320px;border-right:1px solid var(--line-soft);padding:14px 16px;color:#444}
+.stat{font-size:13px;margin:2px 0 8px}
+.sidebtns{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.sidebtns .tb{font-size:11.5px;padding:4px 8px}
+.side-h{font-weight:600;color:#333;margin:12px 0 4px}
+.side-row{display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;color:#555;font-size:12px}
+.nofacets{margin-top:74px;text-align:center}
+.nofacets .big{color:#c4c4c4;font-size:17px;font-weight:700}
+.nofacets .sm{color:#c9c9c9;font-size:12px;margin-top:8px;line-height:1.6}
+.logtable{flex:1;padding:12px 26px;font-family:'Roboto Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;color:#5c5c5c;overflow:hidden}
+.logrow{display:flex;gap:20px;padding:5px 0;white-space:nowrap}
+.logrow .ts{color:#9b9b9b;flex:0 0 165px}
+.logrow .lv{flex:0 0 46px;color:#7a7a7a}
+/* ---------- overlay + dialog shell ---------- */
+.overlay{position:fixed;inset:0;z-index:10;background:rgba(18,18,20,.44);backdrop-filter:blur(5px);-webkit-backdrop-filter:blur(5px)}
+.dlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:20;background:var(--modal);border:1px solid #cfcfcf;border-radius:14px;box-shadow:0 26px 70px rgba(0,0,0,.34),0 2px 10px rgba(0,0,0,.14);color:var(--font);display:flex;flex-direction:column;max-height:calc(100vh - 40px);overflow:hidden}
+.dlg h2{margin:0;font-size:20px;font-weight:700;letter-spacing:-.01em}
+.dlg .x{position:absolute;top:14px;right:14px;width:30px;height:30px;border-radius:8px;border:0;background:transparent;color:#767676;display:grid;place-items:center;cursor:pointer}
+.dlg .x:hover{background:#e3e3e3;color:#303030}
+.eyebrow{font-size:10.5px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--accent);margin-bottom:6px}
+.lede{margin:6px 0 0;color:var(--muted);font-size:12.5px;max-width:560px}
+.btn{border:1px solid #bfbfbf;background:#fafafa;border-radius:8px;padding:7px 14px;font-weight:600;font-size:13px;color:#303030;cursor:pointer;white-space:nowrap}
+.btn:hover{background:#fff}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);box-shadow:0 1px 2px rgba(30,35,90,.25)}
+.btn.primary:hover{background:#3f4bc6}
+.btn.ghost{border-color:transparent;background:transparent;color:#474747;font-weight:500;padding:6px 9px}
+.btn.ghost:hover{background:#e6e6e6}
+.btn.sm{padding:4px 9px;font-size:11.5px;border-radius:7px}
+.input{border:1px solid #c7c7c7;border-radius:8px;background:var(--input);padding:7px 9px;font:inherit;font-size:12.5px;color:#303030;min-width:0}
+.input::placeholder{color:#909090}
+.input:focus{outline:2px solid #cfd3f7;border-color:var(--accent);outline-offset:0}
+select.input{appearance:auto;padding:5px 6px;font-size:11.5px;border-radius:7px}
+input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px;margin:0;cursor:pointer;flex:0 0 auto}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:10px;font-weight:600;letter-spacing:.02em;border:1px solid var(--line);background:#fafafa;color:#5b5b5b;border-radius:5px;padding:1px 6px;white-space:nowrap}
+.tag.kind{background:#f4f4f4;color:#6f6f6f;border-color:#dedede;font-weight:500;text-transform:lowercase}
+.status{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:600;white-space:nowrap}
+.status.ok{color:var(--green)}
+.status.warn{color:var(--amber)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:0 0 auto}
+.chev{width:16px;color:#888;font-size:11px;text-align:center;flex:0 0 16px}
+.foot{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 0 16px;border-top:1px solid var(--line);margin-top:2px}
+.foot .summary{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;min-width:0}
+.foot .summary b{color:#2e2e2e;font-weight:600}
+.foot-actions{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.follow{display:flex;align-items:center;gap:6px;font-size:12px;color:#4a4a4a;white-space:nowrap;cursor:pointer}
+.pv{width:100%;border-collapse:collapse;font-family:'Roboto Mono',ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px}
+.pv th{text-align:left;font-family:Inter,system-ui,sans-serif;font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#7c7c7c;padding:7px 9px;border-bottom:1px solid var(--line);background:#fafafa;position:sticky;top:0}
+.pv td{padding:6px 9px;border-bottom:1px solid var(--line-soft);white-space:nowrap;max-width:250px;overflow:hidden;text-overflow:ellipsis;color:#454545}
+.pv tr:last-child td{border-bottom:0}
+.pv .lv-error{color:#b23b3b;font-weight:600}
+.pv .lv-info{color:#3f7a4b}
+.pv .lv-warn{color:#9b6a17}
+.pv .tsc{color:#8a8a8a}
+.pane-title{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 8px}
+.pane-title .t{font-size:12px;font-weight:700}
+.pane-title .hint{font-size:11.5px;color:var(--muted)}
+/* ---------- Variant A: guided stepper ---------- */
+.dlg-a{width:900px;padding:24px 28px 0}
+.stepper{display:flex;align-items:center;gap:12px;margin:18px 0 14px}
+.step{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:#8a8a8a}
+.step .n{width:22px;height:22px;border-radius:50%;border:1.5px solid #b6b6b6;display:grid;place-items:center;font-size:11px;font-weight:700;background:#fafafa;color:#7a7a7a}
+.step.active{color:#222}
+.step.active .n{background:var(--accent);border-color:var(--accent);color:#fff}
+.step.done{color:var(--green)}
+.step.done .n{background:var(--green);border-color:var(--green);color:#fff}
+.rail{flex:1;height:1px;background:var(--line)}
+.a-toolbar{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.a-search{flex:1;display:flex;align-items:center;gap:8px;border:1px solid #c7c7c7;border-radius:8px;background:#fff;padding:0 10px}
+.a-search .input{border:0;padding:8px 0;flex:1;box-shadow:none}
+.a-search .input:focus{outline:none}
+.a-list{border:1px solid var(--line);border-radius:11px;background:#fafafa;overflow:hidden;margin-bottom:2px}
+.a-src{border-bottom:1px solid var(--line-soft)}
+.a-src:last-child{border-bottom:0}
+.a-src-main{display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer}
+.a-src-main:hover{background:#f4f4f4}
+.a-src.off .a-src-main{opacity:.62}
+.a-src-name{flex:1;min-width:0}
+.a-src-name .nm{font-weight:600;font-size:13px;margin-right:6px}
+.a-src-name .desc{font-size:11.5px;margin-top:1px}
+.a-src-right{display:flex;align-items:center;gap:12px;flex:0 0 auto;font-size:11.5px;color:var(--muted)}
+.a-items{padding:2px 12px 10px 40px}
+.a-item{display:flex;align-items:center;gap:9px;padding:5px 8px;border-radius:7px;color:#3e3e3e}
+.a-item.on{background:var(--accent-soft)}
+.a-item .nm{font-size:12px;font-weight:500}
+.a-item .meta{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.a-item .sz{margin-left:auto;font-size:11px;color:var(--muted);white-space:nowrap}
+.a-field-list{display:flex;flex-direction:column;gap:1px}
+.a-field{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:7px;cursor:pointer}
+.a-field:hover{background:#f7f7f7}
+.a-field .cbx{display:flex;align-items:center;gap:9px;flex:1;min-width:0}
+.a-field .path{font-family:'Roboto Mono',ui-monospace,monospace;font-size:12px;font-weight:600;color:#303030}
+.a-field .smp{font-family:'Roboto Mono',ui-monospace,monospace;font-size:10.5px;color:#8c8c8c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.a-field select.input{width:100px;flex:0 0 100px}
+.a-sec-h{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8a8a8a;margin:14px 0 6px}
+.a-sec-h .ln{flex:1;height:1px;background:var(--line-soft)}
+.a-ts{border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:9px;padding:8px 10px;display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.a-ts .lbl{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#3844b0}
+.a-ts select.input{flex:1;background:#fff}
+.a-ts .req{font-size:10.5px;color:#6b74c9;font-weight:600;white-space:nowrap}
+.a-split{display:flex;gap:18px;align-items:flex-start}
+.a-left{width:46%;flex:0 0 46%;min-width:0}
+.a-right{flex:1;min-width:0;border-left:1px solid var(--line);padding-left:18px}
+.a-src-chips{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;border:1px solid var(--line);background:#fafafa;border-radius:6px;padding:2px 7px;color:#505050;white-space:nowrap}
+/* ---------- Variant B: split pane explorer ---------- */
+.dlg-b{width:1060px;padding:22px 26px 0}
+.b-top{display:flex;align-items:center;gap:16px;margin-bottom:14px;padding-right:44px}
+.b-tabs{display:inline-flex;background:#e4e4e4;border-radius:9px;padding:3px;gap:2px}
+.b-tab{border:0;background:transparent;border-radius:7px;padding:5px 11px;font-size:12px;font-weight:600;color:#777;cursor:pointer;display:flex;align-items:center;gap:6px}
+.b-tab.on{background:#fff;color:#242424;box-shadow:0 1px 2px rgba(0,0,0,.12)}
+.b-body{display:flex;gap:20px;min-height:452px}
+.b-left{width:43%;flex:0 0 43%;min-width:0;display:flex;flex-direction:column}
+.b-right{flex:1;min-width:0;border-left:1px solid var(--line);padding-left:20px;display:flex;flex-direction:column}
+.b-search{display:flex;align-items:center;gap:8px;border:1px solid #c7c7c7;border-radius:8px;background:#fff;padding:0 10px;margin-bottom:8px}
+.b-search .input{border:0;padding:7px 0;flex:1}
+.b-search .input:focus{outline:none}
+.b-list{flex:1;overflow:auto;padding-right:4px}
+.b-src{border-radius:9px;margin-bottom:2px}
+.b-src-row{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:8px;cursor:pointer}
+.b-src-row:hover{background:#f5f5f5}
+.b-src-name{flex:1;min-width:0}
+.b-src-name .nm{font-weight:600;font-size:12.5px}
+.b-src-name .desc{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.b-src-row .cnt{font-size:11px;color:var(--muted);white-space:nowrap}
+.b-items{padding:0 6px 6px 30px}
+.b-item{display:flex;align-items:center;gap:8px;padding:5px 7px;border-radius:7px}
+.b-item.on{background:var(--accent-soft)}
+.b-item .nm{font-size:12px}
+.b-item .sz{margin-left:auto;font-size:10.5px;color:var(--muted);white-space:nowrap}
+.b-pv-wrap{border:1px solid var(--line);border-radius:10px;background:#fafafa;overflow:auto;flex:1;max-height:330px}
+.b-pv-note{font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5}
+.b-field{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:7px;cursor:pointer}
+.b-field:hover{background:#f6f6f6}
+.b-field .path{font-family:'Roboto Mono',ui-monospace,monospace;font-size:11.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.b-field .smp{font-family:'Roboto Mono',ui-monospace,monospace;font-size:10.5px;color:#8c8c8c;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:130px}
+.b-field select.input{width:100px;flex:0 0 100px}
+.b-ts{display:flex;align-items:center;gap:8px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:8px;padding:6px 8px;margin-bottom:8px}
+.b-ts .lbl{font-size:10.5px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;color:#3844b0;white-space:nowrap}
+.b-ts select.input{flex:1;background:#fff}
+/* ---------- Variant C: card gallery + chips ---------- */
+.dlg-c{width:960px;padding:24px 28px 0}
+.c-step{font-size:11px;font-weight:700;color:#6b74c9;background:var(--accent-soft);border:1px solid var(--accent-line);border-radius:6px;padding:2px 8px}
+.c-toolbar{display:flex;align-items:center;gap:10px;margin:14px 0 10px}
+.c-search{flex:1;display:flex;align-items:center;gap:8px;border:1px solid #c7c7c7;border-radius:8px;background:#fff;padding:0 10px}
+.c-search .input{border:0;padding:7px 0;flex:1}
+.c-search .input:focus{outline:none}
+.c-cards{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:2px}
+.c-card{border:1px solid var(--line);border-radius:12px;background:#fafafa;padding:10px 12px;cursor:pointer}
+.c-card.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 1px var(--accent) inset}
+.c-card.off{opacity:.6}
+.c-head{display:flex;align-items:center;gap:8px}
+.c-head .nm{font-weight:700;font-size:13px}
+.c-head .sp{flex:1}
+.c-desc{font-size:11px;color:var(--muted);margin:3px 0 7px}
+.c-items{display:flex;flex-direction:column;gap:2px}
+.c-item{display:flex;align-items:center;gap:7px;padding:3px 4px;border-radius:6px}
+.c-item .nm{font-size:11.5px;font-family:'Roboto Mono',ui-monospace,monospace}
+.c-item .sz{margin-left:auto;font-size:10px;color:var(--muted)}
+.c-hint{font-size:11px;color:var(--amber);margin-top:6px}
+.c-tsbox{display:flex;align-items:center;gap:10px;border:1px solid var(--accent-line);background:var(--accent-soft);border-radius:10px;padding:9px 11px;margin:12px 0 4px}
+.c-tsbox .lbl{font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:#3844b0;white-space:nowrap}
+.c-tsbox select.input{flex:1;background:#fff}
+.c-tsbox .hint{font-size:11px;color:#6b74c9;white-space:nowrap}
+.chipgrid{display:flex;flex-wrap:wrap;gap:7px;margin:4px 0 2px}
+.chip2{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:8px;background:#fafafa;padding:5px 9px;font-size:12px;cursor:pointer;color:#3c3c3c}
+.chip2 .p{font-family:'Roboto Mono',ui-monospace,monospace;font-weight:600;font-size:11.5px}
+.chip2 .k{font-size:9.5px;text-transform:uppercase;letter-spacing:.04em;color:#8a8a8a;font-weight:700}
+.chip2.on{border-color:var(--accent);background:var(--accent-soft);color:#232a6b}
+.chip2.on .k{color:#5b66c9}
+.c-pv{border:1px solid var(--line);border-radius:10px;background:#fafafa;overflow:auto;margin-top:4px;max-height:170px}
+/* ---------- Variant D: compact sheet ---------- */
+.dlg-d{width:780px;padding:18px 22px 0}
+.d-top{display:flex;align-items:center;gap:12px;margin-bottom:10px;padding-right:40px}
+.d-seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;background:#e4e4e4;padding:2px;gap:2px}
+.d-seg button{border:0;background:transparent;border-radius:6px;padding:4px 9px;font-size:11.5px;font-weight:600;color:#777;cursor:pointer}
+.d-seg button.on{background:#fff;color:#222;box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.d-search{display:flex;align-items:center;gap:8px;border:1px solid #c7c7c7;border-radius:9px;background:#fff;padding:0 10px;margin-bottom:8px}
+.d-search .input{border:0;padding:8px 0;flex:1;font-size:12.5px}
+.d-search .input:focus{outline:none}
+.d-list{border:1px solid var(--line);border-radius:10px;background:#fafafa;overflow:auto;max-height:404px}
+.d-row{display:flex;align-items:center;gap:9px;padding:6px 10px;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.d-row:last-child{border-bottom:0}
+.d-row:hover{background:#f2f2f2}
+.d-row .nm{font-weight:600;font-size:12px}
+.d-row .desc{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.d-row .meta{margin-left:auto;font-size:10.5px;color:var(--muted);white-space:nowrap;display:flex;align-items:center;gap:10px}
+.d-row.indent{padding-left:34px}
+.d-row.indent .nm{font-family:'Roboto Mono',ui-monospace,monospace;font-weight:500}
+.d-row.off{opacity:.55}
+.d-row .path{font-family:'Roboto Mono',ui-monospace,monospace;font-size:11.5px;font-weight:600}
+.d-row select.input{width:104px;flex:0 0 104px;margin-left:4px}
+.d-ts{display:flex;align-items:center;gap:8px;padding:7px 10px;background:var(--accent-soft);border-bottom:1px solid var(--accent-line)}
+.d-ts .lbl{font-size:10px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:#3844b0;white-space:nowrap}
+.d-ts select.input{flex:1;background:#fff;max-width:220px}
+.d-preview{border:1px solid var(--line);border-radius:9px;background:#fafafa;margin:8px 0 0;overflow:hidden}
+.d-preview .row{display:flex;align-items:center;gap:10px;padding:6px 10px;font-family:'Roboto Mono',ui-monospace,monospace;font-size:11px;color:#4a4a4a;white-space:nowrap}
+.d-preview .row .tsc{color:#8a8a8a;flex:0 0 66px}
+.d-preview .row .lv{flex:0 0 40px;font-weight:600}
+.d-preview .lbl{font-family:Inter,system-ui,sans-serif;font-size:9.5px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#8a8a8a;padding:6px 10px 0}
+.d-kbd{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+.d-kbd .sep{width:1px;height:12px;background:var(--line);margin:0 3px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+const ICONS = {
+  search: '<circle cx="7" cy="7" r="4.4"/><path d="M10.4 10.4 14 14"/>',
+  close: '<path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/>',
+  file: '<path d="M4 1.8h5.2L12 4.6v9.6H4z"/><path d="M9 1.8v3h3"/>',
+  clock: '<circle cx="8" cy="8" r="6"/><path d="M8 4.6V8l2.3 1.4"/>',
+  chev: '<path d="M5 6.5 8 9.5l3-3"/>',
+  layers: '<path d="M8 1.8 14 5 8 8.2 2 5z"/><path d="M2 8.4 8 11.6 14 8.4"/><path d="M2 11.6 8 14.8 14 11.6" transform="translate(0 -1.5) scale(1 1)"/>',
+  arrow: '<path d="M3 8h10M9.5 4.5 13 8l-3.5 3.5"/>',
+  check: '<path d="M3 8.2 6.4 11.6 13 4.8"/>',
+};
+const ic = (n, cls='') => `<svg class="ic ${cls}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICONS[n]}</svg>`;
+
+const DATA = {
+  sources: [
+    { id:'nginx', name:'nginx', kind:'file', desc:'nginx access and error logs', readable:true,
+      items:[
+        { id:'nginx/access.log', name:'access.log', meta:'12,489 lines · modified 3 min ago', size:'4.2 MB' },
+        { id:'nginx/error.log', name:'error.log', meta:'312 lines · modified 3 min ago', size:'87 KB' },
+      ]},
+    { id:'pm2', name:'pm2', kind:'file', desc:'pm2 managed processes', readable:true,
+      items:[
+        { id:'pm2/api-out.log', name:'api-out.log', meta:'41,203 lines · modified now', size:'12.8 MB' },
+        { id:'pm2/api-error.log', name:'api-error.log', meta:'6,118 lines · modified now', size:'2.1 MB' },
+        { id:'pm2/worker-out.log', name:'worker-out.log', meta:'18,577 lines · modified now', size:'6.4 MB' },
+      ]},
+    { id:'journald', name:'journald', kind:'unit', desc:'systemd journal', readable:true,
+      items:[
+        { id:'journald/nginx.service', name:'nginx.service', meta:'systemd unit', size:'' , unit:true },
+        { id:'journald/ssh.service', name:'ssh.service', meta:'systemd unit', size:'', unit:true },
+      ]},
+    { id:'myapp', name:'myapp', kind:'file', desc:'custom source · /etc/logdy/sources.d/myapp.yaml', readable:true,
+      items:[
+        { id:'myapp/app.log', name:'app.log', meta:'52,910 lines · modified 1 h ago', size:'18.3 MB' },
+      ]},
+    { id:'mongodb', name:'mongodb', kind:'file', desc:'MongoDB logs', readable:false, hint:'needs the adm group to read',
+      items:[] },
+  ],
+  selected: new Set(['nginx/access.log','nginx/error.log','pm2/api-out.log','pm2/api-error.log']),
+  fields: [
+    { path:'ts', kind:'timestamp', sample:'2026-12-21T10:14:02Z', suggested:true, ts:true },
+    { path:'level', kind:'string', sample:'error', suggested:true },
+    { path:'service', kind:'string', sample:'api', suggested:true },
+    { path:'msg', kind:'string', sample:'request failed', suggested:true },
+    { path:'status', kind:'number', sample:'500' },
+    { path:'latency_ms', kind:'number', sample:'412' },
+    { path:'host', kind:'string', sample:'prod-2' },
+    { path:'method', kind:'string', sample:'POST' },
+    { path:'path', kind:'string', sample:'/orders' },
+    { path:'request_id', kind:'string', sample:'a1f9c2' },
+  ],
+  chosen: new Set(['ts','level','service','msg']),
+  rows: [
+    { ts:'10:14:02', level:'error', service:'api', msg:'request failed' },
+    { ts:'10:14:01', level:'info', service:'api', msg:'GET /orders 200' },
+    { ts:'10:14:00', level:'warn', service:'worker', msg:'retrying job 8842' },
+  ],
+  backdropRows: [
+    ['21:54:31','info','api','GET /orders 200 4ms'],['21:54:31','info','api','POST /orders 201 12ms'],
+    ['21:54:30','warn','worker','retrying job 8842'],['21:54:30','info','api','GET /health 200 1ms'],
+    ['21:54:29','error','api','request failed status=500'],['21:54:28','info','web','GET / 200 9ms'],
+    ['21:54:28','info','api','GET /orders/118 200 6ms'],['21:54:27','info','api','POST /auth 200 22ms'],
+    ['21:54:26','info','worker','job 8841 done'],['21:54:25','info','api','GET /orders 200 5ms'],
+  ],
+};
+const size = { '4.2 MB':4.2, '87 KB':.087, '12.8 MB':12.8, '2.1 MB':2.1 };
+const filesLabel = (n) => `${n} ${n === 1 ? 'file' : 'files'}`;
+const srcOf = (src) => src.items.filter(it => DATA.selected.has(it.id)).length;
+const allSelected = (src) => src.items.length > 0 && srcOf(src) === src.items.length;
+const someSelected = (src) => srcOf(src) > 0;
+
+/* ---------- fake app ---------- */
+function backdrop() {
+  const rows = DATA.backdropRows.map(([ts, lv, svc, msg]) => `
+    <div class="logrow"><span class="ts">2026-12-21 ${ts}</span><span class="lv">${lv}</span><span class="svc">${svc}</span><span>${msg}</span></div>`).join('');
+  return `
+  <div class="app" aria-hidden="true">
+    <div class="topbar">
+      <span class="logo">L</span>
+      <span class="tb">Docs ↗</span>
+      <span class="tb">Leave feedback</span>
+      <span class="tb search">${ic('search')}<span class="txt">Type query, then hit 'Enter' (Breser syntax)</span></span>
+      <span class="tb">Set timeframe</span>
+      <span class="ticon">${ic('layers')}</span>
+      <span class="ticon">${ic('arrow')}</span>
+    </div>
+    <div class="app-body">
+      <aside class="sidebar">
+        <div class="stat">100 out of 100 logs</div>
+        <div class="sidebtns"><span class="tb">Export messages</span><span class="tb">Reset all filters</span></div>
+        <div class="sidebtns"><span class="tb">Sort facets: Label</span><span class="tb">Count</span></div>
+        <div class="side-h">Filters</div>
+        <div class="side-row"><span>Read</span><span>Unread</span><span>Marked</span></div>
+        <div class="side-h">Origins</div>
+        <div class="side-row"><span>Container: keen_goodall</span></div>
+        <div class="nofacets"><div class="big">No facets defined</div><div class="sm">You can define facets per column<br>in the settings</div></div>
+      </aside>
+      <main class="logtable">${rows}</main>
+    </div>
+  </div>`;
+}
+
+/* ---------- shared bits ---------- */
+function summaryA() {
+  return `<span><b>4</b> files selected</span><span>·</span><span><b>19.2 MB</b></span><span>·</span><span>~60k lines</span>`;
+}
+function preview(cols) {
+  const head = cols.map(c => `<th>${c}</th>`).join('');
+  const body = DATA.rows.map(r => `<tr>${cols.map(c => `<td class="${c==='ts'?'tsc':''} ${c==='level'?'lv-'+r.level:''}">${r[c] ?? '—'}</td>`).join('')}</tr>`).join('');
+  return `<table class="pv"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>`;
+}
+function pvCols() { return ['ts','level','service','msg'].filter(c => DATA.chosen.has(c) || c==='ts'); }
+
+/* ======================= VARIANT A — guided stepper ======================= */
+function stepperA(step) {
+  return `<div class="stepper">
+    <div class="step ${step===1?'active':'done'}"><span class="n">${step===1?'1':'✓'}</span><span>Sources</span></div>
+    <div class="rail"></div>
+    <div class="step ${step===2?'active':''}"><span class="n">2</span><span>Columns</span></div>
+  </div>`;
+}
+function sourcesA() {
+  return DATA.sources.map(src => {
+    const state = src.id === 'nginx' || src.id === 'pm2' ? 'open' : 'closed';
+    const off = !src.readable;
+    const status = src.readable ? `<span class="status ok"><span class="dot"></span>readable</span>` : `<span class="status warn"><span class="dot"></span>not readable</span>`;
+    const items = src.items.map(it => `
+      <div class="a-item ${DATA.selected.has(it.id)?'on':''}">
+        <input type="checkbox" ${DATA.selected.has(it.id)?'checked':''} ${off?'disabled':''}>
+        ${it.unit ? `<span class="tag">systemd</span>` : ic('file')}
+        <span class="nm">${it.name}</span>
+        <span class="meta">${it.meta}</span>
+        <span class="sz">${it.size || ''}</span>
+      </div>`).join('');
+    return `<div class="a-src ${off?'off':''}">
+      <div class="a-src-main">
+        <input type="checkbox" ${allSelected(src)?'checked':''} ${someSelected(src)&&!allSelected(src)?'data-indeterminate="1"':''} ${off?'disabled':''}>
+        <span class="chev">${state==='open'?'▾':'▸'}</span>
+        <div class="a-src-name"><span class="nm">${src.name}</span><span class="tag kind">${src.kind}</span><div class="desc muted">${src.desc}${off?' · '+src.hint:''}</div></div>
+        <div class="a-src-right">${status}<span>${src.items.length ? filesLabel(src.items.length) : '–'}</span></div>
+      </div>
+      ${state==='open' && src.items.length ? `<div class="a-items">${items}</div>` : ''}
+    </div>`;
+  }).join('');
+}
+function renderA(step) {
+  if (step === 1) return `
+  <div class="dlg dlg-a">
+    <button class="x">${ic('close')}</button>
+    <div class="head">
+      <div class="eyebrow">Load logs</div>
+      <h2>Pick the sources to load</h2>
+      <p class="lede">Choose what goes into the buffer. On the next step you pick which fields become columns.</p>
+    </div>
+    ${stepperA(1)}
+    <div class="a-toolbar">
+      <div class="a-search">${ic('search')}<input class="input" placeholder="Search sources and files"></div>
+      <button class="btn ghost sm">Select all readable</button>
+    </div>
+    <div class="a-list">${sourcesA()}</div>
+    <div class="foot">
+      <div class="summary">${summaryA()}</div>
+      <div class="foot-actions">
+        <label class="follow"><input type="checkbox" checked> keep following</label>
+        <button class="btn ghost">Cancel</button>
+        <button class="btn primary" data-step="2">Continue to columns ${ic('arrow')}</button>
+      </div>
+    </div>
+  </div>`;
+  const fieldRowA = (f) => `
+    <div class="a-field">
+      <span class="cbx"><input type="checkbox" ${DATA.chosen.has(f.path)?'checked':''}> <span class="path">${f.path}</span></span>
+      <span class="smp">${f.sample}</span>
+      <select class="input"><option>${f.kind}</option></select>
+    </div>`;
+  const suggestedA = DATA.fields.filter(f => f.suggested).map(fieldRowA).join('');
+  const moreA = DATA.fields.filter(f => !f.suggested).map(fieldRowA).join('');
+  const moreCountA = DATA.fields.filter(f => !f.suggested).length;
+  return `
+  <div class="dlg dlg-a">
+    <button class="x">${ic('close')}</button>
+    <div class="head">
+      <div class="eyebrow">Load logs</div>
+      <h2>Choose the columns</h2>
+      <p class="lede">The timestamp is required — the chart is built on it. Everything else is optional.</p>
+    </div>
+    ${stepperA(2)}
+    <div class="a-src-chips">
+      <span class="chip">${ic('layers')} nginx · 2 files</span>
+      <span class="chip">${ic('layers')} pm2 · 2 files</span>
+      <button class="btn ghost sm">Change sources</button>
+    </div>
+    <div class="a-split">
+      <div class="a-left">
+        <div class="a-ts">
+          <span class="lbl">${ic('clock')} Timestamp</span>
+          <select class="input"><option>ts — 2026-12-21T10:14:02Z</option></select>
+          <span class="req">required</span>
+        </div>
+        <div class="a-sec-h"><span>Suggested</span><span class="ln"></span><span>4</span></div>
+        <div class="a-field-list">${suggestedA}</div>
+        <div class="a-sec-h"><span>More fields</span><span class="ln"></span><span>${moreCountA}</span></div>
+        <div class="a-field-list">${moreA}</div>
+      </div>
+      <div class="a-right">
+        <div class="pane-title"><span class="t">Preview</span><span class="hint">first 3 lines · 4 files sampled</span></div>
+        <div class="a-src-list">${preview(pvCols())}</div>
+      </div>
+    </div>
+    <div class="foot">
+      <div class="summary">${summaryA()}</div>
+      <div class="foot-actions">
+        <button class="btn ghost" data-step="1">← Back</button>
+        <button class="btn primary">Load 4 files ${ic('arrow')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ======================= VARIANT B — split pane explorer ======================= */
+function renderB(step) {
+  const tabs = `<div class="b-tabs">
+    <button class="b-tab ${step===1?'on':''}" data-step="1"><span class="n">1</span> Sources</button>
+    <button class="b-tab ${step===2?'on':''}" data-step="2"><span class="n">2</span> Columns</button>
+  </div>`;
+  const pv = `<div class="b-pv-wrap">${preview(pvCols())}</div>
+    <div class="b-pv-note">Sampled from the first lines of the selected files.<br>Columns apply at ingest — the load replaces the buffer.</div>`;
+  if (step === 1) {
+    const srcs = DATA.sources.map(src => {
+      const open = src.id === 'nginx' || src.id === 'pm2';
+      const off = !src.readable;
+      const items = src.items.map(it => `
+        <div class="b-item ${DATA.selected.has(it.id)?'on':''}">
+          <input type="checkbox" ${DATA.selected.has(it.id)?'checked':''} ${off?'disabled':''}>
+          <span class="nm">${it.name}</span><span class="sz">${it.size || 'unit'}</span>
+        </div>`).join('');
+      return `<div class="b-src">
+        <div class="b-src-row">
+          <input type="checkbox" ${allSelected(src)?'checked':''} ${someSelected(src)&&!allSelected(src)?'data-indeterminate="1"':''} ${off?'disabled':''}>
+          <span class="chev">${open?'▾':'▸'}</span>
+          <div class="b-src-name"><span class="nm">${src.name}</span><div class="desc">${src.desc}${off?' · '+src.hint:''}</div></div>
+          <span class="cnt">${src.items.length?filesLabel(src.items.length):'–'}</span>
+        </div>
+        ${open ? `<div class="b-items">${items}</div>` : ''}
+      </div>`;
+    }).join('');
+    return `
+    <div class="dlg dlg-b">
+      <button class="x">${ic('close')}</button>
+      <div class="b-top">
+        <div><h2>Load logs</h2></div>
+        ${tabs}
+        <span class="muted" style="margin-left:auto;font-size:12px">Pick sources on the left, preview on the right</span>
+      </div>
+      <div class="b-body">
+        <div class="b-left">
+          <div class="pane-title"><span class="t">Sources</span><span class="hint">${DATA.sources.filter(s=>s.readable).length} readable</span></div>
+          <div class="b-search">${ic('search')}<input class="input" placeholder="Search sources and files"></div>
+          <div class="b-list">${srcs}</div>
+        </div>
+        <div class="b-right">
+          <div class="pane-title"><span class="t">Preview</span><span class="hint">nginx · access.log</span></div>
+          ${pv}
+        </div>
+      </div>
+      <div class="foot">
+        <div class="summary">${summaryA()}</div>
+        <div class="foot-actions">
+          <label class="follow"><input type="checkbox" checked> keep following</label>
+          <button class="btn ghost">Cancel</button>
+          <button class="btn primary" data-step="2">Next: columns ${ic('arrow')}</button>
+        </div>
+      </div>
+    </div>`;
+  }
+  const fieldsB = DATA.fields.map(f => `
+    <div class="b-field">
+      <input type="checkbox" ${DATA.chosen.has(f.path)?'checked':''}>
+      <span class="path">${f.path}</span>
+      <span class="smp">${f.sample}</span>
+      <select class="input"><option>${f.kind}</option></select>
+    </div>`).join('');
+  return `
+  <div class="dlg dlg-b">
+    <button class="x">${ic('close')}</button>
+    <div class="b-top">
+      <div><h2>Load logs</h2></div>
+      ${tabs}
+      <span class="muted" style="margin-left:auto;font-size:12px">Pick columns on the left, preview on the right</span>
+    </div>
+    <div class="b-body">
+      <div class="b-left">
+        <div class="pane-title"><span class="t">Columns</span><span class="hint">10 fields</span></div>
+        <div class="b-ts"><span class="lbl">${ic('clock')} Timestamp</span><select class="input"><option>ts — 2026-12-21T10:14:02Z</option></select></div>
+        <div class="b-list">${fieldsB}</div>
+      </div>
+      <div class="b-right">
+        <div class="pane-title"><span class="t">Preview</span><span class="hint">4 selected columns · nginx + pm2</span></div>
+        ${pv}
+      </div>
+    </div>
+    <div class="foot">
+      <div class="summary">${summaryA()}</div>
+      <div class="foot-actions">
+        <button class="btn ghost" data-step="1">← Sources</button>
+        <button class="btn primary">Load 4 files ${ic('arrow')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ======================= VARIANT C — card gallery + chips ======================= */
+function cardsC() {
+  return DATA.sources.map(src => {
+    const off = !src.readable;
+    const on = allSelected(src) || someSelected(src);
+    const items = src.items.map(it => `
+      <div class="c-item">
+        <input type="checkbox" ${DATA.selected.has(it.id)?'checked':''} ${off?'disabled':''}>
+        <span class="nm">${it.name}</span><span class="sz">${it.size || 'unit'}</span>
+      </div>`).join('');
+    return `<div class="c-card ${on?'on':''} ${off?'off':''}">
+      <div class="c-head">
+        <input type="checkbox" ${allSelected(src)?'checked':''} ${someSelected(src)&&!allSelected(src)?'data-indeterminate="1"':''} ${off?'disabled':''}>
+        <span class="nm">${src.name}</span><span class="tag kind">${src.kind}</span><span class="sp"></span>
+        ${src.readable ? `<span class="status ok"><span class="dot"></span>readable</span>` : `<span class="status warn"><span class="dot"></span>not readable</span>`}
+      </div>
+      <div class="c-desc">${src.desc}</div>
+      ${src.readable ? `<div class="c-items">${items}</div>` : `<div class="c-hint">${src.hint}</div>`}
+    </div>`;
+  }).join('');
+}
+function renderC(step) {
+  if (step === 1) return `
+  <div class="dlg dlg-c">
+    <button class="x">${ic('close')}</button>
+    <div class="head">
+      <div class="eyebrow">Load logs</div>
+      <h2>What should we load?</h2>
+      <p class="lede">Pick whole sources or individual files. We'll then turn the fields into columns.</p>
+    </div>
+    <div class="c-toolbar">
+      <div class="c-search">${ic('search')}<input class="input" placeholder="Search sources and files"></div>
+      <label class="follow"><input type="checkbox"> readable only</label>
+      <button class="btn ghost sm">Select all readable</button>
+    </div>
+    <div class="c-cards">${cardsC()}</div>
+    <div class="foot">
+      <div class="summary">${summaryA()}</div>
+      <div class="foot-actions">
+        <label class="follow"><input type="checkbox" checked> keep following</label>
+        <button class="btn ghost">Cancel</button>
+        <button class="btn primary" data-step="2">Continue ${ic('arrow')}</button>
+      </div>
+    </div>
+  </div>`;
+  const suggested = DATA.fields.filter(f => f.suggested).map(f => `
+    <span class="chip2 ${DATA.chosen.has(f.path)?'on':''}"><input type="checkbox" ${DATA.chosen.has(f.path)?'checked':''}><span class="p">${f.path}</span><span class="k">${f.kind}</span></span>`).join('');
+  const more = DATA.fields.filter(f => !f.suggested).map(f => `
+    <span class="chip2 ${DATA.chosen.has(f.path)?'on':''}"><input type="checkbox" ${DATA.chosen.has(f.path)?'checked':''}><span class="p">${f.path}</span><span class="k">${f.kind}</span></span>`).join('');
+  return `
+  <div class="dlg dlg-c">
+    <button class="x">${ic('close')}</button>
+    <div class="head">
+      <div class="eyebrow">Load logs</div>
+      <div style="display:flex;align-items:center;gap:10px"><h2>Choose your columns</h2><span class="c-step">Step 2 of 2</span></div>
+      <p class="lede">We picked the fields that look like a timestamp, level, service and message. Toggle anything you want.</p>
+    </div>
+    <div class="c-tsbox">
+      <span class="lbl">${ic('clock')} Timestamp</span>
+      <select class="input"><option>ts — 2026-12-21T10:14:02Z</option></select>
+      <span class="hint">required for the chart</span>
+    </div>
+    <div class="a-sec-h"><span>Suggested</span><span class="ln"></span></div>
+    <div class="chipgrid">${suggested}</div>
+    <div class="a-sec-h"><span>More fields</span><span class="ln"></span><span>6</span></div>
+    <div class="chipgrid">${more}</div>
+    <div class="pane-title" style="margin-top:12px"><span class="t">Preview</span><span class="hint">first 3 lines</span></div>
+    <div class="c-pv">${preview(pvCols())}</div>
+    <div class="foot">
+      <div class="summary">${summaryA()}</div>
+      <div class="foot-actions">
+        <button class="btn ghost" data-step="1">← Back</button>
+        <button class="btn primary">Load 4 files ${ic('arrow')}</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ======================= VARIANT D — compact sheet ======================= */
+function segD(step) {
+  return `<div class="d-seg"><button class="${step===1?'on':''}" data-step="1">Sources</button><button class="${step===2?'on':''}" data-step="2">Columns</button></div>`;
+}
+function rowsD(step) {
+  if (step === 2) {
+    return DATA.fields.map(f => `
+      <div class="d-row ${DATA.chosen.has(f.path)?'':''}">
+        <input type="checkbox" ${DATA.chosen.has(f.path)?'checked':''}>
+        <span class="path">${f.path}</span>
+        <span class="desc muted">${f.sample}</span>
+        <span class="meta"><select class="input"><option>${f.kind}</option></select></span>
+      </div>`).join('');
+  }
+  return DATA.sources.map(src => {
+    const off = !src.readable;
+    const open = src.id === 'nginx' || src.id === 'pm2';
+    const head = `<div class="d-row ${off?'off':''}">
+      <input type="checkbox" ${allSelected(src)?'checked':''} ${someSelected(src)&&!allSelected(src)?'data-indeterminate="1"':''} ${off?'disabled':''}>
+      <span class="nm">${src.name}</span>
+      <span class="desc muted">${src.readable ? src.desc : src.hint}</span>
+      <span class="meta">${src.items.length ? filesLabel(src.items.length) : ''}<span class="status ${src.readable?'ok':'warn'}"><span class="dot"></span>${src.readable?'readable':'not readable'}</span></span>
+    </div>`;
+    const items = open ? src.items.map(it => `<div class="d-row indent"><input type="checkbox" ${DATA.selected.has(it.id)?'checked':''}> <span class="nm">${it.name}</span> <span class="desc muted">${it.meta}</span><span class="meta">${it.size||''}</span></div>`).join('') : '';
+    return head + items;
+  }).join('');
+}
+function renderD(step) {
+  const ts = step === 2 ? `<div class="d-ts"><span class="lbl">${ic('clock')} Timestamp</span><select class="input"><option>ts — 2026-12-21T10:14:02Z</option></select><span class="muted" style="font-size:11px;margin-left:auto">required</span></div>` : '';
+  const strip = step === 2 ? `<div class="d-preview"><div class="lbl">Preview</div><div class="row"><span class="tsc">10:14:02</span><span class="lv lv-error">error</span><span>api</span><span>request failed</span></div></div>` : '';
+  return `
+  <div class="dlg dlg-d">
+    <button class="x">${ic('close')}</button>
+    <div class="d-top">
+      <h2 style="font-size:17px">Load logs</h2>
+      ${segD(step)}
+      <span class="muted" style="margin-left:auto;font-size:11.5px;padding-right:34px">${step===1?'4 files · 19.2 MB':'4 columns selected'}</span>
+    </div>
+    <div class="d-search">${ic('search')}<input class="input" placeholder="${step===1?'Filter sources…':'Filter fields…'}"><span class="kbd">/</span></div>
+    ${step===2?ts:''}
+    <div class="d-list">${rowsD(step)}</div>
+    ${strip}
+    <div class="foot">
+      <div class="summary">${summaryA()}</div>
+      <div class="foot-actions">
+        <span class="d-kbd"><span class="kbd">↑</span><span class="kbd">↓</span> navigate <span class="sep"></span><span class="kbd">↵</span> ${step===1?'columns':'load'}</span>
+        ${step===1?`<button class="btn ghost">Cancel</button><button class="btn primary" data-step="2">Continue</button>`:`<button class="btn ghost" data-step="1">← Back</button><button class="btn primary">Load 4 files</button>`}
+      </div>
+    </div>
+  </div>`;
+}
+
+/* ---------- router ---------- */
+function render() {
+  const p = new URLSearchParams(location.search);
+  const variant = (p.get('variant') || 'A').toUpperCase();
+  const step = Number(p.get('step') || '1') === 2 ? 2 : 1;
+  let modal = '';
+  if (variant === 'A') modal = renderA(step);
+  else if (variant === 'B') modal = renderB(step);
+  else if (variant === 'C') modal = renderC(step);
+  else modal = renderD(step);
+  document.getElementById('app').innerHTML = backdrop() + `<div class="overlay"></div>` + modal;
+  document.querySelectorAll('[data-indeterminate]').forEach(el => { el.indeterminate = true; });
+}
+document.addEventListener('click', (e) => {
+  const t = e.target.closest('[data-step]');
+  if (!t) return;
+  const p = new URLSearchParams(location.search);
+  p.set('step', t.getAttribute('data-step'));
+  const variant = p.get('variant') || 'A';
+  location.search = `variant=${variant}&step=${p.get('step')}`;
+});
+render();
+</script>
+</body>
+</html>
