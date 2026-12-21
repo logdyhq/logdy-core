@@ -1,0 +1,43 @@
+# Technical documentation
+
+Repo-side contracts that change with the code: the read API, the WebSocket
+protocol, the layout/columns schema, the buffer and operations model, and the
+performance figures. The product site is [logdy.dev](https://logdy.dev); the
+README is the overview and quick start, and links here for the details.
+
+Written for **v0.21.0**. The module requires **Go 1.26** to build or to use as a
+library.
+
+| I want to… | Read |
+| --- | --- |
+| run on a host, attach files/units/containers, read fields | [README](../README.md), [performance](performance.md) |
+| call the buffer from an agent or a script | [Read API](../README.md#read-api-for-agents) |
+| write a live client (rows or just arrival signals) | [WebSocket](../README.md#websocket) |
+| author a layout: columns, facets, parser, middlewares | [Layout and columns](../README.md#layout-and-columns) |
+| understand counts, selection and the chart | [Facets](../README.md#facets), [Histogram](../README.md#histogram) |
+| tune memory, buffers, the reaper | [README: buffers](../README.md), [performance](performance.md) |
+| interpret or reproduce the numbers | [performance](performance.md) |
+
+## Contracts that span the docs
+
+- **Auth**: the UI password (query `password=` or `Authorization: Bearer
+  <password>`) unlocks the read API; with `--api-key` the key is required even
+  on loopback; without either, reads work only on a loopback bind. The
+  WebSocket and `/api/v1/buffer` accept the UI password only. A non-loopback UI
+  needs `--ui-pass`.
+- **Scan semantics**: `/records` defaults to 20000 records, accepts a cap or
+  `all`; facets/histogram treat absent (`0`) as uncapped and reject `all`. A
+  facet-only records page with `scan=all` stops at the page unless `facets=1`.
+- **`json_content`**: on the row stream it is `null` when the content is the
+  JSON line itself; use `content` when `is_json` is true. `/api/v1/records`
+  still exposes the parsed document as `json`.
+- **The reaper**: 10 minutes without a data read clears the buffer; attached
+  sources keep following and backfill holds it off; the metadata poll does not
+  reset it.
+
+## Conventions
+
+Update this directory together with the code: endpoint, flag, frame or semantic
+changes belong in the same commit as the implementation. Protocol tables are
+normative; the performance numbers are commit- and machine-specific and name the
+commit they came from. Release posts are drafted in [`blog/`](blog/README.md).
