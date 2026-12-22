@@ -467,8 +467,9 @@ const previewFields = computed<WizardField[]>(() => {
     return [...fields].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)).slice(0, 4)
 })
 
-/** The first parsed lines of the samples (both previews read rows like this). */
-const parsedRows = (samples: WizardSample[], limit = 3): Array<Record<string, any>> => {
+/** Every parsed line of the samples (both previews read rows like this): the
+ *  preview shows the whole sample the wizard was given, not the first few. */
+const parsedRows = (samples: WizardSample[]): Array<Record<string, any>> => {
     const out: Array<Record<string, any>> = []
     for (const sample of samples) {
         for (const line of sample.lines) {
@@ -479,9 +480,6 @@ const parsedRows = (samples: WizardSample[], limit = 3): Array<Record<string, an
                 }
             } catch {
                 // a non-JSON line is not a previewable row
-            }
-            if (out.length >= limit) {
-                return out
             }
         }
     }
@@ -1588,7 +1586,9 @@ onMounted(async () => {
                     </template>
                 </div>
                 <div class="ls-note">
-                    Sampled from random lines across the selected files.
+                    Sampled from random lines across the selected files —
+                    showing {{ (wizardOpen ? wizardRows.length : previewRows.length).toLocaleString() }} sampled
+                    {{ (wizardOpen ? wizardRows.length : previewRows.length) === 1 ? "line" : "lines" }}.
                     Columns apply at ingest — the load replaces the buffer.
                 </div>
 

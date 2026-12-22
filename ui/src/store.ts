@@ -293,13 +293,20 @@ export const useMainStore = defineStore("main", () => {
             viewHistory.value = []
             viewRange.value = null
             datepicker.value = { from: 0, to: 0 }
+            void loadFacets(true)
             void loadPage()
             return
         }
 
         {
-            const fromMs = range.from * 1000
-            const toMs = range.to > 0 ? range.to * 1000 : fromMs + 1000
+            const bounds = bufferRange.value
+            const now = Date.now()
+            // an open side is not a point: the end is now, the start is the
+            // buffer's beginning. (An open end used to be read as from + 1s,
+            // which zoomed the chart into a two-second sliver — it looked as if
+            // the chart had not reloaded at all.)
+            const fromMs = range.from > 0 ? range.from * 1000 : (bounds?.from ?? now)
+            const toMs = range.to > 0 ? range.to * 1000 : now
             const span = Math.max(1000, toMs - fromMs)
             // half a span of context on each side puts the selection at 50%
             const padding = span / 2
@@ -307,19 +314,22 @@ export const useMainStore = defineStore("main", () => {
             let viewFrom = fromMs - padding
             let viewTo = toMs + padding
 
-            const bounds = bufferRange.value
             if (bounds) {
-                // keep the same span, just slide it inside the data
-                if (viewFrom < bounds.from) {
-                    viewTo += bounds.from - viewFrom
+                if (viewTo - viewFrom >= bounds.to - bounds.from) {
+                    // a window wider than the whole buffer is the whole buffer
                     viewFrom = bounds.from
-                }
-                if (viewTo > bounds.to) {
-                    viewFrom -= viewTo - bounds.to
                     viewTo = bounds.to
+                } else {
+                    // keep the same span, just slide it inside the data
+                    if (viewFrom < bounds.from) {
+                        viewTo += bounds.from - viewFrom
+                        viewFrom = bounds.from
+                    }
+                    if (viewTo > bounds.to) {
+                        viewFrom -= viewTo - bounds.to
+                        viewTo = bounds.to
+                    }
                 }
-                viewFrom = Math.max(viewFrom, bounds.from)
-                viewTo = Math.min(viewTo, bounds.to)
             }
 
             viewHistory.value.push(viewRange.value)
@@ -332,6 +342,9 @@ export const useMainStore = defineStore("main", () => {
 
         datepicker.value = { from: range.from, to: range.to }
 
+        // the timeframe narrows the reads: the sidebar counts and the chart's
+        // "in window" number describe that same window, so recount them too
+        void loadFacets(true)
         void loadPage()
     }
 

@@ -292,6 +292,20 @@ describe("zooming the timeline", () => {
         })
     })
 
+    it("reads an open end as now, not as the second after the start", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        const now = Math.floor(Date.now() / 1000)
+        store.applyTimeframe({ from: now - 3600, to: 0 })
+
+        const view = store.viewRange!
+        // the view covers the hour plus context, not a two-second sliver
+        expect(view.to - view.from).toBeGreaterThanOrEqual(3600_000)
+        expect(view.to).toBeGreaterThanOrEqual(now * 1000)
+    })
+
     it("re-centres the view when the window is moved", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)

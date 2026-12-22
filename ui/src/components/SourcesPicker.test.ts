@@ -805,6 +805,36 @@ describe("the columns wizard", () => {
         expect(mainStore.sourcesOpenColumns).toBe(false)
     })
 
+    it("previews every sampled line, not just the first few", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue({
+            status: 200,
+            json: {
+                source: "pm2",
+                samples: [{
+                    item: "/a.log",
+                    lines: Array.from({ length: 12 }, (_, i) =>
+                        `{"ts":"2026-12-14T10:00:${String(i).padStart(2, "0")}Z","message":"m${i}"}`),
+                    fields: [
+                        { path: "ts", kind: "timestamp", sample: "2026-12-14T10:00:00Z" },
+                        { path: "message", kind: "text", sample: "m0" },
+                    ],
+                }],
+            },
+        })
+
+        const wrapper = mountPicker()
+        await flushPromises()
+        await rowCheckbox(wrapper, "pm2").setValue(true)
+        await flushPromises()
+        // the preview fetch is debounced: give it its window
+        await new Promise(resolve => setTimeout(resolve, 350))
+        await flushPromises()
+
+        expect(wrapper.findAll(".ls-pv tbody tr")).toHaveLength(12)
+        expect(wrapper.find(".ls-note").text()).toContain("showing 12 sampled")
+    })
+
     it("samples the picked files and shows the detected fields on the sources step", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
         api.client.sourcesSample.mockResolvedValue(sampleResponse())
