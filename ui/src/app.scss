@@ -474,19 +474,37 @@
         tr {
           cursor: pointer;
 
+          // the row's star: a drawn circle, not a text glyph — the glyph's
+          // baseline ignored the 20px row line box and sat on the row border
           .mark {
-            display: block;
+            display: grid;
+            place-items: center;
             width: 10px;
-            font-size: 7px;
-            line-height: 1px;
-            opacity: 0.1;
+            height: 20px;
+            font-size: 0;
+            line-height: 0;
+            opacity: .35;
+            cursor: pointer;
 
-            &:hover{
-              opacity: 0.7;
+            &::before {
+              content: "";
+              display: block;
+              width: 6px;
+              height: 6px;
+              border-radius: 50%;
+              background: var(--hl-bg2);
             }
 
-            &.active{
+            &:hover {
+              opacity: .75;
+            }
+
+            &.active {
               opacity: 1;
+
+              &::before {
+                background: var(--font);
+              }
             }
           }
 
