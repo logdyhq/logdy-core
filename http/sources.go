@@ -182,8 +182,8 @@ func handleSourcesFields(src SourcesLogs, uiPass string) func(http.ResponseWrite
 }
 
 // handleSourcesSample answers GET api/sources/sample?source=…&item=…&lines=N:
-// the first lines of a picked file plus the field paths a column can be built
-// from — the wizard's raw material. Only items the detection offers are
+// random lines from across a picked file plus the field paths a column can be
+// built from — the wizard's raw material. Only items the detection offers are
 // readable here: this is not a general file reader.
 func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -218,7 +218,7 @@ func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWrite
 			}
 		}
 
-		lines := 20
+		lines := 100
 		if raw := r.URL.Query().Get("lines"); raw != "" {
 			if n, err := strconv.Atoi(raw); err == nil && n > 0 && n <= 200 {
 				lines = n

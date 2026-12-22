@@ -2,6 +2,9 @@ package sources
 
 import (
 	"bufio"
+	"errors"
+	"io"
+	"math/rand"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,25 +102,189 @@ func SampleFields(lines []string) []FieldSample {
 	return out
 }
 
-// ReadSample returns the first n non-empty lines of a file, for the wizard.
+// sampleWholeFileLimit is the size below which a sample reads the whole file:
+// a shuffle is exact and cheap there. Bigger files are sampled by random byte
+// offsets, so opening a huge rotated log does not walk all of it.
+const sampleWholeFileLimit = 1 << 20
+
+// maxSampleLineBytes caps one sampled line (what the old scanner accepted).
+const maxSampleLineBytes = 4 << 20
+
+// ReadSample returns up to n non-empty lines picked at random from anywhere in
+// the file — not just its top — so the columns wizard sees the whole file's
+// shape, including fields that only show up later.
 func ReadSample(path string, n int) ([]string, error) {
+	return readSample(path, n, rand.New(rand.NewSource(time.Now().UnixNano())))
+}
+
+// readSample is ReadSample with an explicit generator: tests use a fixed seed.
+func readSample(path string, n int, rng *rand.Rand) ([]string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if n <= 0 {
+		return []string{}, nil
+	}
 
-	lines := make([]string, 0, n)
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if info.Size() <= sampleWholeFileLimit {
+		return sampleWholeFile(f, n, rng)
+	}
+	return sampleBySeeking(f, info.Size(), n, rng)
+}
+
+// sampleWholeFile reads the file and picks n lines at random, keeping them in
+// file order.
+func sampleWholeFile(f *os.File, n int, rng *rand.Rand) ([]string, error) {
 	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 256*1024), 4<<20)
-	for scanner.Scan() && len(lines) < n {
+	scanner.Buffer(make([]byte, 0, 256*1024), maxSampleLineBytes)
+	lines := make([]string, 0, 128)
+	for scanner.Scan() {
 		line := strings.TrimRight(scanner.Text(), "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		lines = append(lines, line)
 	}
-	return lines, scanner.Err()
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	if len(lines) <= n {
+		return lines, nil
+	}
+
+	picked := rng.Perm(len(lines))[:n]
+	sort.Ints(picked)
+	out := make([]string, 0, n)
+	for _, i := range picked {
+		out = append(out, lines[i])
+	}
+	return out, nil
+}
+
+// sampleBySeeking picks random byte offsets across a big file and reads the
+// line that starts at or after each one.
+func sampleBySeeking(f *os.File, size int64, n int, rng *rand.Rand) ([]string, error) {
+	type picked struct {
+		start int64
+		line  string
+	}
+	out := make([]picked, 0, n)
+	seen := make(map[int64]bool, n)
+
+	// every round draws a batch of offsets (a little more than what is still
+	// missing) and walks it in file order; drawing only about what is needed
+	// keeps the picks spread across the file instead of all from its top
+	// (a sorted batch consumed from the front would be biased)
+	for round := 0; round < 10 && len(out) < n; round++ {
+		want := n - len(out)
+		batch := make([]int64, 0, want+8)
+		for i := 0; i < want+8; i++ {
+			batch = append(batch, rng.Int63n(size))
+		}
+		sort.Slice(batch, func(i, j int) bool { return batch[i] < batch[j] })
+
+		coveredTo := int64(-1)
+		for _, offset := range batch {
+			if len(out) >= n {
+				break
+			}
+			if offset < coveredTo {
+				continue
+			}
+			line, start, end, err := readLineAt(f, offset)
+			if errors.Is(err, io.EOF) {
+				// the offset landed in the file's last, unterminated line
+				coveredTo = size
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			coveredTo = end
+			if strings.TrimSpace(line) == "" || seen[start] {
+				continue
+			}
+			seen[start] = true
+			out = append(out, picked{start: start, line: line})
+		}
+	}
+
+	sort.Slice(out, func(i, j int) bool { return out[i].start < out[j].start })
+	lines := make([]string, 0, len(out))
+	for _, p := range out {
+		lines = append(lines, p.line)
+	}
+	return lines, nil
+}
+
+// readLineAt returns the line that starts at or after offset, plus its byte
+// range. The rest of a line the offset lands in is skipped.
+func readLineAt(f *os.File, offset int64) (string, int64, int64, error) {
+	midLine := false
+	if offset > 0 {
+		if _, err := f.Seek(offset-1, io.SeekStart); err != nil {
+			return "", 0, 0, err
+		}
+		var prev [1]byte
+		if _, err := io.ReadFull(f, prev[:]); err != nil {
+			return "", 0, 0, err
+		}
+		midLine = prev[0] != '\n'
+	} else if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return "", 0, 0, err
+	}
+
+	reader := bufio.NewReaderSize(f, 32*1024)
+	if midLine {
+		for {
+			_, err := reader.ReadSlice('\n')
+			if err == bufio.ErrBufferFull {
+				continue
+			}
+			if err != nil {
+				return "", 0, 0, err
+			}
+			break
+		}
+	}
+
+	start := readerStart(f, reader)
+	var line []byte
+	for {
+		part, err := reader.ReadSlice('\n')
+		if len(line) < maxSampleLineBytes {
+			if room := maxSampleLineBytes - len(line); len(part) > room {
+				part = part[:room]
+			}
+			line = append(line, part...)
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			return "", 0, 0, err
+		}
+		if len(line) == 0 {
+			return "", 0, 0, io.EOF
+		}
+		break
+	}
+
+	end := readerStart(f, reader)
+	return strings.TrimSuffix(strings.TrimSuffix(string(line), "\n"), "\r"), start, end, nil
+}
+
+// readerStart is the logical position of the reader's next byte: the file
+// offset's cursor minus whatever the reader already buffered ahead.
+func readerStart(f *os.File, reader *bufio.Reader) int64 {
+	pos, _ := f.Seek(0, io.SeekCurrent)
+	return pos - int64(reader.Buffered())
 }
 
 // fileItems lists the loadable files: everything that exists among the

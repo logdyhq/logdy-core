@@ -2,8 +2,11 @@ package sources
 
 import (
 	"errors"
+	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -497,19 +500,63 @@ func TestReadSample(t *testing.T) {
 	lines, err := ReadSample(path, 10)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"alpha", "beta", "gamma"}, lines,
-		"blank lines are skipped and CRLF is trimmed")
+		"a small file is fully covered: blank lines are skipped and CRLF is trimmed")
 
 	lines, err = ReadSample(path, 2)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"alpha", "beta"}, lines, "n caps the number of lines")
+	require.Len(t, lines, 2, "n caps the number of lines")
+	all := map[string]int{"alpha": 0, "beta": 1, "gamma": 2}
+	require.Contains(t, all, lines[0])
+	require.Contains(t, all, lines[1])
+	assert.Less(t, all[lines[0]], all[lines[1]], "the picks stay in file order")
 
-	lines, err = ReadSample(path, 0)
+	full, err := ReadSample(path, 0)
 	require.NoError(t, err)
-	assert.Empty(t, lines)
+	assert.Empty(t, full)
 
 	blank := filepath.Join(dir, "blank.log")
 	require.NoError(t, os.WriteFile(blank, []byte("\n \n\t\n"), 0644))
 	lines, err = ReadSample(blank, 10)
 	require.NoError(t, err)
 	assert.Empty(t, lines)
+}
+
+// The wizard's sample must describe the whole file, not just its first lines:
+// a big file is sampled at random byte offsets and the picks span it.
+func TestReadSampleSpreadsAcrossABigFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "big.log")
+	var b strings.Builder
+	const total = 20_000
+	for i := 0; i < total; i++ {
+		fmt.Fprintf(&b, "line %05d %s\n", i, strings.Repeat("x", 48))
+	}
+	require.NoError(t, os.WriteFile(path, []byte(b.String()), 0644))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Greater(t, info.Size(), int64(sampleWholeFileLimit), "the offset path is what is tested")
+
+	lines, err := readSample(path, 100, rand.New(rand.NewSource(7)))
+	require.NoError(t, err)
+	require.Len(t, lines, 100)
+
+	seen := map[string]bool{}
+	first, last, previous := total, -1, -1
+	for _, line := range lines {
+		var n int
+		_, err := fmt.Sscanf(line, "line %d", &n)
+		require.NoError(t, err, line)
+		require.False(t, seen[line], "a sampled line appears once")
+		seen[line] = true
+		assert.Greater(t, n, previous, "picks come back in file order")
+		previous = n
+		if n < first {
+			first = n
+		}
+		if n > last {
+			last = n
+		}
+	}
+	assert.Less(t, first, total/4, "the sample reaches the top of the file")
+	assert.Greater(t, last, total*3/4, "and the end of the file")
 }

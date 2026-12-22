@@ -8,6 +8,7 @@ import DateModal from '../components/DateModal.vue';
 import { onMounted, ref } from 'vue';
 import Docker from './icon/Docker.vue';
 import Sources from './icon/Sources.vue';
+import Columns from './icon/Columns.vue';
 import { client } from '../api';
 
 const store = useMainStore()
@@ -32,6 +33,13 @@ onMounted(async () => {
 
 const updateDates = (range: { from: number, to: number }) => {
     store.applyTimeframe(range)
+}
+
+// The column picker has its own shortcut: the modal opens on the Columns step
+// (for the loaded files) instead of the sources list.
+const openColumnPicker = () => {
+    store.sourcesOpenColumns = true
+    store.modalShow = 'sources'
 }
 
 const clearTimeframe = () => {
@@ -68,6 +76,10 @@ const clearTimeframe = () => {
         <button v-if="sourcesAvailable !== false" @click="store.modalShow = 'sources'" class="ctrl-btn"
             v-tooltip="'Pick the log sources to read (docker, journald, pm2, nginx, …)'">
             <Sources width="17" height="17" />
+        </button>
+        <button v-if="sourcesAvailable !== false" @click="openColumnPicker" class="ctrl-btn"
+            v-tooltip="'Pick the columns for the loaded logs'">
+            <Columns width="17" height="17" />
         </button>
     </div>
     <DateModal v-if="datepickerVisible" @close="datepickerVisible = false" @change="updateDates" />

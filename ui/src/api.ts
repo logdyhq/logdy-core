@@ -122,9 +122,9 @@ class httpClient {
             { sources, follow, ...(reset ? { reset: true } : {}), ...(items && Object.keys(items).length > 0 ? { items } : {}) })
     }
 
-    // The wizard's raw material: the first lines of a picked file plus the
-    // field paths a column can be built from.
-    async sourcesSample(password: string, source: string, items: string[], lines = 20) {
+    // The wizard's raw material: random lines from across a picked file plus
+    // the field paths a column can be built from.
+    async sourcesSample(password: string, source: string, items: string[], lines = 100) {
         const params = new URLSearchParams()
         params.set("password", password)
         params.set("source", source)

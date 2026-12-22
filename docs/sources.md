@@ -66,7 +66,7 @@ labels (the origin fields; `origin.source` shows in the Origins facet).
 - `POST api/sources/detach {"source":"myapp"}` → `{detached, removed, attachments}`;
   detaching removes that source's records from the buffer.
 - `GET api/sources/fields?source=myapp&item=<id>` → the field inventory (presence,
-  kind, samples) the parser has seen. `GET api/sources/sample?source=…&item=…&lines=20`
+  kind, samples) the parser has seen. `GET api/sources/sample?source=…&item=…&lines=100`
   returns sample lines and fields. Both are UI-password guarded.
 - `GET api/v1/scan-status` reports the backfill progress under `sources`
   (`running`, `scanned`, `total`).

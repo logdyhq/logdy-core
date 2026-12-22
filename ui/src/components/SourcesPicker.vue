@@ -318,6 +318,10 @@ const selectDefaults = () => {
     }
 }
 
+/** How many lines the wizard and the preview ask for per file: the server
+ *  picks them at random across the whole file, not just its head. */
+const SAMPLE_LINES = 100
+
 /** Samples the picked files: one call per source, all its files at once. */
 const fetchSamples = async (
     scope: Array<{ source: string, item: SourceItem }>, lines = 20,
@@ -382,7 +386,7 @@ const openWizard = async () => {
 
     wizardLoading.value = true
 
-    wizardSamples.value = await fetchSamples(scope)
+    wizardSamples.value = await fetchSamples(scope, SAMPLE_LINES)
 
     wizardLoading.value = false
 
@@ -427,7 +431,7 @@ const refreshPreview = async () => {
         return
     }
     previewLoading.value = true
-    const samples = await fetchSamples(scope, 5)
+    const samples = await fetchSamples(scope, SAMPLE_LINES)
     if (seq !== previewSeq) {
         return
     }
@@ -1276,8 +1280,12 @@ const detach = async (source: string) => {
     await refresh()
 }
 
-onMounted(() => {
-    void refresh()
+onMounted(async () => {
+    await refresh()
+    if (store.sourcesOpenColumns) {
+        store.sourcesOpenColumns = false
+        openColumns()
+    }
     poll = setInterval(() => void refresh(), 1500)
 })
 </script>
@@ -1561,7 +1569,7 @@ onMounted(() => {
                     </template>
                 </div>
                 <div class="ls-note">
-                    Sampled from the first lines of the selected files.
+                    Sampled from random lines across the selected files.
                     Columns apply at ingest — the load replaces the buffer.
                 </div>
 

@@ -12,6 +12,7 @@ const { mainStore, api } = vi.hoisted(() => ({
         refreshBufferStats: vi.fn(),
         bufferStats: { records: 10, bytes: 0, records_limit: 100000, bytes_limit: 0, dropped_total: 0 },
         layout: undefined as any,
+        sourcesOpenColumns: false,
     },
     api: {
         client: {
@@ -124,6 +125,7 @@ const itemRows = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
 describe("SourcesPicker", () => {
     beforeEach(() => {
         mainStore.receiveStatus = "paused"
+        mainStore.sourcesOpenColumns = false
         mainStore.getPassword.mockClear()
         mainStore.changeReceiveStatus.mockClear()
 
@@ -779,6 +781,30 @@ describe("the columns wizard", () => {
         expect(wrapper.find(".ls-load").text()).toContain("Apply columns & reload")
     })
 
+    it("opens straight on the columns step from the column-picker shortcut", async () => {
+        mainStore.sourcesOpenColumns = true
+        api.client.sourcesList.mockResolvedValue(listResponse(D,
+            [attachment({ source: "pm2", items: ["/a.log", "/b.log"] })]))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        expect(wrapper.find(".wizard-pane").exists()).toBe(true)
+        expect(mainStore.sourcesOpenColumns).toBe(false)
+    })
+
+    it("stays on the sources step from the shortcut when nothing is loaded", async () => {
+        mainStore.sourcesOpenColumns = true
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        expect(wrapper.find(".wizard-pane").exists()).toBe(false)
+        expect(mainStore.sourcesOpenColumns).toBe(false)
+    })
+
     it("samples the picked files and shows the detected fields on the sources step", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
         api.client.sourcesSample.mockResolvedValue(sampleResponse())
@@ -791,7 +817,7 @@ describe("the columns wizard", () => {
         await new Promise(resolve => setTimeout(resolve, 350))
         await flushPromises()
 
-        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "pm2", ["/a.log", "/b.log"], 5)
+        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "pm2", ["/a.log", "/b.log"], 100)
         expect(wrapper.find(".ls-preview .ls-pv").exists()).toBe(true)
         expect(wrapper.find(".ls-preview").text()).toContain("ts")
     })
@@ -814,7 +840,7 @@ describe("the columns wizard", () => {
         await openWizardOnBoth(wrapper)
 
         expect(wrapper.find(".wizard-pane").exists()).toBe(true)
-        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "pm2", ["/a.log", "/b.log"], 20)
+        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "pm2", ["/a.log", "/b.log"], 100)
 
         const rows = wrapper.findAll(".wizard-field")
         expect(rows.length).toBeGreaterThanOrEqual(3)
@@ -985,7 +1011,7 @@ describe("editing the current load's columns", () => {
 
         // the loaded file is the sample scope
         expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "nginx",
-            ["/var/log/nginx/access.log"], 20)
+            ["/var/log/nginx/access.log"], 100)
 
         // the current layout is the proposal: exact matches pre-ticked with
         // their own types, the timestamp required

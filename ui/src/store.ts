@@ -119,6 +119,9 @@ export const useMainStore = defineStore("main", () => {
     const status = ref<"connected" | "not connected">("not connected")
     const receiveStatus = ref<ReceiveStatus>(demoMode.value ? "following" : "paused")
     const modalShow = ref<"" | "auth" | "import" | "export-logs" | "load-logs" | "feedback" | "docker" | "sources">("")
+    /** The Sources modal opened from the column-picker shortcut: start on the
+     *  Columns step (the picker reads and clears it on mount). */
+    const sourcesOpenColumns = ref<boolean>(false)
     const password = ref<string>("")
     const stickedToBottom = ref<boolean>(false)
     const rows = ref<Row[]>([])
@@ -1384,6 +1387,7 @@ export const useMainStore = defineStore("main", () => {
 
         initSettings,
         modalShow,
+        sourcesOpenColumns,
 
         setPassword,
         getPassword,

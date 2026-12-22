@@ -235,9 +235,9 @@ func TestScanStatusReportsSourceLoading(t *testing.T) {
 	assert.Equal(t, int64(23_000), load.Total)
 }
 
-// The sample endpoint reads the first lines of every picked file in one
-// call — the wizard merges the fields and shows their file presence — but
-// only for items the detection offers: it is not a file reader.
+// The sample endpoint reads lines from every picked file in one call — the
+// wizard merges the fields and shows their file presence — but only for items
+// the detection offers: it is not a file reader.
 func TestSourcesSample(t *testing.T) {
 	fake := newFakeSources()
 	dir := t.TempDir()
