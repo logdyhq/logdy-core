@@ -655,7 +655,7 @@ const changeDemoMode = (mode: "json" | "string") => {
 </script>
 
 <template>
-  <Modal @close="store.modalShow = ''" v-if="store.modalShow">
+  <Modal @close="store.modalShow = ''" v-if="store.modalShow" :wide="store.modalShow == 'sources'">
     <AuthPrompt v-if="store.modalShow == 'auth'" @success="postAuth" />
     <Import v-if="store.modalShow == 'import'" :layout="(store.layout as Layout)" @layout-loaded="layoutLoaded" />
     <ExportLogs v-if="store.modalShow == 'export-logs'" :rows="store.rows" :visible-rows="store.displayRows"

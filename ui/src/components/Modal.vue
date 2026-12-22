@@ -2,10 +2,15 @@
 defineEmits<{
     (e: 'close'): void,
 }>()
+// a few modals (the sources picker) need the room of the wider split-pane
+// layout the design settled on; the rest stay at the default width
+defineProps<{
+    wide?: boolean,
+}>()
 </script>
 
 <template>
-    <div class="modal">
+    <div class="modal" :class="{ wide }">
         <div class="close">
             <button @click="$emit('close')">Close</button>
         </div>
@@ -45,6 +50,10 @@ defineEmits<{
     padding: 26px 28px;
     z-index: 10000;
     animation: modal-in .18s cubic-bezier(.2, .8, .3, 1);
+
+    &.wide {
+        width: min(1060px, calc(100vw - 40px));
+    }
 
     .close {
         position: absolute;

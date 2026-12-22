@@ -93,10 +93,19 @@ const mountPicker = () => mount(SourcesPicker, {
 const buttonByText = (wrapper: ReturnType<typeof mountPicker>, text: string) =>
     wrapper.findAll("button").find(b => b.text().includes(text))!
 
-/** Clicks Load logs and completes the wizard step: the samples carry a
- *  timestamp, so the gate passes and the load button starts the load. */
+const summaryOf = (wrapper: ReturnType<typeof mountPicker>) =>
+    wrapper.find(".ls-foot .summary").text()
+
+/** The source list refreshes on its own poll: wait for the next tick. */
+const waitForPoll = async () => {
+    await new Promise(resolve => setTimeout(resolve, 1600))
+    await flushPromises()
+}
+
+/** Goes through the columns step: the samples carry a timestamp, so the gate
+ *  passes and the load button starts the load. */
 const loadThroughWizard = async (wrapper: ReturnType<typeof mountPicker>) => {
-    await buttonByText(wrapper, "Load logs").trigger("click")
+    await buttonByText(wrapper, "Next: columns").trigger("click")
     await flushPromises()
     await wrapper.find(".ls-load").trigger("click")
     await flushPromises()
@@ -180,16 +189,17 @@ describe("SourcesPicker", () => {
         ]))
     })
 
-    it("lists the detected sources with their derived status", async () => {
+    it("lists the detected sources with their derived status in the row tooltip", async () => {
         const wrapper = mountPicker()
         await flushPromises()
 
         expect(api.client.sourcesList).toHaveBeenCalledWith("secret")
         expect(wrapper.text()).toContain("nginx access logs")
-        expect(rowOf(wrapper, "nginx").text()).toContain("readable")
-        expect(rowOf(wrapper, "mysql").text()).toContain("nothing to load")
-        expect(rowOf(wrapper, "otlp").text()).toContain("ready")
-        expect(rowOf(wrapper, "caddy").text()).toContain("not present")
+        const title = (source: string) => rowOf(wrapper, source).find(".source-row").attributes("title")
+        expect(title("nginx")).toBe("readable")
+        expect(title("mysql")).toBe("nothing to load")
+        expect(title("otlp")).toBe("ready")
+        expect(title("caddy")).toBe("not present")
     })
 
     it("lists matched sources before absent ones", async () => {
@@ -227,7 +237,7 @@ describe("SourcesPicker", () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.find("input[placeholder='Filter by name or description']").setValue("pm2")
+        await wrapper.find("input[placeholder='Search sources and files']").setValue("pm2")
         await flushPromises()
 
         expect(wrapper.text()).toContain("pm2")
@@ -251,7 +261,7 @@ describe("SourcesPicker", () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        expect(wrapper.text()).toContain("not readable")
+        expect(wrapper.find(".source-row[data-source='docker']").attributes("title")).toBe("not readable")
         expect(wrapper.text()).toContain("add the logdy user to the docker group")
     })
 
@@ -267,7 +277,8 @@ describe("SourcesPicker", () => {
         const rows = itemRows(wrapper, "nginx")
         expect(rows).toHaveLength(2)
         expect(rows[0].text()).toContain("access.log")
-        expect(rows[0].text()).toContain("/var/log/nginx")
+        expect(rows[0].text()).not.toContain("/var/log/nginx")
+        expect(rows[0].find("label").attributes("title")).toContain("/var/log/nginx")
         expect(rows[0].find("label").attributes("title")).toBe("/var/log/nginx/access.log")
     })
 
@@ -309,7 +320,7 @@ describe("SourcesPicker", () => {
         for (const row of itemRows(wrapper, "nginx")) {
             expect((row.find("input[type='checkbox']").element as HTMLInputElement).checked).toBe(true)
         }
-        expect(buttonByText(wrapper, "Load logs (2)")).toBeTruthy()
+        expect(summaryOf(wrapper)).toContain("2 files selected")
     })
 
     it("clears the items when the source checkbox is unticked", async () => {
@@ -320,7 +331,7 @@ describe("SourcesPicker", () => {
         await rowCheckbox(wrapper, "nginx").trigger("change")
         await flushPromises()
 
-        expect(buttonByText(wrapper, "Load logs (0)").attributes("disabled")).toBeDefined()
+        expect(buttonByText(wrapper, "Next: columns").attributes("disabled")).toBeDefined()
     })
 
     it("marks the source checkbox indeterminate when only some items are picked", async () => {
@@ -347,7 +358,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         const row = rowOf(wrapper, "mysql")
-        expect(row.text()).toContain("nothing to load")
+        expect(row.find(".source-row").attributes("title")).toBe("nothing to load")
         expect(row.find("input[type='checkbox']").exists()).toBe(false)
     })
 
@@ -356,13 +367,13 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         const row = rowOf(wrapper, "otlp")
-        expect(row.text()).toContain("ready")
+        expect(row.find(".source-row").attributes("title")).toBe("ready")
         expect(row.find("input[type='checkbox']").exists()).toBe(true)
         expect(row.find("button.chevron").exists()).toBe(false)
 
         await row.find("input[type='checkbox']").trigger("change")
         await flushPromises()
-        expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
+        expect(summaryOf(wrapper)).toContain("1 picked")
     })
 
     it("posts the picked items grouped by source", async () => {
@@ -378,7 +389,7 @@ describe("SourcesPicker", () => {
         await itemRows(wrapper, "nginx")[1].find("input[type='checkbox']").trigger("change")
         await flushPromises()
 
-        expect(buttonByText(wrapper, "Load logs (1)").attributes("disabled")).toBeUndefined()
+        expect(buttonByText(wrapper, "Next: columns").attributes("disabled")).toBeUndefined()
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
@@ -526,11 +537,11 @@ describe("SourcesPicker", () => {
         expect(wrapper.text()).toContain("unknown source")
     })
 
-    it("keeps the Load logs button disabled until something is picked", async () => {
+    it("keeps the Next: columns button disabled until something is picked", async () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        expect(buttonByText(wrapper, "Load logs (0)").attributes("disabled")).toBeDefined()
+        expect(buttonByText(wrapper, "Next: columns").attributes("disabled")).toBeDefined()
         expect(api.client.sourcesAttach).not.toHaveBeenCalled()
     })
 
@@ -555,10 +566,9 @@ describe("SourcesPicker", () => {
         api.client.sourcesList.mockResolvedValue(listResponse([
             detection({ items: [file("/var/log/nginx/access.log")] }),
         ]))
-        await buttonByText(wrapper, "Refresh").trigger("click")
-        await flushPromises()
+        await waitForPoll()
 
-        expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
+        expect(summaryOf(wrapper)).toContain("1 file selected")
     })
 
     it("shows size and age on file items, with exact dates in the tooltip", async () => {
@@ -577,11 +587,12 @@ describe("SourcesPicker", () => {
 
         const row = itemRows(wrapper, "nginx")[0]
         expect(row.text()).toContain("12.4 MB")
-        expect(row.text()).toContain("2h ago")
+        expect(row.text()).not.toContain("ago")
 
         const title = row.find("label").attributes("title")!
         expect(title).toContain("/var/log/nginx/access.log")
         expect(title).toContain("size: 12.4 MB")
+        expect(title).toContain("2h ago")
         expect(title).toContain("modified:")
         expect(title).toContain(new Date(modified).getFullYear().toString())
     })
@@ -622,7 +633,7 @@ describe("SourcesPicker", () => {
         // select-all ticks only what is still loadable
         await rowCheckbox(wrapper, "nginx").trigger("change")
         await flushPromises()
-        expect(buttonByText(wrapper, "Load logs (1)")).toBeTruthy()
+        expect(summaryOf(wrapper)).toContain("1 file selected")
     })
 
     it("marks every item loaded when the source was attached whole", async () => {
@@ -641,7 +652,7 @@ describe("SourcesPicker", () => {
             expect(box.disabled).toBe(true)
             expect(row.text()).toContain("reading")
         }
-        expect(buttonByText(wrapper, "Load logs (0)").attributes("disabled")).toBeDefined()
+        expect(buttonByText(wrapper, "Next: columns").attributes("disabled")).toBeDefined()
     })
 
     it("keeps the loaded state across a refresh, because attachments say so", async () => {
@@ -652,8 +663,7 @@ describe("SourcesPicker", () => {
         await flushPromises()
 
         await rowOf(wrapper, "nginx").find("button.chevron").trigger("click")
-        await buttonByText(wrapper, "Refresh").trigger("click")
-        await flushPromises()
+        await waitForPoll()
 
         const rows = itemRows(wrapper, "nginx")
         expect((rows[0].find("input[type='checkbox']").element as HTMLInputElement).disabled).toBe(true)
@@ -773,7 +783,7 @@ describe("the columns wizard", () => {
         const itemBoxes = wrapper.findAll(".item-row input[type=checkbox]")
         await itemBoxes[0].setValue(true)
         await itemBoxes[1].setValue(true)
-        await buttonByText(wrapper, "Load logs").trigger("click")
+        await buttonByText(wrapper, "Next: columns").trigger("click")
         await flushPromises()
     }
 
@@ -794,7 +804,7 @@ describe("the columns wizard", () => {
         const paths = rows.map(r => r.find(".wizard-path").text())
         expect(paths.filter(p => p === "message")).toHaveLength(1)
         const shared = rows.find(r => r.find(".wizard-path").text() === "message")!
-        expect(shared.text()).toContain("in 2/2 files")
+        expect(shared.find(".wizard-path").attributes("title")).toContain("in 2/2 files")
     })
 
     it("suggests likely columns and lets the type be changed", async () => {

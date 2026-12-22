@@ -13,6 +13,7 @@ import { client } from "../api"
 import { useMainStore } from '../store'
 import { SourceAttachment, SourceDetection, SourceItem } from '../types'
 import Info from "./icon/Info.vue"
+import Clock from "./icon/Clock.vue"
 
 const store = useMainStore()
 
@@ -106,11 +107,12 @@ const wizardMerged = computed<WizardMerged[]>(() => {
         }
     }
 
+    const rank = (f: WizardMerged) => f.kind === "timestamp" ? 0 : (isSuggested(f.path, f.kind) ? 1 : 2)
     return [...byPath.values()].sort((a, b) => {
-        const sa = isSuggested(a.path, a.kind) ? 0 : 1
-        const sb = isSuggested(b.path, b.kind) ? 0 : 1
-        if (sa !== sb) {
-            return sa - sb
+        const ra = rank(a)
+        const rb = rank(b)
+        if (ra !== rb) {
+            return ra - rb
         }
         if (a.files.length !== b.files.length) {
             return b.files.length - a.files.length
@@ -441,7 +443,7 @@ const previewFields = computed<WizardField[]>(() => {
         }
     }
     const rank = (f: WizardField) => f.kind === "timestamp" ? 0 : (isSuggested(f.path, f.kind) ? 1 : 2)
-    return [...fields].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)).slice(0, 5)
+    return [...fields].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)).slice(0, 4)
 })
 
 /** The first parsed lines of the samples (both previews read rows like this). */
@@ -471,6 +473,26 @@ const previewLabel = computed(() => {
     return labels.slice(0, 2).join(", ") + (labels.length > 2 ? ` +${labels.length - 2}` : "")
 })
 const previewEmpty = computed(() => previewSamples.value.length === 0 || previewFields.value.length === 0)
+
+/** Files whose sample request failed: the pane only shows those, the healthy
+ *  files need no noise. */
+const wizardSampleErrors = computed(() => wizardSamples.value.filter(sample => !!sample.error))
+
+/** The hover detail of a field row: why it is suggested and which files carry it. */
+const wizardFieldTitle = (field: WizardMerged): string => {
+    const notes: string[] = []
+    if (isSuggested(field.path, field.kind)) {
+        notes.push("suggested column")
+    }
+    if (isPrevious(field.path)) {
+        notes.push("same as the previous layout")
+    }
+    notes.push(`in ${field.files.length}/${wizardSamples.value.length} files: ${field.files.join(", ")}`)
+    return notes.join(" · ")
+}
+
+/** "nginx + pm2" for the columns preview's hint. */
+const pendingSourcesLabel = computed(() => (pendingLoad.value?.sources ?? []).join(" + "))
 
 const previewCell = (spec: { from?: string, path?: string, type: string }, row: Record<string, any>): string => {
     const cell = extractCell({ from: spec.from ?? spec.path, type: spec.type } as Column, {
@@ -549,9 +571,9 @@ const loadLabel = computed(() => {
         return "Load"
     }
     if (load.scope.length === 0) {
-        return `Load ${load.sources.length} source(s)`
+        return `Load ${load.sources.length} source${load.sources.length === 1 ? "" : "s"}`
     }
-    return `Load ${load.fileCount} file(s) · ${formatSize(load.bytes)}`
+    return `Load ${load.fileCount} file${load.fileCount === 1 ? "" : "s"}`
 })
 
 const wizardSpecs = computed(() => {
@@ -742,19 +764,12 @@ const itemTitle = (item: SourceItem): string => {
         lines.push(`size: ${size}`)
     }
     if (item.modified && item.modified > 0) {
-        lines.push(`modified: ${new Date(item.modified).toLocaleString()}`)
+        lines.push(`modified: ${new Date(item.modified).toLocaleString()} (${formatAgo(item.modified)})`)
     }
     if (item.created && item.created > 0) {
         lines.push(`created: ${new Date(item.created).toLocaleString()}`)
     }
     return lines.join("\n")
-}
-
-/** "12.4 MB · 2h ago" under the item name; empty when nothing is known. */
-const itemMeta = (item: SourceItem): string => {
-    const parts = [formatSize(item.size), formatAgo(item.modified)].filter(part => part !== "")
-
-    return parts.join(" · ")
 }
 
 /**
@@ -908,23 +923,12 @@ const statusLabel = (detection: SourceDetection): string => {
     return detection.read_type === "tail" ? "nothing to load" : "ready"
 }
 
-const statusClass = (detection: SourceDetection) => ({
-    ok: detection.matched && detection.readable && statusLabel(detection) !== "nothing to load",
-    bad: detection.matched && !detection.readable,
-    absent: !detection.matched,
-    dim: statusLabel(detection) === "nothing to load",
-})
-
 /** "N files" / "N services" for the item count badge. */
 const itemCountLabel = (detection: SourceDetection): string => {
     const items = itemsFor(detection)
     const unit = items.some(item => item.kind === "unit") ? "service" : "file"
     return `${items.length} ${unit}${items.length === 1 ? "" : "s"}`
 }
-
-/** The containing directory of a file item, for the compact row. */
-const itemDir = (item: SourceItem): string =>
-    item.kind === "file" ? item.id.slice(0, Math.max(0, item.id.length - item.label.length - 1)) : ""
 
 /** What the panel has loaded: the files, their sizes and the record count —
  *  "Loaded 6 files · 85.7 MB · 352,897 records". */
@@ -1256,13 +1260,8 @@ onMounted(() => {
                     </button>
                 </div>
             </div>
-            <span class="ls-pick" v-if="!wizardOpen && selectionCount > 0">
-                {{ selectionCount }} picked<template v-if="selectedSummary.files > 0"> · {{ selectedSummary.files }}
-                    {{ selectedSummary.files === 1 ? "file" : "files" }} · {{ formatSize(selectedSummary.bytes) }}</template>
-            </span>
-            <span class="ls-pick" v-else-if="wizardOpen && pendingLoad">
-                {{ pendingLoad.fileCount }} {{ pendingLoad.fileCount === 1 ? "file" : "files" }} ·
-                {{ formatSize(pendingLoad.bytes) }}
+            <span class="ls-hint">
+                {{ wizardOpen ? "Pick columns on the left, preview on the right" : "Pick sources on the left, preview on the right" }}
             </span>
         </header>
 
@@ -1274,9 +1273,12 @@ onMounted(() => {
                 </div>
 
                 <div class="ls-search">
-                    <input class="input grow" v-model="filter" placeholder="Filter by name or description" />
-                    <button class="btn-sm" @click="refresh" :disabled="loading"
-                        v-tooltip="'Detect the log sources again'">Refresh</button>
+                    <svg class="ls-search-icon" width="14" height="14" viewBox="0 0 16 16" fill="none"
+                        stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                        <circle cx="7" cy="7" r="4.4" />
+                        <path d="M10.4 10.4 14 14" />
+                    </svg>
+                    <input class="input grow" v-model="filter" placeholder="Search sources and files" />
                 </div>
 
                 <p class="hint" v-if="unavailable">
@@ -1289,10 +1291,13 @@ onMounted(() => {
 
                 <div class="source-list" v-if="filtered.length > 0">
                     <div v-for="detection in filtered" :key="detection.source" class="ls-src">
-                        <div class="source-row" :data-source="detection.source" :class="{ present: detection.matched }">
+                        <div class="source-row" :data-source="detection.source"
+                            :class="{ present: detection.matched, off: !detection.matched || !detection.readable }"
+                            :title="statusLabel(detection)">
                             <input v-if="loadable(detection)" type="checkbox" :id="'source-' + detection.source"
                                 :checked="sourceChecked(detection)" :indeterminate.prop="sourceIndeterminate(detection)"
                                 :disabled="sourceSelectionDisabled(detection)" @change="toggleSource(detection)" />
+                            <span v-else class="cbx-empty" aria-hidden="true"></span>
                             <button v-if="itemsFor(detection).length > 0" class="chevron"
                                 :title="isExpanded(detection.source) ? 'Hide the list' : 'Show what can be loaded'"
                                 @click="toggleExpanded(detection.source)">
@@ -1309,24 +1314,18 @@ onMounted(() => {
                                     {{ attachErrors[detection.source] }}
                                 </div>
                             </div>
-                            <div class="ls-src-meta">
-                                <span class="status" :class="statusClass(detection)">{{ statusLabel(detection) }}</span>
-                                <span class="muted" v-if="itemsFor(detection).length > 0">{{ itemCountLabel(detection) }}</span>
-                            </div>
+                            <span class="cnt muted">{{ itemsFor(detection).length > 0 ? itemCountLabel(detection) : "–" }}</span>
                         </div>
                         <template v-if="isExpanded(detection.source)">
-                            <div v-for="item in itemsFor(detection)" :key="item.id" class="item-row" :data-source="detection.source">
+                            <div v-for="item in itemsFor(detection)" :key="item.id" class="item-row"
+                                :data-source="detection.source" :class="{ on: itemChecked(detection.source, item.id) }">
                                 <input type="checkbox" :id="'item-' + detection.source + '-' + item.id"
                                     :checked="itemChecked(detection.source, item.id)"
                                     :disabled="itemLoaded(detection.source, item.id)"
                                     @change="toggleItem(detection.source, item.id)" />
                                 <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
                                     :title="itemTitle(item)">{{ item.label }}</label>
-                                <span v-if="item.kind === 'unit'" class="tag">service</span>
-                                <span class="muted item-dir" :title="itemTitle(item)">
-                                    {{ itemDir(item) ? itemDir(item) : '' }}{{ itemMeta(item) ? (itemDir(item) ? ' · ' : '') + itemMeta(item) : '' }}
-                                </span>
-                                <span class="muted sz">{{ formatSize(item.size) }}</span>
+                                <span class="muted sz">{{ item.kind === "unit" ? "service" : formatSize(item.size) }}</span>
                                 <span v-if="itemLoaded(detection.source, item.id)" class="reading">● reading</span>
                             </div>
                         </template>
@@ -1373,9 +1372,7 @@ onMounted(() => {
             <section class="ls-left wizard-pane" v-else>
                 <div class="pane-title">
                     <span class="t">Columns</span>
-                    <span class="hint" v-if="wizardSamples.length > 0">
-                        sampled {{ wizardSamples.length }} file(s) · {{ wizardFields.length }} fields
-                    </span>
+                    <span class="hint" v-if="wizardSamples.length > 0">{{ wizardFields.length }} fields</span>
                 </div>
 
                 <div class="wizard-modes">
@@ -1389,20 +1386,19 @@ onMounted(() => {
 
                 <template v-else>
                     <div class="ls-ts">
-                        <span class="lbl">Timestamp</span>
+                        <span class="lbl"><Clock class="ic" width="13" height="13" /> Timestamp</span>
                         <select class="input" :value="timestampSpec?.from ?? ''" @change="setTimestamp(($event.target as HTMLSelectElement).value)">
                             <option value="">pick a timestamp field…</option>
                             <option v-for="field in timestampCandidates" :key="field.path" :value="field.path">
                                 {{ field.path }} — {{ field.sample }}
                             </option>
                         </select>
-                        <span class="muted req">required</span>
                     </div>
 
-                    <div class="wizard-files" v-if="wizardSamples.length > 0">
-                        <span class="wizard-file" v-for="sample in wizardSamples" :key="sample.item"
-                            :class="{ error: !!sample.error }" :title="sample.error || sample.item">
-                            {{ sample.label }}<template v-if="!sample.error"> · {{ sample.lines.length }} lines</template>
+                    <div class="wizard-files" v-if="wizardSampleErrors.length > 0">
+                        <span class="wizard-file error" v-for="sample in wizardSampleErrors" :key="sample.item"
+                            :title="sample.error">
+                            {{ sample.label }} — {{ sample.error }}
                         </span>
                     </div>
 
@@ -1422,12 +1418,7 @@ onMounted(() => {
                             <div class="wizard-field" v-for="field in wizardVisibleFields" :key="field.path"
                                 @click="wizardSelected[field.path] = !wizardSelected[field.path]">
                                 <input type="checkbox" :checked="!!wizardSelected[field.path]" />
-                                <span class="wizard-path">{{ field.path }}</span>
-                                <span class="tag" v-if="isPrevious(field.path)"
-                                    title="Exact match of the previous layout">previous layout</span>
-                                <span class="tag" v-if="isSuggested(field.path, field.kind)">suggested</span>
-                                <span class="wizard-files-in muted" :title="field.files.join(', ')">in
-                                    {{ field.files.length }}/{{ wizardSamples.length }} files</span>
+                                <span class="wizard-path" :title="wizardFieldTitle(field)">{{ field.path }}</span>
                                 <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
                                 <select v-if="wizardMode === 'fields'" class="input wizard-type"
                                     :value="wizardTypes[field.path] || wizardType(field.kind)"
@@ -1460,7 +1451,8 @@ onMounted(() => {
                 <div class="pane-title">
                     <span class="t">Preview</span>
                     <span class="hint" v-if="wizardOpen">
-                        {{ wizardSpecs.length }} selected {{ wizardSpecs.length === 1 ? "column" : "columns" }}
+                        {{ wizardSpecs.length }} selected {{ wizardSpecs.length === 1 ? "column" : "columns" }}<template
+                            v-if="pendingSourcesLabel"> · {{ pendingSourcesLabel }}</template>
                     </span>
                     <span class="hint" v-else-if="previewLoading">sampling…</span>
                     <span class="hint" v-else>{{ previewLabel }}</span>
@@ -1533,23 +1525,25 @@ onMounted(() => {
         <footer class="ls-foot">
             <div class="summary">
                 <template v-if="!wizardOpen">
-                    <span v-if="selectionCount > 0">
-                        <b>{{ selectionCount }}</b> picked<template v-if="selectedSummary.files > 0"> ·
-                            {{ selectedSummary.files }} {{ selectedSummary.files === 1 ? "file" : "files" }} ·
-                            {{ formatSize(selectedSummary.bytes) }}</template>
-                    </span>
+                    <template v-if="selectionCount > 0 && selectedSummary.files > 0">
+                        <span><b>{{ selectedSummary.files }}</b> {{ selectedSummary.files === 1 ? "file" : "files" }} selected</span>
+                        <span>·</span>
+                        <span><b>{{ formatSize(selectedSummary.bytes) }}</b></span>
+                    </template>
+                    <span v-else-if="selectionCount > 0"><b>{{ selectionCount }}</b> picked</span>
                     <span v-else>Pick the sources — and the files or services under them — to load into Logdy's buffer.</span>
                 </template>
                 <template v-else>
                     <span v-if="pendingLoad">
-                        <b>{{ pendingLoad.fileCount }}</b> {{ pendingLoad.fileCount === 1 ? "file" : "files" }} ·
-                        {{ formatSize(pendingLoad.bytes) }}
+                        <b>{{ pendingLoad.fileCount }}</b> {{ pendingLoad.fileCount === 1 ? "file" : "files" }} selected
+                        · <b>{{ formatSize(pendingLoad.bytes) }}</b>
                     </span>
                     <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }}</span>
                 </template>
             </div>
             <div class="foot-actions">
                 <label class="follow-toggle"
+                    v-if="!wizardOpen"
                     v-tooltip="'Uncheck to load the files once and stop — a snapshot without following new lines'">
                     <input type="checkbox" v-model="followNew" /> keep following
                 </label>
@@ -1557,12 +1551,12 @@ onMounted(() => {
                     v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
                 <button v-if="!wizardOpen" class="ls-load" @click="attachSelected"
                     :disabled="selectionCount === 0 || attaching">
-                    {{ attaching ? "Starting…" : `Load logs (${selectionCount})` }}
+                    {{ attaching ? "Starting…" : "Next: columns →" }}
                 </button>
                 <template v-else>
-                    <button @click="closeWizard">← Back</button>
+                    <button @click="closeWizard">← Sources</button>
                     <button class="ls-load" :disabled="!loadReady" @click="applyWizard">
-                        <template v-if="loadReady">{{ loadLabel }}</template>
+                        <template v-if="loadReady">{{ loadLabel }} →</template>
                         <template v-else>Pick a timestamp column</template>
                     </button>
                 </template>
@@ -1736,17 +1730,6 @@ onMounted(() => {
         text-overflow: ellipsis;
     }
 
-    .item-dir {
-        margin-top: 1px;
-        font-family: ui-monospace, Menlo, Consolas, monospace;
-        font-size: 11px;
-        line-height: 1.4;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-        max-width: 320px;
-    }
-
     .tag {
         flex: 0 0 auto;
         font-size: 10px;
@@ -1776,25 +1759,6 @@ onMounted(() => {
         margin-top: 2px;
         line-height: 1.4;
         max-width: 320px;
-    }
-
-    .status {
-        white-space: nowrap;
-        font-weight: 600;
-
-        &.ok {
-            color: #4caf50;
-        }
-
-        &.bad {
-            color: #e57777;
-        }
-
-        &.absent,
-        &.dim {
-            color: var(--text-muted, #bbb);
-            font-weight: 400;
-        }
     }
 
     .muted {
@@ -1830,13 +1794,14 @@ onMounted(() => {
     }
 
     // ---- split-pane load modal (sources -> columns, preview always visible) ----
+    // Layout follows variant B: 1060px wide, a 43% list column, the preview
+    // filling the right pane, footer summary left and the actions right.
     .ls-head {
         display: flex;
         align-items: center;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 12px;
-        padding-right: 64px;
+        gap: 16px;
+        margin-bottom: 14px;
+        padding-right: 44px;
     }
 
     .ls-title {
@@ -1846,8 +1811,9 @@ onMounted(() => {
 
         h3 {
             margin: 0;
-            font-size: 18px;
-            font-weight: 600;
+            font-size: 20px;
+            font-weight: 700;
+            letter-spacing: -0.01em;
             display: flex;
             align-items: center;
             gap: 6px;
@@ -1857,9 +1823,9 @@ onMounted(() => {
     .ls-tabs {
         display: inline-flex;
         gap: 2px;
-        padding: 2px;
-        border-radius: 8px;
-        background: var(--hl-bg2, rgba(128, 128, 128, .25));
+        padding: 3px;
+        border-radius: 9px;
+        background: color-mix(in srgb, var(--hl-bg2, #999) 22%, transparent);
     }
 
     .ls-tab {
@@ -1867,10 +1833,11 @@ onMounted(() => {
         align-items: center;
         gap: 6px;
         border: none;
+        border-radius: 7px;
         background: transparent;
-        border-radius: 6px;
-        padding: 3px 10px;
+        padding: 5px 11px;
         font-size: 12px;
+        font-weight: 600;
         color: var(--text-muted, #bbb);
 
         &:hover:not(:disabled) {
@@ -1880,32 +1847,17 @@ onMounted(() => {
         &.on {
             background: var(--bg, #141414);
             color: var(--font);
-            font-weight: 600;
             box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
         }
 
         &:disabled {
             opacity: .5;
         }
-
-        .n {
-            display: inline-grid;
-            place-items: center;
-            width: 16px;
-            height: 16px;
-            border-radius: 50%;
-            font-size: 10px;
-            border: 1px solid var(--hl-bg3, rgba(128, 128, 128, .4));
-        }
-
-        &.on .n {
-            background: var(--info, #4c9aff);
-            border-color: transparent;
-            color: #fff;
-        }
     }
 
-    .ls-pick {
+    .ls-hint {
+        margin-left: auto;
+        min-width: 0;
         color: var(--text-muted, #bbb);
         font-size: 12px;
         white-space: nowrap;
@@ -1915,18 +1867,17 @@ onMounted(() => {
 
     .ls-body {
         display: flex;
-        align-items: flex-start;
-        gap: 18px;
-        min-height: 360px;
+        align-items: stretch;
+        gap: 20px;
+        height: 452px;
     }
 
     .ls-left {
-        flex: 0 0 44%;
+        flex: 0 0 43%;
+        width: 43%;
         min-width: 0;
         display: flex;
         flex-direction: column;
-        border-right: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
-        padding-right: 18px;
     }
 
     .ls-right {
@@ -1934,6 +1885,12 @@ onMounted(() => {
         min-width: 0;
         display: flex;
         flex-direction: column;
+        border-left: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 55%, transparent);
+        padding-left: 20px;
+    }
+
+    .wizard-modes {
+        margin: 0 0 8px;
     }
 
     .wizard-modes button {
@@ -1942,8 +1899,8 @@ onMounted(() => {
     }
 
     .wizard-type {
-        width: 104px;
-        flex: 0 0 104px;
+        width: 100px;
+        flex: 0 0 100px;
         padding: 2px 4px;
         font-size: 11px;
     }
@@ -1964,7 +1921,7 @@ onMounted(() => {
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        margin-bottom: 8px;
+        margin: 0 0 8px;
 
         .t {
             font-size: 12px;
@@ -1973,37 +1930,82 @@ onMounted(() => {
 
         .hint {
             margin: 0;
-            font-size: 11px;
+            font-size: 11.5px;
         }
     }
 
     .ls-search {
         display: flex;
+        align-items: center;
         gap: 8px;
+        border: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 60%, transparent);
+        border-radius: 8px;
+        background: var(--bg, #fff);
+        padding: 0 10px;
         margin-bottom: 8px;
+
+        .input {
+            flex: 1;
+            border: 0;
+            background: transparent;
+            padding: 7px 0;
+
+            &:focus {
+                outline: none;
+            }
+        }
+    }
+
+    .ls-search-icon {
+        flex: 0 0 auto;
+        color: var(--text-muted, #bbb);
     }
 
     .source-list {
+        flex: 1;
+        min-height: 0;
         overflow-y: auto;
-        max-height: min(420px, 46vh);
-        border: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
-        border-radius: 10px;
-        padding: 2px 6px;
+        padding-right: 4px;
     }
 
     .ls-src {
-        border-bottom: 1px solid var(--hl-bg, rgba(128, 128, 128, .12));
-
-        &:last-child {
-            border-bottom: 0;
-        }
+        border-radius: 9px;
+        margin-bottom: 2px;
     }
 
     .source-row {
         display: flex;
         align-items: center;
-        gap: 8px;
-        padding: 6px 4px;
+        gap: 9px;
+        padding: 7px 8px;
+        border-radius: 8px;
+        cursor: pointer;
+
+        &:hover {
+            background: color-mix(in srgb, var(--hl-bg3, #999) 22%, transparent);
+        }
+
+        &.off {
+            opacity: .55;
+        }
+
+        .cnt {
+            flex: 0 0 auto;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+
+        input[type=checkbox],
+        .cbx-empty {
+            flex: 0 0 15px;
+            width: 15px;
+            height: 15px;
+            margin: 0;
+        }
+    }
+
+    .cbx-empty {
+        display: inline-block;
     }
 
     .ls-src-name {
@@ -2012,6 +2014,7 @@ onMounted(() => {
 
         .nm {
             font-weight: 600;
+            font-size: 12.5px;
             cursor: pointer;
         }
 
@@ -2019,33 +2022,37 @@ onMounted(() => {
             font-size: 11px;
             line-height: 1.4;
             max-width: none;
+            margin-top: 1px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
-    }
 
-    .ls-src-meta {
-        display: flex;
-        flex-direction: column;
-        align-items: flex-end;
-        gap: 2px;
-        font-size: 11px;
-        white-space: nowrap;
-        flex: 0 0 auto;
+        .hint-inline {
+            white-space: nowrap;
+        }
     }
 
     .item-row {
         display: flex;
         align-items: center;
         gap: 8px;
-        padding: 4px 4px 4px 28px;
+        padding: 5px 8px 5px 30px;
+        border-radius: 7px;
         font-size: 12px;
+        cursor: pointer;
 
         &:hover {
-            background: var(--hl-bg, rgba(128, 128, 128, .08));
+            background: color-mix(in srgb, var(--hl-bg3, #999) 18%, transparent);
+        }
+
+        &.on {
+            background: color-mix(in srgb, var(--info, #4c9aff) 16%, transparent);
         }
 
         .sz {
             margin-left: auto;
-            font-size: 11px;
+            font-size: 10.5px;
             white-space: nowrap;
         }
     }
@@ -2054,7 +2061,7 @@ onMounted(() => {
         display: flex;
         align-items: center;
         gap: 8px;
-        padding: 2px 4px 6px 28px;
+        padding: 2px 8px 6px 30px;
         font-size: 11px;
         flex-wrap: wrap;
     }
@@ -2062,7 +2069,7 @@ onMounted(() => {
     .ls-buffer {
         margin-top: 12px;
         padding-top: 10px;
-        border-top: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        border-top: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 40%, transparent);
         font-size: 12px;
     }
 
@@ -2070,12 +2077,16 @@ onMounted(() => {
         display: flex;
         align-items: center;
         gap: 8px;
-        border: 1px solid var(--info, #4c9aff);
+        border: 1px solid color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
+        background: color-mix(in srgb, var(--info, #4c9aff) 12%, transparent);
         border-radius: 8px;
         padding: 6px 8px;
-        margin: 2px 0 8px;
+        margin: 0 0 8px;
 
         .lbl {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
             font-size: 10.5px;
             font-weight: 700;
             letter-spacing: .04em;
@@ -2088,19 +2099,49 @@ onMounted(() => {
             flex: 1;
             min-width: 0;
         }
+    }
 
-        .req {
-            font-size: 11px;
-            white-space: nowrap;
+    .wizard-fields {
+        flex: 1;
+        min-height: 0;
+        max-height: none;
+        overflow-y: auto;
+        padding-right: 4px;
+    }
+
+    .wizard-field {
+        gap: 8px;
+        padding: 5px 6px;
+        border-bottom: 0;
+        border-radius: 7px;
+
+        &:hover {
+            background: color-mix(in srgb, var(--hl-bg3, #999) 18%, transparent);
         }
     }
 
+    .wizard-path {
+        flex: 1;
+        min-width: 0;
+        font-weight: 600;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .wizard-sample {
+        margin-left: 0;
+        max-width: 130px;
+    }
+
     .ls-preview {
-        border: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        flex: 1;
+        min-height: 240px;
+        max-height: 330px;
+        border: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 55%, transparent);
         border-radius: 10px;
+        background: var(--bg, #fafafa);
         overflow: auto;
-        min-height: 170px;
-        max-height: min(380px, 42vh);
         font-size: 12px;
     }
 
@@ -2121,15 +2162,15 @@ onMounted(() => {
             letter-spacing: .04em;
             text-transform: uppercase;
             color: var(--text-muted, #bbb);
-            padding: 6px 8px;
-            border-bottom: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
-            background: var(--hl-bg, rgba(128, 128, 128, .12));
+            padding: 7px 9px;
+            border-bottom: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 45%, transparent);
+            background: var(--bg, #fafafa);
             white-space: nowrap;
         }
 
         td {
-            padding: 5px 8px;
-            border-bottom: 1px solid var(--hl-bg, rgba(128, 128, 128, .12));
+            padding: 6px 9px;
+            border-bottom: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 25%, transparent);
             white-space: nowrap;
             max-width: 260px;
             overflow: hidden;
@@ -2159,10 +2200,10 @@ onMounted(() => {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 12px;
-        border-top: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
-        margin-top: 12px;
-        padding-top: 10px;
+        gap: 16px;
+        border-top: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 45%, transparent);
+        margin-top: 4px;
+        padding: 14px 0 0;
         font-size: 12px;
 
         .summary {
