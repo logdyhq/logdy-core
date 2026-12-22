@@ -9,6 +9,7 @@ const emit = defineEmits<{
     (e: 'replace-columns', payload: {
         specs: Array<{ name: string, from: string, type: string, faceted?: boolean }>,
         parser?: string,
+        raw?: boolean,
     }): void
 }>()
 import { client } from "../api"
@@ -377,6 +378,8 @@ const openWizard = async () => {
     parserMerged.value = null
     parserError.value = ""
     parserRan.value = false
+    // the raw line is its own column unless a previous layout went without it
+    includeRaw.value = editing.value ? layoutHasRawColumn() : true
 
     if (scope.length === 0) {
         // no files to sample (push, journald units, whole-source attach):
@@ -597,6 +600,15 @@ const loadLabel = computed(() => {
 /** Whether a field also becomes a facet (the sidebar then counts its values). */
 const wizardFaceted = ref<Record<string, boolean>>({})
 
+/** The whole log line as its own column: the wizard adds it by default, and
+ *  the columns step has a setting to leave it out. */
+const includeRaw = ref<boolean>(true)
+
+/** Whether the current layout already carries the raw line column. */
+const layoutHasRawColumn = (): boolean =>
+    ((store.layout?.columns ?? []) as Array<{ name?: string, from?: string }>)
+        .some(col => col.name === "raw" && !col.from)
+
 const toggleFacet = (path: string) => {
     const next = { ...wizardFaceted.value }
     if (next[path]) {
@@ -651,6 +663,7 @@ const applyWizard = async () => {
     emit("replace-columns", {
         specs,
         parser: wizardMode.value === "parser" ? parserCode.value : undefined,
+        raw: includeRaw.value,
     })
     // the layout must be on the server before the rows arrive: the per-line
     // parser and the column set are applied at ingest
@@ -1457,6 +1470,12 @@ onMounted(async () => {
                         </select>
                     </div>
 
+                    <label class="ls-raw"
+                        v-tooltip="'The whole log line as its own column — turn it off to keep only the columns you pick'">
+                        <input type="checkbox" v-model="includeRaw" />
+                        keep the raw line column
+                    </label>
+
                     <div class="wizard-files" v-if="wizardSampleErrors.length > 0">
                         <span class="wizard-file error" v-for="sample in wizardSampleErrors" :key="sample.item"
                             :title="sample.error">
@@ -1467,7 +1486,7 @@ onMounted(async () => {
                     <template v-if="wizardMode === 'parser'">
                         <div class="wizard-mapping-hint muted">
                             One function per line: it receives the raw line and returns the fields.
-                            The raw line is always a column; the timestamp is required.
+                            The timestamp is required.
                         </div>
                         <textarea class="input wizard-mapping" v-model="parserCode" rows="8" spellcheck="false"></textarea>
                         <div class="wizard-error" v-if="parserError">{{ parserError }}</div>
@@ -2175,6 +2194,21 @@ onMounted(async () => {
         select.input {
             flex: 1;
             min-width: 0;
+        }
+    }
+
+    .ls-raw {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin: 0 0 8px;
+        font-size: 11.5px;
+        color: var(--text-muted, #bbb);
+        cursor: pointer;
+
+        input {
+            margin: 0;
+            accent-color: var(--info, #4c9aff);
         }
     }
 

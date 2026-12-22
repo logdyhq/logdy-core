@@ -139,21 +139,24 @@ const addColumnsFromWizard = (specs: Array<{ name: string, from: string, type: s
 
 /** A load starts with a clean layout: the wizard's pick replaces every column
  *  (and carries the per-line parser for plain-text sources). */
-const replaceColumnsFromWizard = (payload: { specs: Array<{ name: string, from: string, type: string, faceted?: boolean }>, parser?: string }) => {
+const replaceColumnsFromWizard = (payload: { specs: Array<{ name: string, from: string, type: string, faceted?: boolean }>, parser?: string, raw?: boolean }) => {
   for (const col of [...store.layout.columns]) {
     store.layout.removeColumn(col.id)
   }
   store.layout.parser = payload.parser && payload.parser.trim() ? { tsCode: payload.parser } : undefined
-  // the raw line is always a column: the parser step is an addition, never a
-  // replacement for seeing what was actually in the file
-  store.layout.add({
-    name: "raw",
-    id: "new",
-    width: 500,
-    handlerTsCode: `(line: Message): CellHandler => {
+  // the raw line is its own column unless the wizard's column setting turned
+  // it off: the parser step is an addition, never a replacement for seeing
+  // what was actually in the file
+  if (payload.raw !== false) {
+    store.layout.add({
+      name: "raw",
+      id: "new",
+      width: 500,
+      handlerTsCode: `(line: Message): CellHandler => {
     return { text: line.content || "-"}
 }`,
-  } as Column)
+    } as Column)
+  }
   for (const spec of payload.specs) {
     const col = columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name)
     if (spec.faceted) {

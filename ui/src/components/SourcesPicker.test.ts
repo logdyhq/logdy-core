@@ -906,6 +906,24 @@ describe("the columns wizard", () => {
         expect(byName["ts"].faceted).toBe(false)
     })
 
+    it("keeps the raw line column unless the columns setting is off", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        const raw = wrapper.find(".ls-raw input")
+        expect((raw.element as HTMLInputElement).checked).toBe(true)
+
+        await raw.setValue(false)
+        await wrapper.find(".ls-load").trigger("click")
+        await flushPromises()
+
+        const emitted = (wrapper.emitted()["replace-columns"] as any[])[0][0]
+        expect(emitted.raw).toBe(false)
+    })
+
     it("filters the field list by name", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
         api.client.sourcesSample.mockResolvedValue(sampleResponse())
@@ -983,6 +1001,7 @@ describe("editing the current load's columns", () => {
         api.client.sourcesAttach.mockClear()
         mainStore.layout = {
             columns: [
+                { name: "raw", handlerTsCode: "(line) => ({ text: line.content })" },
                 { from: "ts", type: "timestamp" },
                 { from: "message", type: "string", faceted: true },
             ],
@@ -1021,15 +1040,29 @@ describe("editing the current load's columns", () => {
         const messageRow = wrapper.findAll(".wizard-field")
             .find(r => r.find(".wizard-path").text() === "message")!
         expect(messageRow.find(".wizard-facet").classes()).toContain("on")
+        expect((wrapper.find(".ls-raw input").element as HTMLInputElement).checked).toBe(true)
         expect(wrapper.find(".ls-load").text()).toContain("Apply columns & reload")
 
         await wrapper.find(".ls-load").trigger("click")
         await flushPromises()
 
-        expect(wrapper.emitted()["replace-columns"]).toBeTruthy()
+        expect((wrapper.emitted()["replace-columns"] as any[])[0][0].raw).toBe(true)
         // columns apply at ingest: applying them reloads the pick from scratch
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
             { nginx: ["/var/log/nginx/access.log"] }, false, true)
+        mainStore.layout = undefined
+    })
+
+    it("leaves the raw-column setting off when the layout has no raw column", async () => {
+        mainStore.layout = { columns: [{ from: "ts", type: "timestamp" }] }
+        api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
+
+        const wrapper = mountPicker()
+        await flushPromises()
+        await wrapper.findAll(".ls-tab").find(b => b.text().includes("Columns"))!.trigger("click")
+        await flushPromises()
+
+        expect((wrapper.find(".ls-raw input").element as HTMLInputElement).checked).toBe(false)
         mainStore.layout = undefined
     })
 })
