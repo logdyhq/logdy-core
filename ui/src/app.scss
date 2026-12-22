@@ -1196,93 +1196,30 @@
     }
   }
 
-  .timeline-selection {
+  // The timeframe filter (the chip in the top bar) drawn read-only inside the
+  // view: a quiet tint, no handles — the filter belongs to the chip.
+  .timeline-filter {
     z-index: 1;
     position: absolute;
     top: 4px;
     // stop above the axis so the checkpoints stay readable
     bottom: 18px;
-    background: color-mix(in srgb, var(--info) 26%, transparent);
-    border-left: 2px solid var(--info-strong);
-    border-right: 2px solid var(--info-strong);
-    // The band itself is transparent to the pointer: bars inside it keep their
-    // tooltips and a drag inside it draws a new selection. Only the handles and
-    // the grip are interactive.
+    background: color-mix(in srgb, var(--info) 14%, transparent);
+    border-left: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
+    border-right: 1px solid color-mix(in srgb, var(--info) 45%, transparent);
     pointer-events: none;
   }
 
-  // the horizontal handle: grab it to slide the window
-  .timeline-grip {
+  // the zoom range being dragged across the chart
+  .timeline-drag {
+    z-index: 1;
     position: absolute;
-    bottom: 2px;
-    left: 50%;
-    transform: translateX(-50%);
-    width: 102px;
-    max-width: calc(100% - 8px);
-    height: 7px;
-    border-radius: 4px;
-    background: var(--surface);
-    border: 1px solid var(--line);
-    cursor: grab;
-    pointer-events: auto;
-
-    &::after {
-      content: "";
-      position: absolute;
-      left: 50%;
-      top: 50%;
-      width: 42px;
-      max-width: 85%;
-      height: 1px;
-      transform: translate(-50%, -50%);
-      background: var(--hl-bg2);
-      box-shadow: 0 -2px 0 var(--hl-bg2), 0 2px 0 var(--hl-bg2);
-    }
-  }
-
-  &.dragging .timeline-grip,
-  .timeline-selection.moving .timeline-grip {
-    cursor: grabbing;
-    background: var(--hl-bg);
-  }
-
-  .timeline-selection.moving {
-    cursor: grabbing;
-  }
-
-  // the edges resize the window, the middle moves it
-  .timeline-handle {
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    width: 9px;
-    pointer-events: auto;
-    cursor: ew-resize;
-
-    &.left {
-      left: -5px;
-    }
-
-    &.right {
-      right: -5px;
-    }
-
-    &::after {
-      content: "";
-      position: absolute;
-      top: 25%;
-      bottom: 25%;
-      left: 3px;
-      width: 3px;
-      border-radius: 2px;
-      background: var(--info-strong);
-      opacity: .6;
-    }
-
-    &.active::after,
-    &:hover::after {
-      opacity: 1;
-    }
+    top: 4px;
+    bottom: 18px;
+    background: color-mix(in srgb, var(--info) 26%, transparent);
+    border-left: 2px solid var(--info-strong);
+    border-right: 2px solid var(--info-strong);
+    pointer-events: none;
   }
 
   .timeline-edge-label {
@@ -1371,13 +1308,13 @@
     align-items: center;
     gap: 4px;
 
-    // the step-out is an icon button, the full reset is the labelled chip —
-    // same quiet language as the dropdown triggers they sit next to
-    .timeline-zoom-out,
+    // the reset is the labelled chip — same quiet language as the dropdown
+    // triggers it sits next to
     .timeline-reset-zoom {
       display: flex;
       align-items: center;
       height: 22px;
+      padding: 0 8px;
       font-size: 11px;
       font-weight: 500;
       border-radius: 6px;
@@ -1390,16 +1327,6 @@
         background: var(--hl-bg);
         color: var(--font);
       }
-    }
-
-    .timeline-zoom-out {
-      padding: 0 7px;
-      font-size: 13px;
-      line-height: 1;
-    }
-
-    .timeline-reset-zoom {
-      padding: 0 8px;
     }
   }
 

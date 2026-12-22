@@ -2,20 +2,17 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue"
 import type { Histogram } from "../data"
 import {
-    DragState,
     TimelineSelection,
     barHeights,
     bucketCountInRange,
     chartBarHeight,
-    dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
     groupColor,
     stackSegments,
     axisTicks,
     fractionToTs,
-    hitTestSelection,
-    selectionToRange,
+    viewRangeOf,
     tsToFraction,
 } from "../timeline"
 import { formatGroupValue, ORIGIN_GROUP } from "../origins"
@@ -43,15 +40,13 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-    // Every change of the window is also a zoom decision: the chart re-centres
-    // around it, so panning loads the neighbouring time and dragging an edge
-    // outward zooms out.
-    (e: "range", range: { from: number, to: number }): void
-    /** Step the window out one level, keeping the timeframe. */
-    (e: "zoomout"): void
-    /** Forget the zoom and the timeframe entirely: the whole buffer again. */
+    /** A drag across the chart: zoom the view to this range (ms). Not a filter. */
+    (e: "zoom", range: { from: number, to: number }): void
+    /** The wheel: zoom around a moment (ms) by a factor (< 1 in, > 1 out). */
+    (e: "zoomstep", step: { anchorMs: number, factor: number }): void
+    /** Back to the whole buffer. */
     (e: "resetzoom"): void
-    /** A bucket was clicked: put the viewport at that time (ms). */
+    /** A press without a drag: put the table window at that time (ms). */
     (e: "bar", ts: number): void
     /** The chart width, so the parent can ask for as many bars as fit. */
     (e: "width", width: number): void
@@ -102,20 +97,20 @@ const barHeight = computed(() => chartBarHeight(props.chartHeight))
 const scaled = computed(() => barHeights(props.histogram?.counts ?? [], barHeight.value))
 
 /**
- * Records matching the query inside the selection.
+ * Records in the timeframe (when the chip filter is on) or in the charted view
+ * (when it is not).
  *
- * The bars cover the selection plus the context around it, so their total is not
- * the window's count: the sidebar facets describe the window, and the chart has to
- * agree with them or the two numbers look like a contradiction.
+ * The bars cover the whole view; the sidebar facets describe the filtered
+ * window, and the chart has to agree with them or the two numbers look like a
+ * contradiction.
  */
 const windowMatched = computed(() => {
     const histogram = props.histogram
-    const current = selection.value
 
     if (!histogram) {
         return 0
     }
-    if (!current) {
+    if (!filtered.value) {
         return histogram.matched
     }
 
@@ -124,9 +119,14 @@ const windowMatched = computed(() => {
         return props.windowCount
     }
 
+    const band = filterBand.value
+    if (!band) {
+        return histogram.matched
+    }
+
     const span = histogram.lastTs - histogram.firstTs
-    const from = histogram.firstTs + current.from * span
-    const to = histogram.firstTs + current.to * span
+    const from = histogram.firstTs + band.from * span
+    const to = histogram.firstTs + band.to * span
 
     return bucketCountInRange(histogram.counts, histogram.firstTs, histogram.bucketMs, from, to)
 })
@@ -145,8 +145,10 @@ const barWidthPercent = computed(() => {
     return bars > 0 ? 100 / bars : 0
 })
 
-/** The current timeframe as fractions of the chart, or null when unset. */
-const selection = computed<TimelineSelection | null>(() => {
+/** The timeframe filter (the chip in the top bar) as fractions of the charted
+ *  view, or null when no filter is set. It is drawn as a quiet tint, not a
+ *  control: the filter belongs to the chip. */
+const filterBand = computed<TimelineSelection | null>(() => {
     const histogram = props.histogram
 
     if (!histogram || !hasData.value || (props.from <= 0 && props.to <= 0)) {
@@ -162,28 +164,42 @@ const selection = computed<TimelineSelection | null>(() => {
     return { from: Math.min(from, to), to: Math.max(from, to) }
 })
 
-const band = computed(() => {
-    const current = preview.value ?? selection.value
-    if (!current) {
+/** True when a timeframe filter narrows the reads. */
+const filtered = computed(() => props.from > 0 || props.to > 0)
+
+const bandOf = (selection: TimelineSelection | null) => {
+    if (!selection) {
         return null
     }
 
     return {
-        left: Math.min(current.from, current.to) * 100,
-        width: Math.max(0.4, Math.abs(current.to - current.from) * 100),
+        left: Math.min(selection.from, selection.to) * 100,
+        width: Math.max(0.4, Math.abs(selection.to - selection.from) * 100),
     }
-})
+}
 
-// a drag in progress
-const drag = ref<DragState | null>(null)
-const dragging = computed(() => drag.value !== null)
+const filterBox = computed(() => bandOf(filterBand.value))
+
+// A drag across the chart draws a zoom range. A press without a drag is a
+// click, and that moves the table window instead (handled on pointer up).
+const drag = ref<{ anchor: number } | null>(null)
+const dragAt = ref(0)
 
 // Pointer capture is taken only once the pointer really moves: capturing on
 // pointerdown would retarget the click and the bar's click would be lost.
 const capture = ref<{ id: number, x: number, taken: boolean } | null>(null)
-const preview = ref<TimelineSelection | null>(null)
 
-const fractionFor = (event: PointerEvent): number => {
+const dragSelection = computed<TimelineSelection | null>(() => {
+    if (!drag.value) {
+        return null
+    }
+
+    return { from: Math.min(drag.value.anchor, dragAt.value), to: Math.max(drag.value.anchor, dragAt.value) }
+})
+
+const dragBox = computed(() => bandOf(dragSelection.value))
+
+const fractionFor = (event: { clientX: number }): number => {
     const box = root.value?.getBoundingClientRect()
     if (!box || box.width === 0) {
         return 0
@@ -204,35 +220,9 @@ const onPointerDown = (event: PointerEvent) => {
     }
 
     const fraction = fractionFor(event)
-    const hit = hitTestSelection(fraction, selection.value, root.value?.getBoundingClientRect().width ?? 0)
-
-    if (hit === "resize-left" || hit === "resize-right") {
-        drag.value = { mode: hit, anchor: fraction, initial: { ...selection.value! } }
-    } else {
-        // Everything else draws: the window body is pointer-transparent, so this
-        // also covers starting a new region inside the current one.
-        drag.value = { mode: "create", anchor: fraction, initial: { from: fraction, to: fraction } }
-    }
-
-    preview.value = drag.value.initial
+    drag.value = { anchor: fraction }
+    dragAt.value = fraction
     capture.value = { id: event.pointerId, x: event.clientX, taken: false }
-}
-
-/** Starts a move from the horizontal grip in the middle of the window. */
-const startMove = (event: PointerEvent) => {
-    if (!selection.value || !hasData.value) {
-        return
-    }
-
-    event.stopPropagation()
-
-    drag.value = {
-        mode: "move",
-        anchor: fractionFor(event),
-        initial: { ...selection.value },
-    }
-    preview.value = drag.value.initial
-    root.value?.setPointerCapture(event.pointerId)
 }
 
 const onPointerMove = (event: PointerEvent) => {
@@ -245,17 +235,16 @@ const onPointerMove = (event: PointerEvent) => {
         capture.value.taken = true
     }
 
-    preview.value = dragUpdate(drag.value, fractionFor(event))
+    dragAt.value = fractionFor(event)
 }
 
 const onPointerUp = (event: PointerEvent) => {
     const histogram = props.histogram
     const state = drag.value
-    const result = preview.value
-
+    const selection = dragSelection.value
     const pointerCapture = capture.value
+
     drag.value = null
-    preview.value = null
     capture.value = null
 
     if (pointerCapture?.taken) {
@@ -266,13 +255,13 @@ const onPointerUp = (event: PointerEvent) => {
         }
     }
 
-    if (!histogram || !state || !result) {
+    if (!histogram || !state || !selection) {
         return
     }
 
-    if (state.mode === "create" && Math.abs(result.to - result.from) < 0.005) {
-        // A press without a drag is a click, not a sliver selection: move the
-        // viewport to the time under the pointer.
+    if (Math.abs(selection.to - selection.from) < 0.005) {
+        // A press without a drag is a click, not a sliver zoom: move the table
+        // window to the time under the pointer.
         const fraction = fractionFor(event)
         const span = histogram.lastTs - histogram.firstTs
 
@@ -281,7 +270,42 @@ const onPointerUp = (event: PointerEvent) => {
         return
     }
 
-    emit("range", selectionToRange(result, histogram.firstTs, histogram.lastTs))
+    emit("zoom", viewRangeOf(selection, histogram.firstTs, histogram.lastTs))
+}
+
+/**
+ * The wheel zooms the view around the moment under the pointer: the anchor
+ * keeps its place while the rest of the chart stretches. A burst of wheel
+ * events is coalesced into one chart read in the store.
+ */
+const onWheel = (event: WheelEvent) => {
+    if (!hasData.value || drag.value) {
+        return
+    }
+
+    // the dropdowns and the reset chip own their wheel
+    if ((event.target as HTMLElement)?.closest?.(".timeline-controls")) {
+        return
+    }
+
+    const histogram = props.histogram
+    if (!histogram) {
+        return
+    }
+
+    const span = histogram.lastTs - histogram.firstTs
+    if (span <= 0) {
+        return
+    }
+
+    event.preventDefault()
+
+    const anchorMs = Math.round(histogram.firstTs + fractionFor(event) * span)
+    // lines (Firefox) and pages are not pixels; bring them to one scale
+    const delta = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * 400 : event.deltaY
+    const factor = Math.min(2, Math.max(0.5, Math.exp(delta * 0.0015)))
+
+    emit("zoomstep", { anchorMs, factor })
 }
 
 /**
@@ -312,10 +336,10 @@ const activeBars = computed(() => {
 })
 
 // While dragging, the two edges say which times they are on: the chart is a time
-// picker, and a selection without dates is guesswork.
+// picker, and a zoom without dates is guesswork.
 const dragLabels = computed(() => {
     const histogram = props.histogram
-    const current = preview.value
+    const current = dragSelection.value
 
     if (!histogram || !drag.value || !current) {
         return null
@@ -432,8 +456,7 @@ const onBarLeave = () => {
     hover.value = null
 }
 
-// The chart's height is a drag on its bottom edge. The selection's grip sits on
-// that same edge but on top of it, so moving the window keeps winning there.
+// The chart's height is a drag on its bottom edge.
 let resizeFrom: { y: number, height: number } | null = null
 
 const onResizeStart = (event: PointerEvent) => {
@@ -520,7 +543,7 @@ const onGroupChoice = (value: string) => {
     <div class="timeline" ref="root" :class="{ dragging: drag !== null, empty: !hasData }"
         :style="{ height: chartHeight + 'px' }" :data-height="chartHeight"
         :data-from-ts="histogram?.firstTs ?? 0" :data-to-ts="histogram?.lastTs ?? 0" @pointerdown="onPointerDown"
-        @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
+        @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp" @wheel="onWheel">
         <div class="timeline-bars" v-if="hasData" :class="{ 'has-preview': previewing }" :style="{ height: barHeight + 'px' }">
             <div v-if="readingBand" class="timeline-reading" :style="readingBand"></div>
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"
@@ -532,13 +555,8 @@ const onGroupChoice = (value: string) => {
             </div>
         </div>
 
-        <div v-if="band" class="timeline-selection" :class="{ moving: drag?.mode === 'move' }"
-            :style="{ left: band.left + '%', width: band.width + '%' }">
-            <span class="timeline-handle left" :class="{ active: drag?.mode === 'resize-left' }"></span>
-            <span class="timeline-handle right" :class="{ active: drag?.mode === 'resize-right' }"></span>
-            <span v-if="!dragging" class="timeline-grip" title="Drag to move the window"
-                @pointerdown="startMove"></span>
-        </div>
+        <div v-if="filterBox" class="timeline-filter" :style="{ left: filterBox.left + '%', width: filterBox.width + '%' }"></div>
+        <div v-if="dragBox" class="timeline-drag" :style="{ left: dragBox.left + '%', width: dragBox.width + '%' }"></div>
 
         <template v-if="dragLabels">
             <div class="timeline-edge-label" :style="{ left: dragLabels.fromLeft + '%' }">{{ dragLabels.from }}</div>
@@ -574,12 +592,8 @@ const onGroupChoice = (value: string) => {
                 title="How many bars the chart is divided into" @update:model-value="onBucketChoice" />
             <Dropdown :model-value="groupBy ?? ''" :options="groupOptions"
                 title="Split the bars by one facet or by origin" @update:model-value="onGroupChoice" />
-            <button v-if="zoomed" class="timeline-zoom-out" @click="emit('zoomout')"
-                title="Zoom the chart out one level, keeping the time filter">
-                ⟲
-            </button>
             <button v-if="zoomed" class="timeline-reset-zoom" @click="emit('resetzoom')"
-                title="Reset the view and the time filter to the whole buffer">
+                title="Reset the chart's zoom to the whole buffer">
                 Reset zoom
             </button>
         </div>
@@ -592,10 +606,10 @@ const onGroupChoice = (value: string) => {
         </div>
 
         <div class="timeline-label" v-if="hasData && histogram"
-            :title="selection ? 'Records matching the query inside the selected window; the bars also show the time around it' : 'Records matching the query in the buffer'">
+            :title="filtered ? 'Records matching the query inside the timeframe; the bars show the time around it' : 'Records matching the query in the charted view'">
             <span v-if="zoomed" class="timeline-zoomed">zoomed · </span>{{ windowMatched.toLocaleString() }}
-            {{ selection ? "in window" : "matching" }}
-            <span v-if="selection" class="timeline-view-count"> · {{ histogram.matched.toLocaleString() }} in view</span>
+            {{ filtered ? "in window" : (zoomed ? "in view" : "matching") }}
+            <span v-if="filtered && zoomed" class="timeline-view-count"> · {{ histogram.matched.toLocaleString() }} in view</span>
             <span v-if="histogram.truncated"> · last {{ histogram.scanned.toLocaleString() }} scanned</span>
         </div>
         <div class="timeline-label" v-else>No data in the buffer yet</div>

@@ -166,16 +166,6 @@ test.describe("the highlighted bars", () => {
         await page.getByRole("button", { name: "Stop" }).click()
     }
 
-    const selectWide = async (page: import("@playwright/test").Page) => {
-        const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.45
-
-        await page.mouse.move(chart.x + chart.width * 0.1, y)
-        await page.mouse.down()
-        await page.mouse.move(chart.x + chart.width * 0.7, y, { steps: 8 })
-        await page.mouse.up()
-    }
-
     const activeIndexes = async (page: import("@playwright/test").Page) =>
         page.evaluate(() =>
             [...document.querySelectorAll(".timeline-bar")].flatMap((bar, index) =>
@@ -185,7 +175,6 @@ test.describe("the highlighted bars", () => {
 
     test("marks the bars the rows on screen fall into", async ({ page }) => {
         await openDemo(page)
-        await selectWide(page)
 
         const active = await activeIndexes(page)
 
@@ -196,7 +185,6 @@ test.describe("the highlighted bars", () => {
 
     test("the highlight follows the scroll", async ({ page }) => {
         await openDemo(page)
-        await selectWide(page)
 
         const before = await activeIndexes(page)
 
@@ -206,7 +194,6 @@ test.describe("the highlighted bars", () => {
 
     test("clicking a bar moves the viewport there", async ({ page }) => {
         await openDemo(page)
-        await selectWide(page)
 
         const firstRow = await page.locator("tr.row").first().innerText()
 
@@ -229,6 +216,92 @@ test.describe("the highlighted bars", () => {
         await page.mouse.click(target!.x, target!.y)
 
         await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
+    })
+})
+
+test.describe("zooming the chart", () => {
+    const openDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+    }
+
+    /** The span the chart is drawn over, from its own data attributes. */
+    const viewSpan = async (page: import("@playwright/test").Page): Promise<number> => {
+        const from = Number(await page.locator(".timeline").getAttribute("data-from-ts"))
+        const to = Number(await page.locator(".timeline").getAttribute("data-to-ts"))
+
+        return to - from
+    }
+
+    const chartPoint = async (page: import("@playwright/test").Page, fraction: number) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+
+        return { x: chart.x + chart.width * fraction, y: chart.y + chart.height * 0.45 }
+    }
+
+    test("drawing a range zooms the view without filtering", async ({ page }) => {
+        await openDemo(page)
+        const before = await viewSpan(page)
+        const rows = await rowCount(page)
+
+        const reads: string[] = []
+        page.on("request", request => {
+            if (request.url().includes("/api/v1/records")) {
+                reads.push(request.url())
+            }
+        })
+
+        const start = await chartPoint(page, 0.25)
+        const end = await chartPoint(page, 0.55)
+        await page.mouse.move(start.x, start.y)
+        await page.mouse.down()
+        await page.mouse.move(end.x, end.y, { steps: 8 })
+        await page.mouse.up()
+
+        // the view narrows to the drawn range
+        await expect.poll(() => viewSpan(page)).toBeLessThan(before / 2)
+
+        // and nothing else moved: the filter, the rows and the reads are untouched
+        await expect(page.locator(".timeframe-chip")).toContainText("All time")
+        expect(await rowCount(page)).toBe(rows)
+        expect(reads.some(url => url.includes("from="))).toBe(false)
+    })
+
+    test("the wheel zooms in and out around the pointer", async ({ page }) => {
+        await openDemo(page)
+        const before = await viewSpan(page)
+
+        const centre = await chartPoint(page, 0.5)
+        await page.mouse.move(centre.x, centre.y)
+
+        await page.mouse.wheel(0, -300)
+        await expect.poll(() => viewSpan(page)).toBeLessThan(before * 0.9)
+
+        // zooming out far enough gives the whole buffer back
+        for (let i = 0; i < 20; i++) {
+            await page.mouse.wheel(0, 300)
+        }
+        await expect.poll(async () => Math.abs((await viewSpan(page)) - before)).toBeLessThan(5000)
+    })
+
+    test("Reset zoom returns to the whole buffer and keeps the timeframe", async ({ page }) => {
+        await openDemo(page)
+        const whole = await viewSpan(page)
+
+        await page.locator(".timeframe-chip").click()
+        await page.locator(".presets").getByRole("button", { name: "Past 1 day", exact: true }).click()
+        await expect(page.locator(".timeline-reset-zoom")).toBeVisible()
+        // the demo data is random per load: take the filtered row count as it is
+        await expect.poll(() => rowCount(page)).toBeLessThan(500)
+        const rows = await rowCount(page)
+
+        await page.locator(".timeline-reset-zoom").click()
+
+        await expect.poll(async () => Math.abs((await viewSpan(page)) - whole)).toBeLessThan(5000)
+        // the timeframe filter is a filter, not a zoom: it stays
+        await expect(page.locator(".timeframe-chip")).toHaveClass(/active/)
+        expect(await rowCount(page)).toBe(rows)
     })
 })
 
@@ -415,23 +488,15 @@ test.describe("facet counts while scrolling", () => {
     })
 })
 
-test.describe("scrolling inside a selected range", () => {
+test.describe("scrolling after a jump", () => {
     const openDemo = async (page: import("@playwright/test").Page) => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
     }
 
-    /** Selects most of the demo window, then clicks a bar in its middle. */
+    /** Clicks a bar in the middle of the chart: the table window moves there. */
     const jumpIntoTheMiddle = async (page: import("@playwright/test").Page) => {
-        const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.45
-
-        await page.mouse.move(chart.x + chart.width * 0.05, y)
-        await page.mouse.down()
-        await page.mouse.move(chart.x + chart.width * 0.75, y, { steps: 8 })
-        await page.mouse.up()
-
         const target = await page.evaluate(() => {
             const bars = [...document.querySelectorAll(".timeline-bar")]
             const centre = Math.floor(bars.length * 0.45)
@@ -570,33 +635,25 @@ test.describe("the window count and the facets", () => {
         await expect.poll(() => sidebar.evaluate(el => el.scrollTop)).toBeGreaterThan(0)
     })
 
-    test("agree once a window is selected", async ({ page }) => {
+    const pickTimeframe = async (page: import("@playwright/test").Page) => {
+        await page.locator(".timeframe-chip").click()
+        await page.locator(".presets").getByRole("button", { name: "Past 1 day", exact: true }).click()
+        await expect(page.locator(".timeframe-chip")).toHaveClass(/active/)
+    }
+
+    test("agree once a timeframe is picked", async ({ page }) => {
         await openDemo(page)
-
-        const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.45
-
-        await page.mouse.move(chart.x + chart.width * 0.3, y)
-        await page.mouse.down()
-        await page.mouse.move(chart.x + chart.width * 0.6, y, { steps: 8 })
-        await page.mouse.up()
+        await pickTimeframe(page)
 
         // the chart says "N in window" and the sidebar facets describe that same
-        // window: the numbers must not disagree
+        // timeframe: the numbers must not disagree
         await expect.poll(async () => windowCount(page)).toBeGreaterThan(0)
         await expect.poll(async () => biggestFacetTotal(page)).toBe(await windowCount(page))
     })
 
     test("the view count around the window is at least the window", async ({ page }) => {
         await openDemo(page)
-
-        const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.45
-
-        await page.mouse.move(chart.x + chart.width * 0.3, y)
-        await page.mouse.down()
-        await page.mouse.move(chart.x + chart.width * 0.6, y, { steps: 8 })
-        await page.mouse.up()
+        await pickTimeframe(page)
 
         const label = await page.locator(".timeline-label").innerText()
         const inWindow = Number((label.match(/([\d,]+) in window/) ?? ["", "0"])[1].replace(/,/g, ""))
@@ -606,8 +663,8 @@ test.describe("the window count and the facets", () => {
     })
 })
 
-test.describe("scanning only the selected window", () => {
-    test("the reads carry the selected window", async ({ page }) => {
+test.describe("scanning a timeframe", () => {
+    test("the reads carry the picked window", async ({ page }) => {
         const reads: string[] = []
         page.on("request", request => {
             if (request.url().includes("/api/v1/records")) {
@@ -618,13 +675,10 @@ test.describe("scanning only the selected window", () => {
         await page.goto("/")
         await waitForRows(page, 100)
 
-        const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.45
-
-        await page.mouse.move(chart.x + chart.width * 0.3, y)
-        await page.mouse.down()
-        await page.mouse.move(chart.x + chart.width * 0.6, y, { steps: 8 })
-        await page.mouse.up()
+        await page.locator(".timeframe-chip").click()
+        await page.locator(".date-input").nth(0).fill("2020-01-01T00:00:00")
+        await page.locator(".date-input").nth(1).fill("2099-01-01T00:00:00")
+        await page.getByRole("button", { name: "Submit and close", exact: true }).click()
 
         // a read that knows its window can scan the window instead of the buffer
         await expect.poll(() => reads.some(url => url.includes("from=") && url.includes("to="))).toBe(true)

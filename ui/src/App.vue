@@ -345,12 +345,17 @@ const clearSearchbar = () => {
 }
 
 /**
- * A drag across the timeline selects a timeframe; the store also zooms the chart
- * into it, so the next drag drills deeper instead of drawing over two months.
+ * A drag across the timeline zooms the chart's view only: it is not a filter,
+ * so the rows, the counts and the scroll range stay as they are. The timeframe
+ * chip in the top bar is the filter.
  */
-const applyTimelineRange = (range: { from: number, to: number }) => {
-  store.applyTimeframe(range)
-  void store.loadFacets(true)
+const zoomTimeline = (range: { from: number, to: number }) => {
+  store.zoomTo(range)
+}
+
+/** The wheel zooms the chart around the moment under the pointer. */
+const zoomTimelineAt = (step: { anchorMs: number, factor: number }) => {
+  store.zoomAt(step.anchorMs, step.factor)
 }
 
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
@@ -831,7 +836,7 @@ const changeDemoMode = (mode: "json" | "string") => {
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
       :window-count="store.facetRecords" :group-by="store.groupBy" :facet-names="Object.keys(store.facets)"
       :chart-height="store.chartHeight" @height="store.setChartHeight"
-      @range="applyTimelineRange" @zoomout="store.zoomOut" @resetzoom="store.resetZoom" @bar="jumpToWindow"
+      @zoom="zoomTimeline" @zoomstep="zoomTimelineAt" @resetzoom="store.resetZoom" @bar="jumpToWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" @group="store.setGroupBy" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">

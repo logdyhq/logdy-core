@@ -270,7 +270,120 @@ describe("zooming the timeline", () => {
     const histogramQueries = (source: DataSource) =>
         (source.fetchHistogram as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as RecordsQuery)
 
-    it("zooms the chart into a fresh selection", async () => {
+    it("zooms the view to a dragged range without filtering", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+        const readsBefore = calls.length
+
+        store.zoomTo({ from: 1700000000000, to: 1700001000000 })
+
+        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700001000000 })
+        // a zoom is a view change: no filter, no row read
+        expect(store.datepicker).toEqual({ from: 0, to: 0 })
+        expect(calls.length).toBe(readsBefore)
+
+        await vi.waitFor(() => {
+            const queries = histogramQueries(source)
+            const last = queries[queries.length - 1]
+
+            expect(last.fromTs).toBe(1700000000000)
+            expect(last.toTs).toBe(1700001000000)
+        })
+    })
+
+    it("treats the whole buffer as no zoom at all", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700000900000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000000000, to: 1700000900000 })
+
+        expect(store.viewRange).toBeNull()
+        expect(store.zoomedIn).toBe(false)
+    })
+
+    it("clamps a zoom to the buffer", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700000900000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // the range starts before the buffer: the window keeps its span and
+        // slides inside the data rather than shrinking
+        store.zoomTo({ from: 1699999990000, to: 1700000600000 })
+
+        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700000610000 })
+    })
+
+    it("zooms around the anchor on the wheel", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700001000000, to: 1700009000000 })
+
+        // the pointer sits at a quarter of the view: 1700003000000
+        store.zoomAt(1700003000000, 0.5)
+
+        const view = store.viewRange!
+        expect(view.to - view.from).toBeCloseTo(4000_000, -3)
+        // the anchor keeps its share of the view
+        expect((1700003000000 - view.from) / (view.to - view.from)).toBeCloseTo(0.25, 2)
+    })
+
+    it("starts the first wheel step from the whole buffer", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700000900000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomAt(1700000000000, 0.5)
+
+        expect(store.viewRange).not.toBeNull()
+        expect(store.viewRange!.from).toBe(1700000000000)
+        // 0.5x the 900s buffer
+        expect(store.viewRange!.to - store.viewRange!.from).toBeCloseTo(450_000, -2)
+    })
+
+    it("zooms all the way out to the whole buffer", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700000900000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000025000, to: 1700000075000 })
+        expect(store.viewRange).not.toBeNull()
+
+        store.zoomAt(1700000045000, 100)
+
+        expect(store.viewRange).toBeNull()
+        expect(store.zoomedIn).toBe(false)
+    })
+
+    it("keeps the anchor's time still while zooming a deep view", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000000000, to: 1700004000000 })
+        store.zoomAt(1700002000000, 0.25)
+
+        const view = store.viewRange!
+        // the pointer's moment stays the same share of the view it had before
+        expect((1700002000000 - view.from) / (view.to - view.from)).toBeCloseTo(0.5, 2)
+    })
+
+    it("centres the view on the timeframe the chip picks", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
@@ -278,18 +391,9 @@ describe("zooming the timeline", () => {
         store.applyTimeframe({ from: 1700000000, to: 1700001000 })
 
         expect(store.zoomedIn).toBe(true)
-        // the view is the selection plus half a span of context on each side
+        // the view is the timeframe plus half a span of context on each side
         expect(store.viewRange).toEqual({ from: 1699999500000, to: 1700001500000 })
-
-        // the read is asynchronous: the histogram follows it, padded by half a span
-        // on each side so the selection sits at 50% of the chart
-        await vi.waitFor(() => {
-            const queries = histogramQueries(source)
-            const last = queries[queries.length - 1]
-
-            expect(last.fromTs).toBe(1699999500000)
-            expect(last.toTs).toBe(1700001500000)
-        })
+        expect(store.datepicker).toEqual({ from: 1700000000, to: 1700001000 })
     })
 
     it("reads an open end as now, not as the second after the start", async () => {
@@ -306,7 +410,7 @@ describe("zooming the timeline", () => {
         expect(view.to).toBeGreaterThanOrEqual(now * 1000)
     })
 
-    it("re-centres the view when the window is moved", async () => {
+    it("re-centres the view when the timeframe moves", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
@@ -314,13 +418,13 @@ describe("zooming the timeline", () => {
         store.applyTimeframe({ from: 1700000000, to: 1700001000 })
         store.applyTimeframe({ from: 1700002000, to: 1700003000 })
 
-        // the window is 1000s wide, so the view is 2000s: 500s of context on each
-        // side of the new window
+        // the timeframe is 1000s wide, so the view is 2000s: 500s of context on
+        // each side of the new window
         expect(store.viewRange).toEqual({ from: 1700001500000, to: 1700003500000 })
         expect(store.datepicker).toEqual({ from: 1700002000, to: 1700003000 })
     })
 
-    it("keeps the selection at about half the view", async () => {
+    it("keeps the timeframe at about half the view", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
@@ -334,7 +438,7 @@ describe("zooming the timeline", () => {
         expect(selection / viewSpan).toBeCloseTo(0.5, 2)
     })
 
-    it("clamps the padded view to the buffer", async () => {
+    it("clamps the padding to the buffer", async () => {
         const { source } = fakeSource(async () => page(), {
             firstTs: 1700000000000,
             lastTs: 1700000900000,
@@ -342,53 +446,25 @@ describe("zooming the timeline", () => {
         store.setDataSource(source)
         await store.loadPage()
 
-        // select the very start: there is no context before the first record
+        // take the very start: there is no context before the first record
         store.applyTimeframe({ from: 1700000000, to: 1700000100 })
 
         expect(store.viewRange!.from).toBe(1700000000000)
     })
 
-    it("stretches the view so the previous one fills about 77% of it", async () => {
+    it("resets the zoom but keeps the timeframe filter", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
 
         store.applyTimeframe({ from: 1700000000, to: 1700001000 })
-        const before = { ...store.viewRange! }
+        store.resetZoom()
 
-        store.zoomOut()
-        const after = { ...store.viewRange! }
-
-        const grown = (after.to - after.from) / (before.to - before.from)
-        expect(grown).toBeCloseTo(1 / 0.775, 2)
-
-        // the previous view is now the middle 77.5% of the chart
-        const kept = (before.to - before.from) / (after.to - after.from)
-        expect(kept).toBeCloseTo(0.775, 2)
-
-        // and the window itself is untouched
+        expect(store.viewRange).toBeNull()
         expect(store.datepicker).toEqual({ from: 1700000000, to: 1700001000 })
     })
 
-    it("zooms all the way out when the buffer is smaller than the view", async () => {
-        const { source } = fakeSource(async () => page(), {
-            firstTs: 1700000000000,
-            lastTs: 1700000100000,
-        })
-        store.setDataSource(source)
-        await store.loadPage()
-
-        // the window covers half the buffer, so the padded view is the buffer
-        store.applyTimeframe({ from: 1700000025, to: 1700000075 })
-        expect(store.viewRange).toEqual({ from: 1700000000000, to: 1700000100000 })
-
-        store.zoomOut()
-
-        expect(store.zoomedIn).toBe(false)
-        expect(store.viewRange).toBeNull()
-    })
-
-    it("clearing the timeframe zooms all the way out and forgets the history", async () => {
+    it("clearing the timeframe zooms all the way out", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)
         await store.loadPage()
@@ -399,10 +475,6 @@ describe("zooming the timeline", () => {
 
         expect(store.viewRange).toBeNull()
         expect(store.datepicker).toEqual({ from: 0, to: 0 })
-
-        // zooming out with nothing selected is a no-op
-        store.zoomOut()
-        expect(store.viewRange).toBeNull()
     })
 })
 

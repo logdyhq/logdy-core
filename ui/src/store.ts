@@ -179,13 +179,10 @@ export const useMainStore = defineStore("main", () => {
     // Selecting a range zooms into it; zooming out keeps the selection and widens
     // the view, so the window can be moved again instead of filling the chart.
     const viewRange = ref<{ from: number, to: number } | null>(null)
-    const viewHistory = ref<({ from: number, to: number } | null)[]>([])
     // The whole buffer's time range, learned from an unzoomed histogram. The
     // padded zoom window is clamped to it, so zooming out stops at the data.
     const bufferRange = ref<{ from: number, to: number } | null>(null)
     // How many bars the chart asks for: 0 means "as many as fit the width".
-    /** On zoom out the previous view keeps this share of the new width. */
-    const ZOOM_OUT_RETAINED = 0.775
 
     const histogramBucketOverride = ref<number>(readBucketOverride())
     const histogramWidth = ref<number>(0)
@@ -290,7 +287,6 @@ export const useMainStore = defineStore("main", () => {
         loadCursor.value = null
 
         if (range.from <= 0 && range.to <= 0) {
-            viewHistory.value = []
             viewRange.value = null
             datepicker.value = { from: 0, to: 0 }
             void loadFacets(true)
@@ -332,11 +328,6 @@ export const useMainStore = defineStore("main", () => {
                 }
             }
 
-            viewHistory.value.push(viewRange.value)
-            if (viewHistory.value.length > 50) {
-                viewHistory.value.shift()
-            }
-
             viewRange.value = { from: Math.round(viewFrom), to: Math.round(viewTo) }
         }
 
@@ -348,34 +339,43 @@ export const useMainStore = defineStore("main", () => {
         void loadPage()
     }
 
-    /** Steps the chart back out one zoom level, keeping the timeframe. */
+    /** The chart's smallest zoom: a millisecond-wide view is useless. */
+    const ZOOM_MIN_SPAN_MS = 1000
+
+    let histogramTimer: ReturnType<typeof setTimeout> | undefined
+
+    /** The wheel fires dozens of times a second: coalesce the chart reads. */
+    const scheduleHistogram = () => {
+        if (histogramTimer !== undefined) {
+            return
+        }
+
+        histogramTimer = setTimeout(() => {
+            histogramTimer = undefined
+            void loadHistogram()
+        }, 60)
+    }
+
+    const setView = (view: { from: number, to: number } | null) => {
+        viewRange.value = view
+        scheduleHistogram()
+    }
+
     /**
-     * Widens the view one step, like stretching the window with both edges out.
-     *
-     * The stretch goes to the point where the previous view would fill 77.5% of
-     * the chart: a gentle, repeatable step out, rather than a jump back to
-     * whatever the history happens to hold.
+     * Zooms the chart to a range (ms). A zoom is a change of the *view*: the
+     * rows, the facets and the timeframe filter are not touched by it.
      */
-    const zoomOut = () => {
-        const view = viewRange.value
-        if (!view) {
-            return
-        }
-
-        const span = view.to - view.from
-        const centre = (view.from + view.to) / 2
-        const stretched = span / ZOOM_OUT_RETAINED
-
+    const zoomTo = (range: { from: number, to: number }) => {
         const bounds = bufferRange.value
-        if (bounds && (bounds.to - bounds.from) <= stretched) {
-            // the buffer is smaller than the stretched view: that is unzoomed
-            viewRange.value = null
-            void loadPage()
-            return
-        }
+        let from = Math.min(range.from, range.to)
+        let to = Math.max(range.from, range.to)
 
-        let from = centre - stretched / 2
-        let to = centre + stretched / 2
+        if (to - from < ZOOM_MIN_SPAN_MS) {
+            // a sliver drag still zooms in to the smallest useful view
+            const centre = (from + to) / 2
+            from = centre - ZOOM_MIN_SPAN_MS / 2
+            to = from + ZOOM_MIN_SPAN_MS
+        }
 
         if (bounds) {
             if (from < bounds.from) {
@@ -390,26 +390,78 @@ export const useMainStore = defineStore("main", () => {
             to = Math.min(to, bounds.to)
         }
 
-        viewRange.value = { from: Math.round(from), to: Math.round(to) }
+        if (to - from <= 0 || (bounds && to - from >= bounds.to - bounds.from)) {
+            // the whole buffer is not a zoom
+            if (viewRange.value !== null) {
+                setView(null)
+            }
+            return
+        }
 
-        void loadPage()
+        setView({ from: Math.round(from), to: Math.round(to) })
     }
 
     /**
-     * One click back to the whole buffer. A drag selection is a timeframe and
-     * a zoom at once, so restoring everything means clearing both — unlike
-     * zoomOut, which steps the window out one level and keeps the filter.
+     * Zooms around a moment (the wheel's pointer): the anchor keeps its place
+     * while the view stretches. `factor` < 1 zooms in, > 1 zooms out; the
+     * whole buffer is the outer limit.
      */
-    const resetZoom = () => {
-        if (viewRange.value === null && datepicker.value.to === 0 && datepicker.value.from === 0) {
+    const zoomAt = (anchorMs: number, factor: number) => {
+        const bounds = bufferRange.value
+        const view = viewRange.value ?? bounds
+
+        if (!view) {
             return
         }
-        clearTimeframe()
-        void loadPage()
+
+        const span = view.to - view.from
+        if (span <= 0) {
+            return
+        }
+
+        const boundsSpan = bounds ? bounds.to - bounds.from : span
+        const wanted = Math.min(boundsSpan, Math.max(ZOOM_MIN_SPAN_MS, span * factor))
+
+        if (wanted >= boundsSpan) {
+            if (viewRange.value !== null) {
+                setView(null)
+            }
+            return
+        }
+
+        const anchor = Math.min(view.to, Math.max(view.from, anchorMs))
+        const share = (anchor - view.from) / span
+        let from = anchor - share * wanted
+        let to = from + wanted
+
+        if (bounds) {
+            if (from < bounds.from) {
+                to += bounds.from - from
+                from = bounds.from
+            }
+            if (to > bounds.to) {
+                from -= to - bounds.to
+                to = bounds.to
+            }
+        }
+
+        setView({ from: Math.round(from), to: Math.round(to) })
+    }
+
+    /**
+     * Puts the chart back on the whole buffer. It only clears the zoom: the
+     * timeframe filter (the chip in the top bar) is a filter, not a view.
+     */
+    const resetZoom = () => {
+        if (viewRange.value === null) {
+            return
+        }
+
+        viewRange.value = null
+        void loadHistogram()
     }
 
     const clearTimeframe = () => {
-        viewHistory.value = []
         viewRange.value = null
         datepicker.value = { from: 0, to: 0 }
         loadCursor.value = null
@@ -997,6 +1049,11 @@ export const useMainStore = defineStore("main", () => {
             return
         }
 
+        if (histogramTimer !== undefined) {
+            clearTimeout(histogramTimer)
+            histogramTimer = undefined
+        }
+
         const seq = ++histogramSeq
         histogramLoading.value = true
         startScanPolling()
@@ -1486,7 +1543,8 @@ export const useMainStore = defineStore("main", () => {
         timeframeActive,
         clearTimeframe,
         applyTimeframe,
-        zoomOut,
+        zoomTo,
+        zoomAt,
         resetZoom,
         zoomedIn,
         viewRange,

@@ -12,16 +12,13 @@ import {
     bucketCountInRange,
     formatDuration,
     stackSegments,
-    dragUpdate,
     formatBucketRange,
     formatTimelineEdge,
-    hitTestSelection,
-    selectionToRange,
+    viewRangeOf,
     MIN_HISTOGRAM_BUCKETS,
     barHeights,
     bucketLabel,
     bucketsForWidth,
-    dragToRange,
     fractionToTs,
     tsToFraction,
 } from "./timeline"
@@ -48,27 +45,6 @@ describe("timeline maths", () => {
         expect(tsToFraction(last + 5000, first, last)).toBe(1)
         expect(fractionToTs(-1, first, last)).toBe(first)
         expect(fractionToTs(2, first, last)).toBe(last)
-    })
-
-    it("turns a drag into a whole-second range in order", () => {
-        const first = 1700000000000
-        const last = first + 100_000
-
-        const forward = dragToRange(0.2, 0.6, first, last)
-        const backward = dragToRange(0.6, 0.2, first, last)
-
-        expect(forward).toEqual(backward)
-        expect(forward.from).toBe(Math.floor((first + 20_000) / 1000))
-        expect(forward.to).toBe(Math.ceil((first + 60_000) / 1000))
-    })
-
-    it("never produces an empty range from a sloppy click", () => {
-        const first = 1700000000000
-        const last = first + 100_000
-
-        const range = dragToRange(0.5, 0.5, first, last)
-
-        expect(range.to).toBeGreaterThan(range.from)
     })
 
     it("scales bars to the tallest bucket with a one pixel floor", () => {
@@ -122,69 +98,29 @@ describe("bucket count", () => {
     })
 })
 
-describe("selection drag", () => {
-    const chartWidth = 1000
+describe("the zoom range a drag selects", () => {
+    const first = 1700000000000
+    const last = first + 100_000
 
-    it("tells edges, the middle and the outside apart", () => {
-        const selection = { from: 0.3, to: 0.6 }
-
-        expect(hitTestSelection(0.301, selection, chartWidth)).toBe("resize-left")
-        expect(hitTestSelection(0.599, selection, chartWidth)).toBe("resize-right")
-        expect(hitTestSelection(0.45, selection, chartWidth)).toBe("inside")
-        expect(hitTestSelection(0.1, selection, chartWidth)).toBe("outside")
-        expect(hitTestSelection(0.5, null, chartWidth)).toBe("outside")
-    })
-
-    it("moves the window without changing its width", () => {
-        const state = { mode: "move" as const, anchor: 0.45, initial: { from: 0.3, to: 0.6 } }
-
-        const moved = dragUpdate(state, 0.55)
-
-        expect(moved.from).toBeCloseTo(0.4)
-        expect(moved.to).toBeCloseTo(0.7)
-    })
-
-    it("stops the window at the edges", () => {
-        const left = dragUpdate({ mode: "move", anchor: 0.45, initial: { from: 0.1, to: 0.3 } }, 0)
-        const right = dragUpdate({ mode: "move", anchor: 0.45, initial: { from: 0.7, to: 0.9 } }, 1)
-
-        expect(left.from).toBe(0)
-        expect(right.to).toBe(1)
-        expect(right.from).toBeCloseTo(0.8)
-    })
-
-    it("resizes one edge and leaves the other alone", () => {
-        const left = dragUpdate({ mode: "resize-left", anchor: 0.3, initial: { from: 0.3, to: 0.6 } }, 0.2)
-        expect(left.from).toBeCloseTo(0.2)
-        expect(left.to).toBeCloseTo(0.6)
-
-        const right = dragUpdate({ mode: "resize-right", anchor: 0.6, initial: { from: 0.3, to: 0.6 } }, 0.8)
-        expect(right.from).toBeCloseTo(0.3)
-        expect(right.to).toBeCloseTo(0.8)
-    })
-
-    it("does not let an edge cross the other one", () => {
-        const crossed = dragUpdate({ mode: "resize-left", anchor: 0.3, initial: { from: 0.3, to: 0.4 } }, 0.9)
-
-        expect(crossed.from).toBeLessThan(crossed.to)
-        expect(crossed.to).toBeCloseTo(0.4)
-    })
-
-    it("creates a selection from both drag directions", () => {
-        const forward = dragUpdate({ mode: "create", anchor: 0.2, initial: { from: 0, to: 0 } }, 0.7)
-        const backward = dragUpdate({ mode: "create", anchor: 0.7, initial: { from: 0, to: 0 } }, 0.2)
+    it("is the view in milliseconds, in order either way", () => {
+        const forward = viewRangeOf({ from: 0.2, to: 0.6 }, first, last)
+        const backward = viewRangeOf({ from: 0.6, to: 0.2 }, first, last)
 
         expect(forward).toEqual(backward)
+        expect(forward.from).toBe(first + 20_000)
+        expect(forward.to).toBe(first + 60_000)
     })
 
-    it("turns the selection into a timeframe", () => {
-        const first = 1700000000000
-        const last = first + 100_000
+    it("never returns an empty range", () => {
+        const range = viewRangeOf({ from: 0.5, to: 0.5 }, first, last)
 
-        const range = selectionToRange({ from: 0.25, to: 0.75 }, first, last)
+        expect(range.to).toBeGreaterThan(range.from)
+    })
 
-        expect(range.from).toBe(Math.floor((first + 25_000) / 1000))
-        expect(range.to).toBe(Math.ceil((first + 75_000) / 1000))
+    it("keeps the end inside the charted range", () => {
+        const range = viewRangeOf({ from: 0.5, to: 1 }, first, last)
+
+        expect(range.to).toBeLessThanOrEqual(last)
     })
 })
 
