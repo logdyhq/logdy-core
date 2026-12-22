@@ -262,6 +262,28 @@ func handleV1Buffer(clients *ClientsStruct, uiPass string) func(http.ResponseWri
 	}
 }
 
+// handleV1BufferReset answers POST api/v1/buffer/reset: it detaches every
+// attached source and empties the buffer, so the next load starts from
+// scratch. The button is the UI's red "Reset buffer".
+func handleV1BufferReset(config *Config, clients *ClientsStruct) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !uiPasswordAllowed(r, w, config.UiPass) {
+			return
+		}
+		if r.Method != http.MethodPost {
+			jsonError(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		if config.Sources != nil {
+			config.Sources.DetachAll()
+		}
+		if clients != nil {
+			clients.Reset()
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"reset": true})
+	}
+}
+
 // handleV1ScanStatus reports the progress of every heavy read, including
 // source loading.
 func handleV1ScanStatus(clients *ClientsStruct, src SourcesLogs) func(http.ResponseWriter, *http.Request) {

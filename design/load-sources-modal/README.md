@@ -7,8 +7,10 @@
 > field rows on the columns step, and the footer summary with keep-following /
 > Next: columns → and ← Sources / Load N files →. The modal now fills the
 > viewport with 100px gutters (the mockup's 1060px width was the starting
-> point). The static mockups below are the design record; the shipped modal
-> follows B's layout with the app's own tokens. Real captures:
+> point). The columns step also carries the per-field facet toggle (the funnel
+> icon), and a loaded buffer shows the red "Reset buffer". The static mockups
+> below are the design record; the shipped modal follows B's layout with the
+> app's own tokens. Real captures:
 > `screenshots/implemented-step1.png` (sources + live preview) and
 > `screenshots/implemented-step2.png` (columns + preview).
 >

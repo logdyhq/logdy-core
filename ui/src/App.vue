@@ -127,15 +127,19 @@ const addFieldColumn = (path: string, kind?: string) => {
 }
 
 /** The wizard's output: one declaration per picked field/mapping entry. */
-const addColumnsFromWizard = (specs: Array<{ name: string, from: string, type: string }>) => {
+const addColumnsFromWizard = (specs: Array<{ name: string, from: string, type: string, faceted?: boolean }>) => {
   for (const spec of specs) {
-    columnEdited(columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name))
+    const col = columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name)
+    if (spec.faceted) {
+      col.faceted = true
+    }
+    columnEdited(col)
   }
 }
 
 /** A load starts with a clean layout: the wizard's pick replaces every column
  *  (and carries the per-line parser for plain-text sources). */
-const replaceColumnsFromWizard = (payload: { specs: Array<{ name: string, from: string, type: string }>, parser?: string }) => {
+const replaceColumnsFromWizard = (payload: { specs: Array<{ name: string, from: string, type: string, faceted?: boolean }>, parser?: string }) => {
   for (const col of [...store.layout.columns]) {
     store.layout.removeColumn(col.id)
   }
@@ -151,9 +155,14 @@ const replaceColumnsFromWizard = (payload: { specs: Array<{ name: string, from: 
 }`,
   } as Column)
   for (const spec of payload.specs) {
-    store.layout.add(columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name))
+    const col = columnFromField(spec.from, (spec.type || "string") as ColumnType, spec.name)
+    if (spec.faceted) {
+      col.faceted = true
+    }
+    store.layout.add(col)
   }
   persistLayout()
+  void render()
 }
 
 const columnEdited = (col: Column) => {
@@ -653,7 +662,7 @@ const changeDemoMode = (mode: "json" | "string") => {
     <ExportLogs v-if="store.modalShow == 'export-logs'" :rows="store.rows" :visible-rows="store.displayRows"
       :layout="(store.layout as Layout)" />
     <DockerPicker v-if="store.modalShow == 'docker'" />
-    <SourcesPicker v-if="store.modalShow == 'sources'" />
+    <SourcesPicker v-if="store.modalShow == 'sources'" @replace-columns="replaceColumnsFromWizard" />
     <FeedbackModal v-if="store.modalShow == 'feedback'" />
   </Modal>
   <ContextMenu v-if="useContextMenuStore().display" />

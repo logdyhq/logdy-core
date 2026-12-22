@@ -12,6 +12,8 @@ When a limit is hit the oldest records are evicted (`dropped_total` in
 changes the limits at runtime (0 keeps the current value; lowering trims
 immediately). The UI's Sources panel and the stats line show
 `now of limit` and the dropped count.
+`POST /api/v1/buffer/reset` empties the buffer and detaches every source —
+the Sources panel's red "Reset buffer".
 
 ### Per-source share
 

@@ -50,9 +50,10 @@ const cachedStatEvery = 200 * time.Millisecond
 func NewLoader(explicitPath string) *Loader {
 	path := explicitPath
 	if path == "" {
-		if utils.FileExists(DEFAULT_CONFIG_FILE) {
-			path = DEFAULT_CONFIG_FILE
-		}
+		// the UI's save writes logdy.config.json next to the process: point
+		// at it even before it exists, so a fresh instance picks up the first
+		// saved layout (the missing file falls back to the built-in one)
+		path = DEFAULT_CONFIG_FILE
 	}
 
 	return &Loader{path: path}

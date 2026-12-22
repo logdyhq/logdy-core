@@ -56,8 +56,10 @@ func TestLoaderWithoutTheLocalFile(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chdir(previous) })
 
 	loader := NewLoader("")
-	assert.Empty(t, loader.Path())
-	assert.Nil(t, loader.Current())
+	// the default path is watched even before the file exists: the UI's first
+	// save creates it and must not need a restart
+	assert.Equal(t, DEFAULT_CONFIG_FILE, loader.Path())
+	assert.Nil(t, loader.Current(), "no file yet: no layout, the built-in fallback stands in")
 }
 
 func TestLoaderDropsTheSetWhenTheFileDisappears(t *testing.T) {

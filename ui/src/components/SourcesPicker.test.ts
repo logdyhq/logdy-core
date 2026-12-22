@@ -20,6 +20,7 @@ const { mainStore, api } = vi.hoisted(() => ({
             sourcesAttach: vi.fn(),
             sourcesDetach: vi.fn(),
             bufferLimits: vi.fn(),
+            bufferReset: vi.fn(),
             configSave: vi.fn(async () => ({ status: 200, json: {} })),
         },
     },
@@ -129,6 +130,7 @@ describe("SourcesPicker", () => {
         api.client.sourcesList.mockReset()
         api.client.sourcesAttach.mockReset()
         api.client.sourcesDetach.mockReset()
+        api.client.bufferReset.mockReset()
 
         // every sampled file yields a record with a timestamp by default, so
         // the wizard's mandatory timestamp gate passes unless a test says no
@@ -462,26 +464,6 @@ describe("SourcesPicker", () => {
         expect(wrapper.text()).toContain("resolved no log paths")
     })
 
-    it("attaches every readable source whole with one action", async () => {
-        api.client.sourcesAttach.mockResolvedValue(attachResponse([
-            { source: "nginx", attached: attachment() },
-            { source: "pm2", attached: attachment({ source: "pm2" }) },
-        ]))
-
-        const wrapper = mountPicker()
-        await flushPromises()
-
-        await buttonByText(wrapper, "Attach all readable").trigger("click")
-        await flushPromises()
-        await wrapper.find(".ls-load").trigger("click")
-        await flushPromises()
-
-        // no items map: everything loads whole, and "nothing to load" sources
-        // stay out of the request
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret",
-            ["nginx", "pm2", "journald", "otlp"], undefined, false, true)
-    })
-
     it("does nothing when the attach request fails wholesale", async () => {
         api.client.sourcesAttach.mockResolvedValue({
             status: 403,
@@ -518,6 +500,26 @@ describe("SourcesPicker", () => {
         expect(api.client.sourcesDetach).toHaveBeenCalledWith("secret", "nginx")
         expect(wrapper.text()).toContain("Stopped reading nginx")
         expect(wrapper.text()).toContain("removed from the buffer")
+    })
+
+    it("resets the buffer and detaches the sources from the loaded banner", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
+        api.client.bufferReset.mockResolvedValue({
+            status: 200,
+            headers: new Headers(),
+            json: { reset: true },
+        })
+
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await buttonByText(wrapper, "Reset buffer").trigger("click")
+        await flushPromises()
+
+        expect(api.client.bufferReset).toHaveBeenCalledWith("secret")
+        expect(wrapper.text()).toContain("Buffer reset")
+        expect(wrapper.text()).not.toContain("Stop following new lines")
+        expect(wrapper.text()).not.toContain("Edit columns")
     })
 
     it("shows why a detach did not work", async () => {
@@ -856,6 +858,28 @@ describe("the columns wizard", () => {
         expect(byName["message"].type).toBe("bool")
     })
 
+    it("marks a field as a facet and carries the flag into the layout", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        const messageRow = wrapper.findAll(".wizard-field")
+            .find(r => r.find(".wizard-path").text() === "message")!
+        await messageRow.find(".wizard-facet").trigger("click")
+        await flushPromises()
+        expect(messageRow.find(".wizard-facet").classes()).toContain("on")
+
+        await wrapper.find(".ls-load").trigger("click")
+        await flushPromises()
+
+        const emitted = (wrapper.emitted()["replace-columns"] as any[])[0][0]
+        const byName = Object.fromEntries(emitted.specs.map((s: any) => [s.name, s]))
+        expect(byName["message"].faceted).toBe(true)
+        expect(byName["ts"].faceted).toBe(false)
+    })
+
     it("filters the field list by name", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
         api.client.sourcesSample.mockResolvedValue(sampleResponse())
@@ -934,7 +958,7 @@ describe("editing the current load's columns", () => {
         mainStore.layout = {
             columns: [
                 { from: "ts", type: "timestamp" },
-                { from: "message", type: "string" },
+                { from: "message", type: "string", faceted: true },
             ],
         }
         api.client.sourcesList.mockResolvedValue(listResponse([detection()], [attachment()]))
@@ -956,7 +980,7 @@ describe("editing the current load's columns", () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        await buttonByText(wrapper, "Edit columns").trigger("click")
+        await wrapper.findAll(".ls-tab").find(b => b.text().includes("Columns"))!.trigger("click")
         await flushPromises()
 
         // the loaded file is the sample scope
@@ -968,6 +992,9 @@ describe("editing the current load's columns", () => {
         const picked = wrapper.findAll(".wizard-field input[type=checkbox]")
             .filter(c => (c.element as HTMLInputElement).checked)
         expect(picked).toHaveLength(2)
+        const messageRow = wrapper.findAll(".wizard-field")
+            .find(r => r.find(".wizard-path").text() === "message")!
+        expect(messageRow.find(".wizard-facet").classes()).toContain("on")
         expect(wrapper.find(".ls-load").text()).toContain("Apply columns & reload")
 
         await wrapper.find(".ls-load").trigger("click")

@@ -4,16 +4,19 @@ import { extractCell, type ColumnType } from '../rows'
 import type { Column } from '../types'
 
 const emit = defineEmits<{
-    (e: 'add-columns', specs: Array<{ name: string, from: string, type: string }>): void
     /** The load wizard's output: the whole layout is replaced by this pick,
      *  with the optional per-line parser for plain-text sources. */
-    (e: 'replace-columns', payload: { specs: Array<{ name: string, from: string, type: string }>, parser?: string }): void
+    (e: 'replace-columns', payload: {
+        specs: Array<{ name: string, from: string, type: string, faceted?: boolean }>,
+        parser?: string,
+    }): void
 }>()
 import { client } from "../api"
 import { useMainStore } from '../store'
 import { SourceAttachment, SourceDetection, SourceItem } from '../types'
 import Info from "./icon/Info.vue"
 import Clock from "./icon/Clock.vue"
+import Filter from "./icon/Filter.vue"
 
 const store = useMainStore()
 
@@ -285,9 +288,13 @@ const isPrevious = (path: string): boolean => previousPaths.value.has(path)
  *  previous layout, then the mandatory timestamp field. */
 const selectDefaults = () => {
     const previous = new Map<string, string>()
-    for (const col of ((store.layout?.columns ?? []) as Array<{ from?: string, type?: string }>)) {
+    const previousFacets = new Set<string>()
+    for (const col of ((store.layout?.columns ?? []) as Array<{ from?: string, type?: string, faceted?: boolean }>)) {
         if (col.from) {
             previous.set(col.from, col.type || "string")
+            if (col.faceted) {
+                previousFacets.add(col.from)
+            }
         }
     }
 
@@ -296,6 +303,9 @@ const selectDefaults = () => {
         if (previous.has(field.path)) {
             wizardSelected.value[field.path] = true
             wizardTypes.value[field.path] = previous.get(field.path)!
+            if (previousFacets.has(field.path)) {
+                wizardFaceted.value[field.path] = true
+            }
         }
     }
 
@@ -356,6 +366,7 @@ const openWizard = async () => {
     wizardSamples.value = []
     wizardSelected.value = {}
     wizardTypes.value = {}
+    wizardFaceted.value = {}
     wizardMode.value = "fields"
     wizardFilter.value = ""
     parserCode.value = ""
@@ -579,6 +590,21 @@ const loadLabel = computed(() => {
     return `Load ${load.fileCount} file${load.fileCount === 1 ? "" : "s"}`
 })
 
+/** Whether a field also becomes a facet (the sidebar then counts its values). */
+const wizardFaceted = ref<Record<string, boolean>>({})
+
+const toggleFacet = (path: string) => {
+    const next = { ...wizardFaceted.value }
+    if (next[path]) {
+        delete next[path]
+    } else {
+        next[path] = true
+        // a facet is a property of a column: ticking it also picks the column
+        wizardSelected.value = { ...wizardSelected.value, [path]: true }
+    }
+    wizardFaceted.value = next
+}
+
 const wizardSpecs = computed(() => {
     if (wizardMode.value === "mapping") {
         return wizardMappingState.value.specs
@@ -589,6 +615,7 @@ const wizardSpecs = computed(() => {
             name: f.path,
             from: f.path,
             type: wizardTypes.value[f.path] || wizardType(f.kind),
+            faceted: !!wizardFaceted.value[f.path],
         }))
 })
 
@@ -957,7 +984,7 @@ const loadedSummary = computed(() => {
     return { files, bytes, sources, records: store.bufferStats?.records ?? 0 }
 })
 
-const stopping = ref(false)
+const resettingBuffer = ref(false)
 
 /** Reopens the columns step for the current load: the loaded files are the
  *  sample scope and the current layout is the proposal. */
@@ -996,16 +1023,22 @@ const editColumns = async () => {
     await openWizard()
 }
 
-/** Stops following new lines: every attached source detaches; the buffer
- *  keeps what it holds until the next load replaces it. */
-const stopAll = async () => {
-    stopping.value = true
-    for (const attachment of attachments.value) {
-        await client.sourcesDetach(store.getPassword(), attachment.source)
+/** Empties the buffer and detaches every source, so the next load starts
+ *  from scratch. */
+const resetBuffer = async () => {
+    resettingBuffer.value = true
+    error.value = ""
+    notice.value = ""
+    const res = await client.bufferReset(store.getPassword())
+    resettingBuffer.value = false
+    if (res.status !== 200) {
+        error.value = readError(res, "Could not reset the buffer")
+        return
     }
-    stopping.value = false
+    selectedItems.value = {}
+    selectedWhole.value = []
     await refresh()
-    notice.value = "Stopped following new lines. The records stay in the buffer until the next load."
+    notice.value = "Buffer reset. The sources are detached and the records are gone."
 }
 
 const readingLabel = (source: string): string => {
@@ -1208,8 +1241,6 @@ const attachSelected = () => {
     startLoad(sources, Object.keys(items).length > 0 ? items : undefined)
 }
 
-const attachAllReadable = () => startLoad(readable.value.map(d => d.source))
-
 /** The columns step needs something to configure: a fresh pick, a pending
  *  load, or the current load (whose columns can be edited after the fact). */
 const columnsTabDisabled = computed(() =>
@@ -1264,9 +1295,8 @@ onMounted(() => {
                 </span>
             </div>
             <span class="loaded-summary-actions">
-                <button class="btn-sm" @click="editColumns">Edit columns</button>
-                <button class="btn-sm" @click="stopAll" :disabled="stopping">
-                    {{ stopping ? "Stopping…" : "Stop following new lines" }}
+                <button class="btn-sm btn-danger" @click="resetBuffer" :disabled="resettingBuffer">
+                    {{ resettingBuffer ? "Resetting…" : "Reset buffer" }}
                 </button>
             </span>
         </div>
@@ -1444,6 +1474,13 @@ onMounted(() => {
                                 <input type="checkbox" :checked="!!wizardSelected[field.path]" />
                                 <span class="wizard-path" :title="wizardFieldTitle(field)">{{ field.path }}</span>
                                 <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
+                                <button type="button" class="wizard-facet" :class="{ on: !!wizardFaceted[field.path] }"
+                                    :aria-pressed="!!wizardFaceted[field.path]"
+                                    :title="wizardFaceted[field.path] ? 'Faceted column — click to stop' : 'Use this column as a facet'"
+                                    v-tooltip="wizardFaceted[field.path] ? 'Faceted column — the sidebar counts its values' : 'Use this column as a facet'"
+                                    @click.stop="toggleFacet(field.path)">
+                                    <Filter width="12" height="12" />
+                                </button>
                                 <select v-if="wizardMode === 'fields'" class="input wizard-type"
                                     :value="wizardTypes[field.path] || wizardType(field.kind)"
                                     @click.stop @change="wizardTypes[field.path] = ($event.target as HTMLSelectElement).value">
@@ -1569,8 +1606,6 @@ onMounted(() => {
                     v-tooltip="'Check to keep following new lines — unchecked loads the files once and stops (a snapshot)'">
                     <input type="checkbox" v-model="followNew" /> keep following
                 </label>
-                <button v-if="!wizardOpen" @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
-                    v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
                 <button v-if="!wizardOpen" class="ls-load" @click="attachSelected"
                     :disabled="selectionCount === 0 || attaching">
                     {{ attaching ? "Starting…" : "Next: columns →" }}
@@ -2166,6 +2201,30 @@ onMounted(() => {
     .wizard-sample {
         margin-left: 0;
         max-width: 130px;
+    }
+
+    .wizard-facet {
+        flex: 0 0 auto;
+        display: inline-grid;
+        place-items: center;
+        width: 24px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-muted, #bbb);
+
+        &:hover {
+            color: var(--font);
+            background: color-mix(in srgb, var(--hl-bg3, #999) 20%, transparent);
+        }
+
+        &.on {
+            color: var(--info, #4c9aff);
+            border-color: color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
+            background: color-mix(in srgb, var(--info, #4c9aff) 14%, transparent);
+        }
     }
 
     .ls-preview {

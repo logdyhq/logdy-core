@@ -534,6 +534,9 @@ export const useMainStore = defineStore("main", () => {
 
         if (status === 'following') {
             await loadPage('replace')
+            // a load also brings a new layout: ask for the facet counts again
+            // so the columns marked faceted show up in the sidebar
+            void loadFacets(true)
         }
     }
 

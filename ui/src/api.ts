@@ -145,6 +145,11 @@ class httpClient {
         return this.sendPost(`v1/buffer?password=${encodeURIComponent(password)}`, { records, bytes })
     }
 
+    // Empties the buffer and detaches every source — the red "Reset buffer".
+    async bufferReset(password: string) {
+        return this.sendPost(`v1/buffer/reset?password=${encodeURIComponent(password)}`, {})
+    }
+
 }
 
 

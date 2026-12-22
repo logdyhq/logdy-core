@@ -105,6 +105,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients, columnsLoader)))
 		register(config.HttpPathPrefix+"api/v1/scan-status", readApiMiddleware(config, handleV1ScanStatus(clients, config.Sources)))
 		register(config.HttpPathPrefix+"api/v1/buffer", handleV1Buffer(clients, config.UiPass))
+		register(config.HttpPathPrefix+"api/v1/buffer/reset", handleV1BufferReset(config, clients))
 		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients, columnsLoader)))
 		register(config.HttpPathPrefix+READ_API_FACETS, readApiMiddleware(config, handleV1Facets(config, clients)))
 		register(config.HttpPathPrefix+READ_API_SIGNATURES, readApiMiddleware(config, handleV1Signatures(config, clients)))
