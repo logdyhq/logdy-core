@@ -254,11 +254,11 @@ export const useMainStore = defineStore("main", () => {
             const seconds = to.diff(from, 'second')
             return seconds < 120
                 ? `${from.format('HH:mm:ss')} – ${to.format('HH:mm:ss')}`
-                : `${from.format('MMM DD, HH:mmA')} – ${to.format('HH:mmA')}`
+                : `${from.format('MMM DD, HH:mm')} – ${to.format('HH:mm')}`
         }
 
-        const start = from ? from.format('MMM DD, HH:mmA') : 'beginning'
-        const until = to ? to.format('MMM DD, HH:mmA') : 'now'
+        const start = from ? from.format('MMM DD, HH:mm') : 'beginning'
+        const until = to ? to.format('MMM DD, HH:mm') : 'now'
 
         return `${start} – ${until}`
     })

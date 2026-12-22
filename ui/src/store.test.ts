@@ -708,6 +708,17 @@ describe("time-bounded reads", () => {
         }
     })
 
+    it("names the window in 24-hour times, and 'beginning' when only the end is set", () => {
+        const at = (hour: number, minute: number) =>
+            Math.floor(new Date(2026, 11, 22, hour, minute, 0).getTime() / 1000)
+
+        store.datepicker = { from: at(14, 19), to: at(16, 30) }
+        expect(store.datepickerLabel).toBe("Dec 22, 14:19 – 16:30")
+
+        store.datepicker = { from: 0, to: at(16, 30) }
+        expect(store.datepickerLabel).toBe("beginning – Dec 22, 16:30")
+    })
+
     it("tightens the upper bound to the cursor when a bar was clicked", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)

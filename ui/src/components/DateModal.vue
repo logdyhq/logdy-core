@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import moment, { DurationInputArg2 } from 'moment';
-import { onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useMainStore } from '../store';
 
 const emit = defineEmits<{
@@ -30,7 +30,19 @@ const changePeriod = (period?: Period) => {
 const from = ref<string | undefined>()
 const to = ref<string | undefined>()
 
+// both fields filled the wrong way round: say so instead of applying an empty
+// window with the two stamps swapped
+const invalidRange = computed(() =>
+    !!(from.value && to.value && moment(from.value).valueOf() > moment(to.value).valueOf()))
+
+const onKey = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+        emit("close")
+    }
+}
+
 onMounted(() => {
+    document.addEventListener("keydown", onKey)
     const store = useMainStore()
 
     if (store.datepicker.from) {
@@ -39,6 +51,10 @@ onMounted(() => {
     if (store.datepicker.to) {
         to.value = moment(store.datepicker.to * 1000).format().slice(0, 19)
     }
+})
+
+onBeforeUnmount(() => {
+    document.removeEventListener("keydown", onKey)
 })
 
 const setToNow = (r: "from" | "to") => {
@@ -53,8 +69,14 @@ const setToNow = (r: "from" | "to") => {
 }
 
 const submitDates = (close?: boolean) => {
+    if (invalidRange.value) {
+        return
+    }
+    // an empty field is an open end: moment(undefined) would turn an empty
+    // "pick from" into *now*, collapsing the window (or inverting it) whenever
+    // only the end is picked
     emit("change", {
-        from: moment(from.value).unix(),
+        from: from.value ? moment(from.value).unix() : 0,
         to: to.value ? moment(to.value).unix() : 0
     })
     if (close) {
@@ -86,9 +108,10 @@ const submitDates = (close?: boolean) => {
                 <button class="btn-sm" @click="setToNow('to')">Now</button>
             </div>
             <hr />
+            <div class="picker-error" v-if="invalidRange">Pick from is after Pick to</div>
             <div class="submit-row">
-                <button class="btn-sm" @click="submitDates()">Submit</button>
-                <button class="btn-sm" @click="submitDates(true)">Submit and close</button>
+                <button class="btn-sm" :disabled="invalidRange" @click="submitDates()">Submit</button>
+                <button class="btn-sm" :disabled="invalidRange" @click="submitDates(true)">Submit and close</button>
                 <button class="btn-sm" @click="changePeriod()">Clear</button>
             </div>
         </div>
@@ -133,6 +156,11 @@ const submitDates = (close?: boolean) => {
         color: var(--text-muted);
         font-size: 12px;
         font-weight: 500;
+    }
+
+    .picker-error {
+        color: var(--danger);
+        font-size: 12px;
     }
 
     .picker-row {

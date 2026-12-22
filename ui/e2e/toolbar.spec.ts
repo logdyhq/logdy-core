@@ -34,6 +34,26 @@ test.describe("toolbar", () => {
         await expect.poll(() => rowCount(page)).toBeGreaterThan(0)
     })
 
+    test("picking only the end of the window leaves the start open", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 0)
+
+        await page.locator(".timeframe-chip").click()
+        await page.locator(".date-input").nth(1).fill("2099-01-01T00:00")
+
+        const request = page.waitForRequest(url =>
+            url.url().includes("/api/v1/records") && url.url().includes("to="),
+        )
+        await page.getByRole("button", { name: "Submit and close" }).click()
+        const sent = new URL((await request).url())
+
+        // an empty Pick from is an open start, not "now"
+        expect(sent.searchParams.get("from")).toBeNull()
+        expect(sent.searchParams.get("to")).toBeTruthy()
+        await expect(page.locator(".timeframe-chip")).toContainText("beginning")
+        await expect.poll(() => rowCount(page)).toBe(100)
+    })
+
     test("clearing the timeframe asks for the whole buffer again", async ({ page }) => {
         await page.goto("/")
         await waitForRows(page, 0)
