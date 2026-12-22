@@ -1,11 +1,10 @@
 <script setup lang="ts">
 import { StyleValue, computed, nextTick, onMounted, ref, watch } from 'vue';
-import { Column, Settings } from "./types"
+import { Column } from "./types"
 import { Layout } from "./config"
 import { columnFromField, type ColumnType } from "./rows"
 import { storageLayout } from "./storage"
 import Drawer from "./components/Drawer.vue"
-import SettingsDrawer from "./components/SettingsDrawer.vue"
 import FacetComponent from "./components/Facet.vue"
 import Modal from "./components/Modal.vue"
 import AuthPrompt from "./components/AuthPrompt.vue"
@@ -169,13 +168,6 @@ const columnEdited = (col: Column) => {
 
 const layoutLoaded = (lt: Layout) => {
   store.layout = lt
-  persistLayout()
-  void render()
-}
-
-const settingsUpdate = (settings: Settings) => {
-  store.layout.settings = settings
-  store.layout.processMiddlewareHandlers()
   persistLayout()
   void render()
 }
@@ -667,8 +659,6 @@ const changeDemoMode = (mode: "json" | "string") => {
   <ContextMenu v-if="useContextMenuStore().display" />
   <Confirm />
 
-  <SettingsDrawer v-if="store.settingsDrawer" @close="store.settingsDrawer = false" :layout="(store.layout as Layout)"
-    @settings-update="settingsUpdate" />
   <UpdateBar v-if="useNotificationBarStore().display" />
   <DemoBar v-if="store.demoMode && !store.embedMode" @start="store.demoStatus = 'started'"
     @stop="store.demoStatus = 'stopped'" @mode="changeDemoMode" @add="addDemoData(100)" />

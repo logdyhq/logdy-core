@@ -154,7 +154,7 @@ func handleV1Meta(config *Config, clients *ClientsStruct, cols *columns.Loader) 
 		// actually in force.
 		recordsLimit := config.MaxMessageCount
 		if recordsLimit == 0 {
-			recordsLimit = 100_000
+			recordsLimit = 1_000_000
 		}
 		bytesLimit := config.BufferBytes
 		if bytesLimit == 0 {

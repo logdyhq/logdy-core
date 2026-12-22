@@ -129,6 +129,6 @@ func TestMetaWithDefaultLimits(t *testing.T) {
 	recorder, body := f.meta(t)
 	require.Equal(t, http.StatusOK, recorder.Code)
 
-	assert.Equal(t, int64(100_000), body.RecordsLimit)
+	assert.Equal(t, int64(1_000_000), body.RecordsLimit)
 	assert.Equal(t, int64(DEFAULT_BUFFER_BYTES), body.BytesLimit)
 }

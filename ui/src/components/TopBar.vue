@@ -6,7 +6,6 @@ import Pause from './icon/Pause.vue'
 import PlayNext from './icon/PlayNext.vue'
 import DateModal from '../components/DateModal.vue';
 import { onMounted, ref } from 'vue';
-import Cog from './icon/Cog.vue';
 import Docker from './icon/Docker.vue';
 import Sources from './icon/Sources.vue';
 import { client } from '../api';
@@ -69,9 +68,6 @@ const clearTimeframe = () => {
         <button v-if="sourcesAvailable !== false" @click="store.modalShow = 'sources'" class="ctrl-btn"
             v-tooltip="'Pick the log sources to read (docker, journald, pm2, nginx, …)'">
             <Sources width="17" height="17" />
-        </button>
-        <button @click="store.settingsDrawer = true" class="ctrl-btn" v-tooltip="'Preferences'">
-            <Cog width="17" height="17" />
         </button>
     </div>
     <DateModal v-if="datepickerVisible" @close="datepickerVisible = false" @change="updateDates" />

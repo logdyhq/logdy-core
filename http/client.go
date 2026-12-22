@@ -464,7 +464,7 @@ func NewClientsWithLimits(msgs <-chan Message, maxCount int64, maxBytes int64, s
 		maxSourceLines = 0
 	}
 	if maxCount == 0 {
-		maxCount = 100_000
+		maxCount = 1_000_000
 	}
 
 	arena := rowArenaFor(maxCount)

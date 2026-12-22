@@ -27,8 +27,7 @@ export const initKeyEventListeners = () => {
         return
       }
     }
-    if (!store.settingsDrawer
-      && !store.modalShow
+    if (!store.modalShow
       && event.code === 'Space') {
       event.preventDefault()
       if (store.receiveStatus === 'paused') {

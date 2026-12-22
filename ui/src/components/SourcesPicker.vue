@@ -424,12 +424,15 @@ const refreshPreview = async () => {
     previewSamples.value = samples
 }
 
-watch([selectedItems, selectedWhole], () => {
+// the poll rewrites the selection on every tick even when nothing changed, so
+// key the preview on its contents: re-fetch only when the pick really moved
+const selectionKey = computed(() => JSON.stringify([selectedItems.value, selectedWhole.value]))
+watch(selectionKey, () => {
     if (previewTimer !== undefined) {
         clearTimeout(previewTimer)
     }
     previewTimer = setTimeout(() => void refreshPreview(), 250)
-}, { deep: true })
+})
 
 /** The fields the sources preview shows: the first few detected paths,
  *  suggestions first. */
@@ -653,13 +656,14 @@ const loadProgress = computed(() => {
     }
 })
 
-// "Load" can mean two things: read the files and keep following them, or
-// read them once and stop (a snapshot).
-const followNew = ref(true)
+// "Load" can mean two things: read the files once and stop (a snapshot, the
+// default — a one-off look at what is on disk), or keep following new lines.
+const followNew = ref(false)
 
 // The buffer budget is a runtime setting: what the process may hold in
 // memory decides how much of a big file stays loaded.
-const bufferChoice = ref<string>("100000")
+// one million records is the default budget; the select mirrors that
+const bufferChoice = ref<string>("1000000")
 const bufferCustom = ref<string>("")
 const applyingBuffer = ref(false)
 const bufferNote = ref("")
@@ -1206,6 +1210,26 @@ const attachSelected = () => {
 
 const attachAllReadable = () => startLoad(readable.value.map(d => d.source))
 
+/** The columns step needs something to configure: a fresh pick, a pending
+ *  load, or the current load (whose columns can be edited after the fact). */
+const columnsTabDisabled = computed(() =>
+    wizardOpen.value ||
+    (selectionCount.value === 0 && readingCount.value === 0 && !pendingLoad.value))
+
+const openColumns = () => {
+    if (selectionCount.value > 0) {
+        attachSelected()
+        return
+    }
+    if (readingCount.value > 0) {
+        void editColumns()
+        return
+    }
+    if (pendingLoad.value) {
+        void openWizard()
+    }
+}
+
 const detach = async (source: string) => {
     error.value = ""
     notice.value = ""
@@ -1255,7 +1279,7 @@ onMounted(() => {
                         <span class="n">1</span> Sources
                     </button>
                     <button class="ls-tab" :class="{ on: wizardOpen }"
-                        :disabled="wizardOpen || (selectionCount === 0 && !pendingLoad)" @click="attachSelected">
+                        :disabled="columnsTabDisabled" @click="openColumns">
                         <span class="n">2</span> Columns
                     </button>
                 </div>
@@ -1454,7 +1478,6 @@ onMounted(() => {
                         {{ wizardSpecs.length }} selected {{ wizardSpecs.length === 1 ? "column" : "columns" }}<template
                             v-if="pendingSourcesLabel"> · {{ pendingSourcesLabel }}</template>
                     </span>
-                    <span class="hint" v-else-if="previewLoading">sampling…</span>
                     <span class="hint" v-else>{{ previewLabel }}</span>
                 </div>
 
@@ -1472,11 +1495,10 @@ onMounted(() => {
                                 </tr>
                             </tbody>
                         </table>
-                        <div class="ls-empty" v-else-if="previewLoading">Sampling the picked files…</div>
                         <div class="ls-empty" v-else-if="selectionCount === 0">
                             Pick a source on the left to see its lines.
                         </div>
-                        <div class="ls-empty" v-else>
+                        <div class="ls-empty" v-else-if="!previewLoading">
                             No JSON fields in these files — continue to columns to map them or add a parser.
                         </div>
                     </template>
@@ -1544,7 +1566,7 @@ onMounted(() => {
             <div class="foot-actions">
                 <label class="follow-toggle"
                     v-if="!wizardOpen"
-                    v-tooltip="'Uncheck to load the files once and stop — a snapshot without following new lines'">
+                    v-tooltip="'Check to keep following new lines — unchecked loads the files once and stops (a snapshot)'">
                     <input type="checkbox" v-model="followNew" /> keep following
                 </label>
                 <button v-if="!wizardOpen" @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
@@ -1573,6 +1595,16 @@ onMounted(() => {
 .sources-picker {
     font-size: 13px;
     color: var(--font);
+    // the modal has a fixed size now: the pane layout fills it, only the lists
+    // scroll
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+
+    .loaded-summary {
+        flex: 0 0 auto;
+    }
 
     h3 {
         margin: 0 0 8px;
@@ -1802,6 +1834,7 @@ onMounted(() => {
         gap: 16px;
         margin-bottom: 14px;
         padding-right: 44px;
+        flex: 0 0 auto;
     }
 
     .ls-title {
@@ -1869,7 +1902,8 @@ onMounted(() => {
         display: flex;
         align-items: stretch;
         gap: 20px;
-        height: 452px;
+        flex: 1;
+        min-height: 0;
     }
 
     .ls-left {
@@ -2137,7 +2171,6 @@ onMounted(() => {
     .ls-preview {
         flex: 1;
         min-height: 240px;
-        max-height: 330px;
         border: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 55%, transparent);
         border-radius: 10px;
         background: var(--bg, #fafafa);
@@ -2201,6 +2234,7 @@ onMounted(() => {
         align-items: center;
         justify-content: space-between;
         gap: 16px;
+        flex: 0 0 auto;
         border-top: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 45%, transparent);
         margin-top: 4px;
         padding: 14px 0 0;

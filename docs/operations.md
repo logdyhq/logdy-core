@@ -4,7 +4,7 @@
 
 Records live in a bounded ring buffer. Two limits apply:
 
-- `--max-message-count` — records kept (default 100000).
+- `--max-message-count` — records kept (default 1000000).
 - `--buffer-size` — bytes kept (default 256 MiB).
 
 When a limit is hit the oldest records are evicted (`dropped_total` in

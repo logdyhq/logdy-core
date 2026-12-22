@@ -51,8 +51,12 @@ defineProps<{
     z-index: 10000;
     animation: modal-in .18s cubic-bezier(.2, .8, .3, 1);
 
+    // the split-pane picker wants the room: fill the viewport, leaving 100px
+    // gutters on every side
     &.wide {
-        width: min(1060px, calc(100vw - 40px));
+        width: calc(100vw - 200px);
+        height: calc(100vh - 200px);
+        max-height: calc(100vh - 200px);
     }
 
     .close {

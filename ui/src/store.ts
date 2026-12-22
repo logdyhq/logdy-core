@@ -192,7 +192,6 @@ export const useMainStore = defineStore("main", () => {
     const viewError = ref<string>("")
     const dataSource = ref<DataSource | null>(null)
     const searchbar = ref<string>("")
-    const settingsDrawer = ref<boolean>(false)
     const correlationFilter = ref<string>("")
     const tracesRows = ref<Record<string, TraceRow>>({})
     const facetSort = ref<SortPropName>("label")
@@ -1396,7 +1395,6 @@ export const useMainStore = defineStore("main", () => {
         tracesRows,
         refeshFilterCorrelated,
 
-        settingsDrawer,
 
         drawer,
         openLogDrawer,

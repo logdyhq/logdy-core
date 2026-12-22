@@ -393,7 +393,7 @@ describe("SourcesPicker", () => {
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] }, true, true)
+            { nginx: ["/var/log/nginx/shop.access.log"] }, false, true)
     })
 
     it("posts a whole source without an items entry", async () => {
@@ -407,7 +407,7 @@ describe("SourcesPicker", () => {
         await rowCheckbox(wrapper, "otlp").trigger("change")
         await loadThroughWizard(wrapper)
 
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, true, true)
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, false, true)
     })
 
     it("attaches the selected sources and starts receiving", async () => {
@@ -425,7 +425,7 @@ describe("SourcesPicker", () => {
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] }, true, true)
+            { nginx: ["/var/log/nginx/shop.access.log"] }, false, true)
         expect(mainStore.changeReceiveStatus).toHaveBeenCalledWith("following")
         expect(wrapper.text()).toContain("Loading 1 item(s) into the buffer")
         expect(wrapper.text()).toContain("reading, 12 lines")
@@ -479,7 +479,7 @@ describe("SourcesPicker", () => {
         // no items map: everything loads whole, and "nothing to load" sources
         // stay out of the request
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret",
-            ["nginx", "pm2", "journald", "otlp"], undefined, true, true)
+            ["nginx", "pm2", "journald", "otlp"], undefined, false, true)
     })
 
     it("does nothing when the attach request fails wholesale", async () => {
@@ -760,6 +760,23 @@ describe("the columns wizard", () => {
         expect(wrapper.find(".source-list").exists()).toBe(true)
     })
 
+    it("reopens the loaded files' columns from the Columns tab after a load", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D,
+            [attachment({ source: "pm2", items: ["/a.log", "/b.log"] })]))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        const tab = (label: string) => wrapper.findAll(".ls-tab").find(b => b.text().includes(label))!
+        expect(tab("Columns").attributes("disabled")).toBeUndefined()
+
+        await tab("Columns").trigger("click")
+        await flushPromises()
+
+        expect(wrapper.find(".wizard-pane").exists()).toBe(true)
+        expect(wrapper.find(".ls-load").text()).toContain("Apply columns & reload")
+    })
+
     it("samples the picked files and shows the detected fields on the sources step", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))
         api.client.sourcesSample.mockResolvedValue(sampleResponse())
@@ -959,7 +976,7 @@ describe("editing the current load's columns", () => {
         expect(wrapper.emitted()["replace-columns"]).toBeTruthy()
         // columns apply at ingest: applying them reloads the pick from scratch
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/access.log"] }, true, true)
+            { nginx: ["/var/log/nginx/access.log"] }, false, true)
         mainStore.layout = undefined
     })
 })
@@ -1016,7 +1033,7 @@ describe("load modes and label states", () => {
         items: [],
     } as SourceDetection]
 
-    it("loads without following when the toggle is off", async () => {
+    it("loads a snapshot by default and follows only when keep following is ticked", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse([{
             ...D[0],
             items: [{ id: "/a.log", kind: "file", label: "a.log" }],
@@ -1025,12 +1042,33 @@ describe("load modes and label states", () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.find(".follow-toggle input[type=checkbox]").setValue(false)
+        // the toggle is off by default: a load is a one-shot snapshot
+        const toggle = wrapper.find(".follow-toggle input[type=checkbox]")
+        expect((toggle.element as HTMLInputElement).checked).toBe(false)
         await rowCheckbox(wrapper, "pm2").setValue(true)
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["pm2"],
             { pm2: ["/a.log"] }, false, true)
+
+        // tick it and the same load follows new lines
+        api.client.sourcesAttach.mockClear()
+        await toggle.setValue(true)
+        await rowCheckbox(wrapper, "pm2").setValue(true)
+        await loadThroughWizard(wrapper)
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["pm2"],
+            { pm2: ["/a.log"] }, true, true)
+    })
+
+    it("defaults the buffer size to a million records", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse([{
+            ...D[0],
+            items: [{ id: "/a.log", kind: "file", label: "a.log" }],
+        } as SourceDetection]))
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        expect((wrapper.find("select.buffer-select").element as HTMLSelectElement).value).toBe("1000000")
     })
 
     it("says loading, loaded and reading in the right states", async () => {

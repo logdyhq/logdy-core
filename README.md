@@ -368,7 +368,7 @@ Flags:
       --disable-ansi-code-stripping   Use this flag to disable Logdy from stripping ANSI sequence codes
   -t, --fallthrough                   Will fallthrough all of the stdin received to the terminal as is (will display incoming messages)
   -h, --help                          help for logdy
-      --max-message-count int         Max number of messages that will be stored in a buffer for further retrieval. On buffer overflow, oldest messages will be removed. (default 100000)
+      --max-message-count int         Max number of messages that will be stored in a buffer for further retrieval. On buffer overflow, oldest messages will be removed. (default 1000000)
       --max-source-share string       How much of the message buffer a single source may hold (0-1] before it starts rotating its own tail instead of evicting other sources' records (env: LOGDY_MAX_SOURCE_SHARE) (default "0.5")
       --source-max-age string         Optional age limit for loading a source's lines, e.g. 30d or 720h (0 = unlimited) (env: LOGDY_SOURCE_MAX_AGE) (default "0")
       --source-max-lines string       Optional cap on how many lines a single source keeps in the buffer (0 = unlimited) (env: LOGDY_SOURCE_MAX_LINES) (default "0")
