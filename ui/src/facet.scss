@@ -14,6 +14,7 @@
 .facet {
 
     border-top: 1px solid var(--hl-bg);
+    min-width: 0;
 
     font-size: 13px;
     line-height: 16px;
@@ -26,6 +27,9 @@
     .facet-items {
         max-height: 150px;
         overflow-y: scroll;
+        // the labels ellipsize instead: a long facet value must never turn the
+        // list into a horizontal scroller
+        overflow-x: hidden;
         border-bottom: 1px solid rgba(255, 255, 255, 0.08);
         transition: 0s max-height;
 
@@ -38,6 +42,8 @@
             display: flex;
             flex-direction: row;
             justify-content: space-between;
+            gap: 6px;
+            min-width: 0;
             border-radius: 2px;
             padding: 4px 4px;
 
@@ -55,10 +61,13 @@
 
 
     .facet-label {
+        // a flex child shrinks only with min-width: 0; the nowrap value then
+        // ellipsizes instead of pushing the row wider than the column
+        flex: 1 1 auto;
+        min-width: 0;
         text-overflow: ellipsis;
         overflow: hidden;
         white-space: nowrap;
-        width: 100%;
     }
 
     .facet-item:hover {
@@ -69,19 +78,28 @@
         display: flex;
         flex-direction: row;
         justify-content: space-between;
+        gap: 6px;
+        min-width: 0;
 
         .facet-title {
             font-weight: 700;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
         }
 
-        .facet-toggle {}
+        .facet-toggle {
+            flex: 0 0 auto;
+        }
 
     }
 
 
     .facet-val {
+        flex: 0 0 auto;
         text-align: right;
-        width: 30px;
+        min-width: 30px;
     }
 
     margin-top: 10px;
