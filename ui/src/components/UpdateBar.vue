@@ -34,8 +34,9 @@ const store = useNotificationBarStore()
 
     height: 30px;
     font-size: 13px;
-    background: #402c6b;
-    border-bottom: 1px solid #583c93;
+    background: var(--info-soft);
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--font);
 
     span {
         margin-right: 20px;

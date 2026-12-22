@@ -290,17 +290,17 @@ onBeforeUnmount(() => {
     right: 0;
     top: 0;
     height: 100%;
-    background: var(--hl-bg);
+    background: var(--surface);
+    border-left: 1px solid var(--line-soft);
+    box-shadow: var(--shadow-lg);
     z-index: 999;
-    opacity: 0.99;
     padding: 10px;
     padding-left: 0px;
     padding-top: 0;
 
     .resize-handle {
-        background: white;
+        background: var(--hl-bg);
         width: 3px;
-        opacity: 0.2;
         cursor: ew-resize;
         height: 100%;
         float: left;
@@ -339,8 +339,12 @@ onBeforeUnmount(() => {
 
     pre {
         margin: 6px 0;
-        background: var(--bg);
         padding: 10px;
+        background: var(--bg);
+        border: 1px solid var(--line-soft);
+        border-radius: 8px;
+        font-family: 'Roboto Mono', ui-monospace, Menlo, monospace;
+        font-size: 11.5px;
         white-space: pre-wrap;
     }
 
@@ -363,7 +367,7 @@ onBeforeUnmount(() => {
         cursor: context-menu;
 
         &:hover {
-            background: rgba(255, 255, 255, .05);
+            background: var(--hl-bg);
         }
 
         .field-add {
@@ -372,10 +376,10 @@ onBeforeUnmount(() => {
             width: 18px;
             height: 18px;
             padding: 0;
-            border: 1px solid var(--hl-bg3);
+            border: 1px solid var(--line);
             border-radius: 5px;
-            background: var(--bg-btn);
-            color: var(--text-muted, #bbb);
+            background: var(--surface);
+            color: var(--text-muted);
             font-size: 13px;
             line-height: 1;
             cursor: pointer;
@@ -399,7 +403,7 @@ onBeforeUnmount(() => {
         }
 
         .field-preview {
-            color: var(--text-muted, #bbb);
+            color: var(--text-muted);
             font-size: 11px;
             max-width: 260px;
             white-space: nowrap;
@@ -410,8 +414,8 @@ onBeforeUnmount(() => {
         .field-chip {
             flex: 0 0 auto;
             font-size: 10px;
-            color: var(--text-muted, #bbb);
-            background: var(--hl-bg2);
+            color: var(--text-muted);
+            background: var(--hl-bg);
             border-radius: 4px;
             padding: 1px 6px;
         }
@@ -428,10 +432,10 @@ onBeforeUnmount(() => {
     flex-direction: column;
     gap: 2px;
     padding: 5px;
-    background: var(--hl-bg);
-    border: 1px solid var(--hl-bg3);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 10px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .2);
+    box-shadow: var(--shadow);
 
     .field-menu-item {
         padding: 6px 10px;
@@ -444,7 +448,7 @@ onBeforeUnmount(() => {
         cursor: pointer;
 
         &:hover {
-            background: var(--hl-bg2);
+            background: var(--hl-bg);
         }
     }
 }

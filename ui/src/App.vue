@@ -810,14 +810,18 @@ const changeDemoMode = (mode: "json" | "string") => {
         <button class="btn clear" @click="clearSearchbar">
           <Close />
         </button>
-        <span class="search-error" v-if="store.searchbarValid.length > 0">Invalid search query: {{ store.searchbarValid
-        }}.
-          <br />
-          <a :href="BRESER_DOCS_URL" target="_blank">Read the query syntax docs</a>
-        </span>
-        <span class="search-error" v-if="store.breserEvalError.length > 0" style="opacity:.85">
-          Query could not be evaluated on every row: {{ store.breserEvalError }}
-        </span>
+        <!-- the error floats under the search field: it never squeezes the
+             input or grows the bar -->
+        <div class="search-errors" v-if="store.searchbarValid.length > 0 || store.breserEvalError.length > 0">
+          <span class="search-error" v-if="store.searchbarValid.length > 0">Invalid search query: {{ store.searchbarValid
+          }}.
+            <br />
+            <a :href="BRESER_DOCS_URL" target="_blank">Read the query syntax docs</a>
+          </span>
+          <span class="search-error" v-if="store.breserEvalError.length > 0">
+            Query could not be evaluated on every row: {{ store.breserEvalError }}
+          </span>
+        </div>
       </div>
       <div class="end">
         <TopBar />

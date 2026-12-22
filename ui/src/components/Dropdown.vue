@@ -109,12 +109,12 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     gap: 5px;
-    height: 22px;
+    height: 24px;
     padding: 0 8px;
-    border: 1px solid var(--hl-bg3);
-    border-radius: 6px;
-    background: var(--bg-btn);
-    color: var(--text-muted, #cdd1d6);
+    border: 1px solid var(--line-soft);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--text-muted);
     font-size: 11px;
     font-weight: 500;
     white-space: nowrap;
@@ -122,7 +122,8 @@ onBeforeUnmount(() => {
 
     &:hover,
     &.open {
-        background: var(--hl-bg2);
+        background: var(--hl-bg);
+        border-color: var(--line);
         color: var(--font);
     }
 
@@ -144,10 +145,10 @@ onBeforeUnmount(() => {
     flex-direction: column;
     gap: 2px;
     padding: 5px;
-    background: var(--hl-bg);
-    border: 1px solid var(--hl-bg3);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 10px;
-    box-shadow: 0 12px 32px rgba(0, 0, 0, .35), 0 2px 8px rgba(0, 0, 0, .2);
+    box-shadow: var(--shadow);
     animation: menu-in .12s ease-out;
 }
 
@@ -167,16 +168,16 @@ onBeforeUnmount(() => {
 
     .check {
         opacity: 0;
-        color: var(--info, #4c9aff);
+        color: var(--info-strong);
         flex: 0 0 auto;
     }
 
     &:hover {
-        background: var(--hl-bg2);
+        background: var(--hl-bg);
     }
 
     &.selected {
-        background: color-mix(in srgb, var(--info, #4c9aff) 16%, transparent);
+        background: var(--info-soft);
 
         .check {
             opacity: 1;

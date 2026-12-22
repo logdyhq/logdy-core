@@ -19,11 +19,16 @@ import { useContextMenuStore } from '../stores/contextMenu';
 <style scoped>
 .context-menu {
     position: absolute;
-    background: var(--hl-bg3);
-    min-width: 150px;
+    min-width: 170px;
+    max-width: 340px;
+    padding: 5px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
     z-index: 101;
     font-size: 12px;
-    font-family: 'Roboto mono', monospace;
+    color: var(--font);
 
     .disabled {
         opacity: 0.5;
@@ -33,11 +38,12 @@ import { useContextMenuStore } from '../stores/contextMenu';
 
 .context-menu div {
     cursor: pointer;
-    padding: 4px 8px;
+    padding: 6px 9px;
+    border-radius: 7px;
 }
 
 .context-menu div:hover {
-    background-color: var(--hl-bg2);
+    background-color: var(--hl-bg);
 }
 
 .overlay {

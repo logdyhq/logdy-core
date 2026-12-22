@@ -267,21 +267,21 @@ onMounted(refresh)
     }
 
     .input {
-        padding: 5px 8px;
-        border-radius: 4px;
-        border: 1px solid var(--hl-bg3);
-        background: var(--bg-btn);
+        padding: 6px 8px;
+        border-radius: 8px;
+        border: 1px solid var(--line);
+        background: var(--surface);
         color: var(--font);
         font-family: inherit;
         font-size: 12px;
 
         &::placeholder {
-            color: var(--text-muted, #bbb);
+            color: var(--text-muted);
         }
 
         &:focus {
             outline: none;
-            border-color: var(--info, #4c9aff);
+            border-color: var(--info-strong);
         }
     }
 
@@ -294,17 +294,17 @@ onMounted(refresh)
     .notice {
         margin: 8px 0;
         padding: 6px 8px;
-        border-radius: 4px;
+        border-radius: 8px;
     }
 
     .err {
-        color: #e57777;
-        background: rgba(229, 119, 119, .12);
+        color: var(--font);
+        background: color-mix(in srgb, var(--danger) 16%, transparent);
     }
 
     .notice {
-        color: #7fbf7f;
-        background: rgba(127, 191, 127, .12);
+        color: var(--font);
+        background: var(--ok-soft);
     }
 
     table {
@@ -317,31 +317,31 @@ onMounted(refresh)
     td {
         text-align: left;
         padding: 6px 8px;
-        border-bottom: 1px solid var(--hl-bg3);
+        border-bottom: 1px solid var(--line-soft);
     }
 
     th {
         font-weight: 600;
-        color: var(--text-muted, #bbb);
+        color: var(--text-muted);
         font-size: 11px;
         text-transform: uppercase;
         letter-spacing: .04em;
     }
 
     tbody tr:hover {
-        background: rgba(255, 255, 255, .04);
+        background: var(--hl-bg);
     }
 
     tr.running td:first-child {
-        border-left: 2px solid #4caf50;
+        border-left: 2px solid var(--ok);
     }
 
     .muted {
-        color: var(--text-muted, #bbb);
+        color: var(--text-muted);
     }
 
     .streaming {
-        color: #4caf50;
+        color: var(--ok);
     }
 
     .options {

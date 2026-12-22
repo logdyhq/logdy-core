@@ -63,8 +63,10 @@ const applyExample = (query: string) => {
     font-weight: 600;
 
     height: 64px;
-    background: #402c6b;
-    border-bottom: 1px solid #583c93;
+    background: var(--info-soft);
+    border-bottom: 1px solid var(--line-soft);
+    color: var(--font);
+    font-weight: 500;
 
     .demo-controls,
     .demo-examples {
@@ -91,7 +93,7 @@ const applyExample = (query: string) => {
         }
 
         button.example {
-            background: #583c93;
+            background: var(--surface);
         }
     }
 }

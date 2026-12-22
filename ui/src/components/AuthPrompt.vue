@@ -57,19 +57,18 @@ const submit = async () => {
 
 <style lang="scss">
 .input {
-    font-family: 'Roboto mono', sans-serif;
-    font-size: 12px;
-    padding: 5px;
-    -webkit-box-sizing: border-box;
-    -moz-box-sizing: border-box;
-    -o-box-sizing: border-box;
-    -ms-box-sizing: border-box;
+    font-family: inherit;
+    font-size: 13px;
+    padding: 7px 9px;
     box-sizing: border-box;
 }
 
 .err {
-    padding: 10px;
+    padding: 8px 10px;
     margin: 10px 0;
-    background: rgb(181, 60, 60);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--danger) 16%, transparent);
+    color: var(--font);
+    font-size: 12px;
 }
 </style>

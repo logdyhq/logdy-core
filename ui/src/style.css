@@ -1,108 +1,87 @@
+/* The design sheet: one token set for both themes and the base elements the
+ * whole app is built from.
+ *
+ * Look: a light grey canvas, white elevated surfaces with hairline borders,
+ * one muted slate accent (--info / --info-strong / --info-soft), small radii
+ * and tabular numerals. The same names drive the dark theme, so every
+ * component follows both without its own colours.
+ */
+
 body {
   font-family: Inter, system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
+  font-size: 13px;
+  line-height: 1.45;
   font-weight: 400;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  --danger: #6c2727;
+  margin: 0;
+  padding: 0;
+  min-width: 320px;
+  /* The app is a fixed-height shell: every scrollable area (table, sidebar,
+     modals, drawer) scrolls inside it. The window itself must never scroll,
+     or the whole layout drifts a few pixels with it. */
+  height: 100%;
+  overflow: hidden;
   color: var(--font);
   background-color: var(--bg);
+  --danger: #ff8282;
 }
 
-body.dark {
-  color-scheme: light dark;
-  
-  --font: #efefef;
-  --bg: #242424;
-  --surface: #2e2e2e;
-  --hl-bg: #373737;
-  --hl-bg2: #3f3f3f;
-  --hl-bg3: #595959;
-  --bg-btn: #1a1a1a;
-  --info: rgb(76, 94, 154);
-  /* secondary text: hints, labels, table headers */
-  --text-muted: #b4b4b4;
-}
-
-body.light{
-  color: #213547;
+body.light {
+  color-scheme: light;
   --font: #303030;
   --bg: #f8f8f8;
+  --panel: #fbfbfb;
   --surface: #ffffff;
   --hl-bg: #e0e0e0;
   --hl-bg2: #9d9d9d;
   --hl-bg3: #8c8c8c;
   --bg-btn: #c5c5c5;
   --danger: #ff8282;
+  --amber: #a5701c;
+  --ok: #3f9a4f;
+  --ok-soft: #e9f4ec;
   --info: rgb(145, 155, 186);
+  --info-strong: #7e88b4;
+  --info-soft: #eceef6;
+  /* secondary text: hints, labels, table headers */
   --text-muted: #56606b;
+  --text-secondary: #4a4a4a;
+  --line: #d6d6d6;
+  --line-soft: #e8e8e8;
+  --shadow: 0 8px 24px rgba(0, 0, 0, .14), 0 1px 3px rgba(0, 0, 0, .06);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, .18), 0 2px 8px rgba(0, 0, 0, .06);
 }
 
-@media (prefers-color-scheme: light) {
-  body.light {
-    color-scheme: light;
-    --font: #303030;
-    --bg: #f8f8f8;
-    --surface: #ffffff;
-    --hl-bg: #e0e0e0;
-    --hl-bg2: #9d9d9d;
-    --hl-bg3: #8c8c8c;
-    --bg-btn: #c5c5c5;
-    --info: rgb(145, 155, 186);
-    --text-muted: #56606b;
-  }
-  
-  body.dark {
-    color-scheme: dark;
-    --font: #efefef;
-    --bg: #242424;
-    --surface: #2e2e2e;
-    --hl-bg: #373737;
-    --hl-bg2: #3f3f3f;
-    --hl-bg3: #595959;
-    --bg-btn: #1a1a1a;
-    --info: rgb(76, 94, 154);
-    --text-muted: #b4b4b4;
-  }
-  a:hover {
-    color: #747bff;
-  }
-  button {
-    background-color: #f9f9f9;
-  }
-}
-
-button[disabled]{
-  opacity: 0.7;
-}
-
-a, .link-style {
-  font-weight: 500;
-  color: #646cff;
-  text-decoration: inherit;
-}
-a:hover, .link-style:hover {
-  color: #535bf2;
+body.dark {
+  color-scheme: dark;
+  --font: #e8e8e8;
+  --bg: #1b1b1b;
+  --panel: #1f1f1f;
+  --surface: #272727;
+  --hl-bg: #333333;
+  --hl-bg2: #4a4a4a;
+  --hl-bg3: #5e5e5e;
+  --bg-btn: #2f2f2f;
+  --danger: #ff9a9a;
+  --amber: #d6a14a;
+  --ok: #7fbf8f;
+  --ok-soft: rgba(127, 191, 143, .14);
+  --info: rgb(126, 141, 194);
+  --info-strong: rgb(160, 173, 220);
+  --info-soft: rgba(126, 141, 194, .16);
+  --text-muted: #9aa3ad;
+  --text-secondary: #c4c4c4;
+  --line: #3c3c3c;
+  --line-soft: #2d2d2d;
+  --shadow: 0 8px 24px rgba(0, 0, 0, .45), 0 1px 3px rgba(0, 0, 0, .3);
+  --shadow-lg: 0 16px 48px rgba(0, 0, 0, .55), 0 2px 8px rgba(0, 0, 0, .35);
 }
 
 html {
   /* the height chain for the fixed shell: html -> body -> #app -> .shell */
-  height: 100%;
-  overflow: hidden;
-}
-
-body {
-  margin: 0;
-  padding: 0;
-  /* display: flex; */
-  /* align-items: start; */
-  min-width: 320px;
-  min-height: 100vh;
-  /* The app is a fixed-height shell: every scrollable area (table, sidebar,
-     modals, drawer) scrolls inside it. The window itself must never scroll,
-     or the whole layout drifts a few pixels with it. */
   height: 100%;
   overflow: hidden;
 }
@@ -114,43 +93,154 @@ body {
   overflow: hidden;
 }
 
-#app.noselect *{
-    -webkit-user-select: none;
-    /* Safari */
-    -ms-user-select: none;
-    /* IE 10 and IE 11 */
-    user-select: none;
-    /* Standard syntax */
+#app.noselect * {
+  -webkit-user-select: none;
+  -ms-user-select: none;
+  user-select: none;
 }
+
+/* ---------- typography & links ---------- */
 
 h1 {
-  font-size: 3.2em;
-  line-height: 1.1;
+  font-size: 2.2em;
+  line-height: 1.15;
 }
 
-button, .btn {
-  border-radius: 8px;
-  border: 1px solid transparent;
-  padding: 0.6em 1.2em;
-  font-size: 1em;
+a, .link-style {
+  color: var(--info-strong);
   font-weight: 500;
-  font-family: inherit;
-  color: var(--font);
-  background-color: var(--bg-btn);
-  cursor: pointer;
-  transition: border-color 0.25s, background-color 0.15s;
-
+  text-decoration: inherit;
 }
+
+a:hover, .link-style:hover {
+  color: var(--font);
+  text-decoration: underline;
+}
+
+code, kbd, .mono {
+  font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11.5px;
+}
+
+/* ---------- controls ---------- */
+
+/* One button shape: a white chip with a hairline border; hover fills the
+ * grey; the primary action keeps the filled slate. */
+button, .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background-color: var(--surface);
+  color: var(--font);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, color 0.12s;
+}
+
+button:hover, .btn:hover {
+  background-color: var(--hl-bg);
+  border-color: var(--line);
+}
+
+button:disabled, .btn:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+button:focus-visible, .btn:focus-visible {
+  outline: 2px solid var(--info-strong);
+  outline-offset: 1px;
+}
+
 .btn-danger {
   background: var(--danger) !important;
 }
-button:hover, .btn:hover {
-  background-color: color-mix(in srgb, var(--hl-bg2) 40%, transparent);
+
+.btn.primary, button.primary {
+  background: var(--info-strong);
+  border-color: var(--info-strong);
+  color: #fff;
+}
+
+.btn.primary:hover, button.primary:hover {
+  background: color-mix(in srgb, var(--info-strong) 85%, #000);
   border-color: transparent;
 }
-button:focus,
-button:focus-visible {
-  outline: 4px auto -webkit-focus-ring-color;
+
+input, select, textarea {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--font);
+}
+
+input[type="text"],
+input[type="password"],
+input[type="number"],
+input[type="search"],
+input[type="date"],
+input[type="time"],
+input[type="datetime-local"],
+select,
+textarea {
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--font);
+  box-sizing: border-box;
+}
+
+input[type="text"]:focus,
+input[type="password"]:focus,
+input[type="number"]:focus,
+input[type="search"]:focus,
+input[type="date"]:focus,
+input[type="time"]:focus,
+input[type="datetime-local"]:focus,
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--info-strong);
+}
+
+input[type="checkbox"], input[type="radio"] {
+  accent-color: var(--info-strong);
+  margin: 0;
+}
+
+::placeholder {
+  color: var(--text-muted);
+  opacity: .75;
+}
+
+/* thin, quiet scrollbars in both themes */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--hl-bg) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hl-bg);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .card {

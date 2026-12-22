@@ -23,9 +23,9 @@ defineProps<{
 .overlay {
     position: fixed;
     inset: 0;
-    background: rgba(10, 10, 11, 0.5);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
+    background: rgba(20, 22, 26, 0.35);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
     z-index: 9999;
     animation: overlay-in .15s ease-out;
 }
@@ -43,10 +43,10 @@ defineProps<{
     width: min(920px, calc(100vw - 40px));
     max-height: calc(100vh - 48px);
     overflow-y: auto;
-    background: var(--hl-bg);
-    border: 1px solid var(--hl-bg3);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 14px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, .45), 0 2px 10px rgba(0, 0, 0, .25);
+    box-shadow: var(--shadow-lg);
     padding: 26px 28px;
     z-index: 10000;
     animation: modal-in .18s cubic-bezier(.2, .8, .3, 1);
@@ -74,7 +74,7 @@ defineProps<{
             font-weight: 500;
 
             &:hover {
-                background: var(--hl-bg2);
+                background: var(--hl-bg);
                 color: var(--font);
                 border-color: transparent;
             }
@@ -92,7 +92,7 @@ defineProps<{
 
     :deep(.hint) {
         margin: 0 0 14px;
-        color: var(--text-muted, #bbb);
+        color: var(--text-muted);
         font-size: 13px;
         line-height: 1.5;
     }
@@ -107,16 +107,16 @@ defineProps<{
     :deep(input[type="text"]),
     :deep(input[type="password"]),
     :deep(input[type="number"]) {
-        border: 1px solid var(--hl-bg3);
+        border: 1px solid var(--line);
         border-radius: 8px;
-        background: var(--bg-btn);
+        background: var(--surface);
         color: var(--font);
         padding: 6px 10px;
         font-size: 13px;
 
         &:focus {
             outline: none;
-            border-color: var(--info, #4c9aff);
+            border-color: var(--info-strong);
         }
     }
 }

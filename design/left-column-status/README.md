@@ -164,3 +164,56 @@ Picked in the review: **A — slim line + kebab, top rail**.
 - Tests: `ui/e2e/toolbar.spec.ts` covers the menu (contents, Escape, export,
   sort) and the stable status line; `filtering.spec.ts` reads the counters
   from `.counter-text`.
+
+## The whole sheet
+
+After the column pick the same language was applied to the **entire style
+sheet** (`ui/src/style.css` + `ui/src/app.scss` + the component style blocks),
+not just the left column.
+
+**Tokens** (one set per theme, `body.light` / `body.dark` in `style.css`):
+
+| token | light | dark | used for |
+|---|---|---|---|
+| `--bg` | `#f8f8f8` | `#1b1b1b` | the canvas |
+| `--panel` | `#fbfbfb` | `#1f1f1f` | top bar, table header, sticky headers |
+| `--surface` | `#ffffff` | `#272727` | modals, menus, inputs, buttons, the drawer |
+| `--line` / `--line-soft` | `#d6d6d6` / `#e8e8e8` | `#3c3c3c` / `#2d2d2d` | menu borders / hairline dividers |
+| `--font` / `--text-muted` / `--text-secondary` | `#303030` / `#56606b` / `#4a4a4a` | `#e8e8e8` / `#9aa3ad` / `#c4c4c4` | text |
+| `--info` / `--info-strong` / `--info-soft` | `rgb(145,155,186)` / `#7e88b4` / `#eceef6` | slate blues | the one accent: rail, selected facets, primary buttons |
+| `--danger` / `--ok` / `--amber` | `#ff8282` / `#3f9a4f` / `#a5701c` | lighter variants | states (always paired with a label) |
+| `--shadow` / `--shadow-lg` | soft two-layer shadows | deeper | menus / modals |
+
+**Elements** (`style.css`): 13px Inter base, one button shape (white chip,
+hairline border, 8px radius, fills grey on hover; `.primary` uses
+`--info-strong`), inputs/selects/textareas (surface + `--line` border, 8px
+radius, `--info-strong` focus), thin theme-aware scrollbars, links in
+`--info-strong`.
+
+**Surfaces restyled** (screenshots `screenshots/restyle-*.png`):
+
+- top bar: 50px panel with hairline bottom, white chip buttons, the search
+  field centred at 620px max, quiet icon buttons, the timeframe chip; search
+  errors float under the field (they no longer squeeze the input or grow the
+  bar), and the bar is not a stacking context so date pickers and context menus
+  still rise above the table header;
+- chart: bars in `--info`, overlay labels/hover/legend/zoom chips as white
+  hairline cards instead of dark chips, hairline divider, grip and handles from
+  the same tokens;
+- sidebar + facets: the new status line/rail/menu, 11.5px facet items, selected
+  values tinted `--info-soft` with the accent stripe;
+- log table: mono 11.5px, 20px rows kept exactly (the virtual list's
+  `ROW_HEIGHT`), hairline row dividers drawn as inset shadows, uppercase muted
+  header on `--bg`, hairline column-resize handles;
+- modals and dialogs: white `--surface` cards with `--line` borders and
+  `--shadow-lg`; the sources picker, columns wizard, docker picker, date picker,
+  feedback/auth/confirm dialogs and the log drawer all follow the tokens;
+- menus: the column menu, chart dropdowns, context menus and the drawer's field
+  menu share one card (surface, `--line`, 10px radius, `--shadow`, 12px items);
+- demo / update bars: quiet `--info-soft` bands instead of purple;
+- the dark theme carries the same tokens, so every surface follows it.
+
+Tests: the theme guard (`ui/src/theme.test.ts`) now asserts both theme blocks
+define `--text-muted`, `--surface` and `--line-soft`; visually the badge, table,
+facets, timeline, menus, modals and drawer were checked in both themes. Unit
+303, e2e 87.

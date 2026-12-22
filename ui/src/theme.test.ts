@@ -54,9 +54,15 @@ describe("theme colours", () => {
     it("defines a muted text colour for both themes", () => {
         const css = readFileSync(join(SRC, "style.css"), "utf8")
 
-        // the dark blocks and the light blocks, including the prefers-color-scheme
-        // copies: every theme a user can pick has to define it
-        const muted = css.match(/--text-muted:/g) ?? []
-        expect(muted.length).toBeGreaterThanOrEqual(4)
+        // the tokens live in the two theme blocks the theme handler switches
+        // between: every theme a user can pick has to define them
+        const light = css.slice(css.indexOf("body.light"), css.indexOf("body.dark"))
+        const dark = css.slice(css.indexOf("body.dark"))
+        expect(light).toContain("--text-muted:")
+        expect(dark).toContain("--text-muted:")
+        expect(light).toContain("--surface:")
+        expect(dark).toContain("--surface:")
+        expect(light).toContain("--line-soft:")
+        expect(dark).toContain("--line-soft:")
     })
 })

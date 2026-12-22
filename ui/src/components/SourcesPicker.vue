@@ -1704,8 +1704,8 @@ onMounted(async () => {
     .input {
         padding: 5px 8px;
         border-radius: 8px;
-        border: 1px solid var(--hl-bg3);
-        background: var(--bg-btn);
+        border: 1px solid var(--line);
+        background: var(--surface);
         color: var(--font);
         font-family: inherit;
         font-size: 12px;
@@ -1729,8 +1729,8 @@ onMounted(async () => {
     }
 
     .err {
-        color: #e57777;
-        background: rgba(229, 119, 119, .12);
+        color: var(--font);
+        background: color-mix(in srgb, var(--danger) 16%, transparent);
     }
 
     .err.inline {
@@ -1740,8 +1740,8 @@ onMounted(async () => {
     }
 
     .notice {
-        color: #7fbf7f;
-        background: rgba(127, 191, 127, .12);
+        color: var(--font);
+        background: var(--ok-soft);
     }
 
     code {
@@ -1756,7 +1756,7 @@ onMounted(async () => {
         max-height: min(520px, 52vh);
         overflow-y: auto;
         margin-bottom: 14px;
-        border: 1px solid var(--hl-bg);
+        border: 1px solid var(--line-soft);
         border-radius: 10px;
     }
 
@@ -1769,7 +1769,7 @@ onMounted(async () => {
     td {
         text-align: left;
         padding: 6px 8px;
-        border-bottom: 1px solid var(--hl-bg3);
+        border-bottom: 1px solid var(--line-soft);
         vertical-align: top;
     }
 
@@ -1777,7 +1777,7 @@ onMounted(async () => {
         position: sticky;
         top: 0;
         z-index: 1;
-        background: var(--hl-bg);
+        background: var(--panel);
         font-weight: 600;
         color: var(--text-muted, #bbb);
         font-size: 11px;
@@ -1786,11 +1786,11 @@ onMounted(async () => {
     }
 
     tbody tr:hover {
-        background: rgba(255, 255, 255, .04);
+        background: var(--hl-bg);
     }
 
     tr.present td:first-child {
-        border-left: 2px solid #4caf50;
+        border-left: 2px solid var(--ok);
     }
 
     // item rows sit under their source row: indented, quieter, smaller
@@ -1801,7 +1801,7 @@ onMounted(async () => {
     }
 
     tr.item-row:hover {
-        background: rgba(255, 255, 255, .02);
+        background: var(--hl-bg);
     }
 
     .item-cell {
@@ -1830,8 +1830,8 @@ onMounted(async () => {
         font-weight: 600;
         letter-spacing: .04em;
         text-transform: uppercase;
-        color: var(--text-muted, #bbb);
-        background: var(--hl-bg2);
+        color: var(--text-muted);
+        background: var(--hl-bg);
         border-radius: 4px;
         padding: 1px 6px;
     }
@@ -1864,14 +1864,14 @@ onMounted(async () => {
     }
 
     .reading {
-        color: #4caf50;
+        color: var(--ok);
         white-space: nowrap;
     }
 
     .link {
         background: none;
         border: none;
-        color: var(--info, #4c9aff);
+        color: var(--info-strong);
         cursor: pointer;
         padding: 0;
         font-size: 12px;
@@ -1920,7 +1920,7 @@ onMounted(async () => {
         gap: 2px;
         padding: 3px;
         border-radius: 9px;
-        background: color-mix(in srgb, var(--hl-bg2, #999) 22%, transparent);
+        background: var(--hl-bg);
     }
 
     .ls-tab {
@@ -1940,7 +1940,7 @@ onMounted(async () => {
         }
 
         &.on {
-            background: var(--bg, #141414);
+            background: var(--surface);
             color: var(--font);
             box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
         }
@@ -1981,7 +1981,7 @@ onMounted(async () => {
         min-width: 0;
         display: flex;
         flex-direction: column;
-        border-left: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 55%, transparent);
+        border-left: 1px solid var(--line-soft);
         padding-left: 20px;
     }
 
@@ -2034,9 +2034,9 @@ onMounted(async () => {
         display: flex;
         align-items: center;
         gap: 8px;
-        border: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 60%, transparent);
+        border: 1px solid var(--line-soft);
         border-radius: 8px;
-        background: var(--bg, #fff);
+        background: var(--surface);
         padding: 0 10px;
         margin-bottom: 8px;
 
@@ -2078,7 +2078,7 @@ onMounted(async () => {
         cursor: pointer;
 
         &:hover {
-            background: color-mix(in srgb, var(--hl-bg3, #999) 22%, transparent);
+            background: var(--hl-bg);
         }
 
         &.off {
@@ -2139,11 +2139,11 @@ onMounted(async () => {
         cursor: pointer;
 
         &:hover {
-            background: color-mix(in srgb, var(--hl-bg3, #999) 18%, transparent);
+            background: var(--hl-bg);
         }
 
         &.on {
-            background: color-mix(in srgb, var(--info, #4c9aff) 16%, transparent);
+            background: var(--info-soft);
         }
 
         .sz {
@@ -2165,7 +2165,7 @@ onMounted(async () => {
     .ls-buffer {
         margin-top: 12px;
         padding-top: 10px;
-        border-top: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 40%, transparent);
+        border-top: 1px solid var(--line-soft);
         font-size: 12px;
     }
 
@@ -2173,8 +2173,8 @@ onMounted(async () => {
         display: flex;
         align-items: center;
         gap: 8px;
-        border: 1px solid color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
-        background: color-mix(in srgb, var(--info, #4c9aff) 12%, transparent);
+        border: 1px solid var(--info);
+        background: var(--info-soft);
         border-radius: 8px;
         padding: 6px 8px;
         margin: 0 0 8px;
@@ -2187,7 +2187,7 @@ onMounted(async () => {
             font-weight: 700;
             letter-spacing: .04em;
             text-transform: uppercase;
-            color: var(--info, #4c9aff);
+            color: var(--info-strong);
             white-space: nowrap;
         }
 
@@ -2208,7 +2208,6 @@ onMounted(async () => {
 
         input {
             margin: 0;
-            accent-color: var(--info, #4c9aff);
         }
     }
 
@@ -2227,7 +2226,7 @@ onMounted(async () => {
         border-radius: 7px;
 
         &:hover {
-            background: color-mix(in srgb, var(--hl-bg3, #999) 18%, transparent);
+            background: var(--hl-bg);
         }
     }
 
@@ -2259,22 +2258,22 @@ onMounted(async () => {
 
         &:hover {
             color: var(--font);
-            background: color-mix(in srgb, var(--hl-bg3, #999) 20%, transparent);
+            background: var(--hl-bg);
         }
 
         &.on {
-            color: var(--info, #4c9aff);
-            border-color: color-mix(in srgb, var(--info, #4c9aff) 55%, transparent);
-            background: color-mix(in srgb, var(--info, #4c9aff) 14%, transparent);
+            color: var(--info-strong);
+            border-color: var(--info);
+            background: var(--info-soft);
         }
     }
 
     .ls-preview {
         flex: 1;
         min-height: 240px;
-        border: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 55%, transparent);
+        border: 1px solid var(--line-soft);
         border-radius: 10px;
-        background: var(--bg, #fafafa);
+        background: var(--surface);
         overflow: auto;
         font-size: 12px;
     }
@@ -2297,14 +2296,14 @@ onMounted(async () => {
             text-transform: uppercase;
             color: var(--text-muted, #bbb);
             padding: 7px 9px;
-            border-bottom: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 45%, transparent);
-            background: var(--bg, #fafafa);
+            border-bottom: 1px solid var(--line-soft);
+            background: var(--panel);
             white-space: nowrap;
         }
 
         td {
             padding: 6px 9px;
-            border-bottom: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 25%, transparent);
+            border-bottom: 1px solid var(--line-soft);
             white-space: nowrap;
             max-width: 260px;
             overflow: hidden;
@@ -2336,7 +2335,7 @@ onMounted(async () => {
         justify-content: space-between;
         gap: 16px;
         flex: 0 0 auto;
-        border-top: 1px solid color-mix(in srgb, var(--hl-bg2, #999) 45%, transparent);
+        border-top: 1px solid var(--line-soft);
         margin-top: 4px;
         padding: 14px 0 0;
         font-size: 12px;
@@ -2363,13 +2362,13 @@ onMounted(async () => {
     }
 
     .ls-load {
-        background: var(--info, #4c9aff);
+        background: var(--info-strong);
         border-color: transparent;
         color: #fff;
         font-weight: 600;
 
         &:hover:not(:disabled) {
-            background: color-mix(in srgb, var(--info, #4c9aff) 85%, black);
+            background: color-mix(in srgb, var(--info-strong) 85%, #000);
             border-color: transparent;
         }
     }

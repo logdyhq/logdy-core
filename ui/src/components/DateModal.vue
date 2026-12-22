@@ -115,10 +115,10 @@ const submitDates = (close?: boolean) => {
     width: 320px;
     max-height: calc(100vh - 80px);
     overflow-y: auto;
-    background: var(--hl-bg);
-    border: 1px solid var(--hl-bg3);
+    background: var(--surface);
+    border: 1px solid var(--line);
     border-radius: 12px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, .4), 0 2px 8px rgba(0, 0, 0, .25);
+    box-shadow: var(--shadow-lg);
     padding: 16px 18px;
     z-index: 10000;
     animation: picker-in .15s cubic-bezier(.2, .8, .3, 1);
@@ -130,7 +130,7 @@ const submitDates = (close?: boolean) => {
     }
 
     .picker-label {
-        color: var(--text-muted, #bbb);
+        color: var(--text-muted);
         font-size: 12px;
         font-weight: 500;
     }
@@ -147,17 +147,17 @@ const submitDates = (close?: boolean) => {
     }
 
     .date-input {
-        border: 1px solid var(--hl-bg3);
+        border: 1px solid var(--line);
         border-radius: 8px;
-        background: var(--bg-btn);
+        background: var(--surface);
         color: var(--font);
-        padding: 5px 8px;
+        padding: 6px 8px;
         font-size: 12px;
         font-family: inherit;
 
         &:focus {
             outline: none;
-            border-color: var(--info, #4c9aff);
+            border-color: var(--info-strong);
         }
     }
 
