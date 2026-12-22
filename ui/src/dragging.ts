@@ -15,6 +15,25 @@ export const startDraggingDrawer = () => {
 
 export const startColumnDragging = (colId: string) => {
     document.getElementById("app")?.classList.add('noselect')
+
+    // A column without a stored width is drawn at its content width. Start the
+    // drag from that number: falling back to 150 on the first move made the
+    // column jump narrower while the edge was being dragged right.
+    const store = useMainStore()
+    const col = store.layout.getColumn(colId)
+    if (col && !col.width) {
+        const th = document.querySelector(`th.column-name[data-col-id="${colId}"]`) as HTMLElement | null
+        if (th) {
+            const style = getComputedStyle(th)
+            const drawn = th.getBoundingClientRect().width
+                - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            if (drawn > 0) {
+                col.width = Math.round(drawn)
+                store.layout.update(col)
+            }
+        }
+    }
+
     const signal = new AbortController()
     document.addEventListener('mousemove', (e: MouseEvent) => {
         handleColumnDragging(colId, e)

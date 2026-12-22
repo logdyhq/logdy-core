@@ -400,7 +400,9 @@
       .table {
         font-family: 'Roboto Mono', ui-monospace, Menlo, monospace;
         font-size: 11.5px;
-        width: 100%;
+        // no width: 100%: the columns carry their own px widths, and stretching
+        // the table let the empty marker column swallow the slack — a column's
+        // own drag then moved its left edge instead of its right one
         border: none;
         border-collapse: separate;
         border-spacing: 0;

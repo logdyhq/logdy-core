@@ -943,6 +943,7 @@ const changeDemoMode = (mode: "json" | "string") => {
             <tr>
               <th></th>
               <th v-for="col in columns" :style="{ width: col.width + 'px', cursor: 'auto' }" class="column-name"
+                :data-col-id="col.id"
                 @contextmenu.prevent="useContextMenuStore().show($event, { type: 'column_header', name: col.name })">
                 <span style="cursor: auto;">{{ col.name }}</span>
                 <FilterIcon v-if="col.faceted" :style="{ opacity: store.isFacetActive(col.name) ? 1 : 0.2 }" />
