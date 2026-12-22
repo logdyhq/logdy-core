@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { extractCell, type ColumnType } from '../rows'
 import type { Column } from '../types'
 
@@ -34,6 +34,10 @@ onUnmounted(() => {
         clearInterval(poll)
         poll = undefined
     }
+    if (previewTimer !== undefined) {
+        clearTimeout(previewTimer)
+        previewTimer = undefined
+    }
 })
 
 // ---- the columns wizard: one flow for ALL picked files. Sample them
@@ -41,7 +45,7 @@ onUnmounted(() => {
 // declarative columns — no JavaScript per column.
 
 type WizardField = { path: string, kind: string, sample: string }
-type WizardSample = { item: string, label: string, lines: string[], fields: WizardField[], error?: string }
+type WizardSample = { source: string, item: string, label: string, lines: string[], fields: WizardField[], error?: string }
 type WizardMerged = WizardField & { files: string[] }
 
 const wizardOpen = ref(false)
@@ -302,6 +306,46 @@ const selectDefaults = () => {
     }
 }
 
+/** Samples the picked files: one call per source, all its files at once. */
+const fetchSamples = async (
+    scope: Array<{ source: string, item: SourceItem }>, lines = 20,
+): Promise<WizardSample[]> => {
+    const bySource = new Map<string, Array<{ source: string, item: SourceItem }>>()
+    for (const entry of scope) {
+        const list = bySource.get(entry.source) ?? []
+        list.push(entry)
+        bySource.set(entry.source, list)
+    }
+
+    const samples: WizardSample[] = []
+    for (const [source, entries] of bySource) {
+        const res = await client.sourcesSample(
+            store.getPassword(), source, entries.map(e => e.item.id), lines)
+        if (res.status !== 200 || !res.json) {
+            for (const entry of entries) {
+                samples.push({
+                    source,
+                    item: entry.item.id, label: entry.item.label,
+                    lines: [], fields: [], error: readError(res, "could not read the file"),
+                })
+            }
+            continue
+        }
+        for (const result of (res.json.samples as any[]) ?? []) {
+            const label = entries.find(e => e.item.id === result.item)?.item.label ?? result.item
+            samples.push({
+                source,
+                item: result.item,
+                label,
+                lines: (result.lines as string[]) ?? [],
+                fields: (result.fields as WizardField[]) ?? [],
+                error: result.error,
+            })
+        }
+    }
+    return samples
+}
+
 const openWizard = async () => {
     const scope = pendingLoad.value?.scope ?? wizardScope()
     wizardOpen.value = true
@@ -325,41 +369,9 @@ const openWizard = async () => {
 
     wizardLoading.value = true
 
-    // one sample call per source, all its files at once
-    const bySource = new Map<string, Array<{ source: string, item: SourceItem }>>()
-    for (const entry of scope) {
-        const list = bySource.get(entry.source) ?? []
-        list.push(entry)
-        bySource.set(entry.source, list)
-    }
-
-    const samples: WizardSample[] = []
-    for (const [source, entries] of bySource) {
-        const res = await client.sourcesSample(
-            store.getPassword(), source, entries.map(e => e.item.id), 20)
-        if (res.status !== 200 || !res.json) {
-            for (const entry of entries) {
-                samples.push({
-                    item: entry.item.id, label: entry.item.label,
-                    lines: [], fields: [], error: readError(res, "could not read the file"),
-                })
-            }
-            continue
-        }
-        for (const result of (res.json.samples as any[]) ?? []) {
-            const label = entries.find(e => e.item.id === result.item)?.item.label ?? result.item
-            samples.push({
-                item: result.item,
-                label,
-                lines: (result.lines as string[]) ?? [],
-                fields: (result.fields as WizardField[]) ?? [],
-                error: result.error,
-            })
-        }
-    }
+    wizardSamples.value = await fetchSamples(scope)
 
     wizardLoading.value = false
-    wizardSamples.value = samples
 
     // a parser layout reopened for editing: its code, not a starter
     if (editing.value && store.layout?.parser?.tsCode) {
@@ -385,26 +397,94 @@ const closeWizard = () => {
     wizardError.value = ""
 }
 
-/** The column type a detected kind becomes. */
-const wizardType = (kind: string): ColumnType =>
-    kind === "timestamp" || kind === "number" || kind === "bool" ? kind : "string"
+// ---- the split-pane preview (variant B): the right pane always shows the
+// sampled lines — the detected fields on the sources step, the chosen columns
+// on the columns step.
 
-/** The first sample line, decoded, for the mapping and field previews. */
-const wizardFirstLine = computed<Record<string, any>>(() => {
-    for (const sample of wizardSamples.value) {
-        for (const line of sample.lines) {
-            try {
-                const parsed = JSON.parse(line)
-                if (parsed && typeof parsed === "object") {
-                    return parsed
-                }
-            } catch {
-                // try the next line
+const previewSamples = ref<WizardSample[]>([])
+const previewLoading = ref(false)
+let previewSeq = 0
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+
+const refreshPreview = async () => {
+    const scope = wizardScope()
+    const seq = ++previewSeq
+    if (scope.length === 0) {
+        previewSamples.value = []
+        return
+    }
+    previewLoading.value = true
+    const samples = await fetchSamples(scope, 5)
+    if (seq !== previewSeq) {
+        return
+    }
+    previewLoading.value = false
+    previewSamples.value = samples
+}
+
+watch([selectedItems, selectedWhole], () => {
+    if (previewTimer !== undefined) {
+        clearTimeout(previewTimer)
+    }
+    previewTimer = setTimeout(() => void refreshPreview(), 250)
+}, { deep: true })
+
+/** The fields the sources preview shows: the first few detected paths,
+ *  suggestions first. */
+const previewFields = computed<WizardField[]>(() => {
+    const fields: WizardField[] = []
+    for (const sample of previewSamples.value) {
+        for (const field of sample.fields) {
+            if (!fields.some(f => f.path === field.path)) {
+                fields.push(field)
             }
         }
     }
-    return {}
+    const rank = (f: WizardField) => f.kind === "timestamp" ? 0 : (isSuggested(f.path, f.kind) ? 1 : 2)
+    return [...fields].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path)).slice(0, 5)
 })
+
+/** The first parsed lines of the samples (both previews read rows like this). */
+const parsedRows = (samples: WizardSample[], limit = 3): Array<Record<string, any>> => {
+    const out: Array<Record<string, any>> = []
+    for (const sample of samples) {
+        for (const line of sample.lines) {
+            try {
+                const parsed = JSON.parse(line)
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    out.push(parsed as Record<string, any>)
+                }
+            } catch {
+                // a non-JSON line is not a previewable row
+            }
+            if (out.length >= limit) {
+                return out
+            }
+        }
+    }
+    return out
+}
+
+const previewRows = computed(() => parsedRows(previewSamples.value))
+const previewLabel = computed(() => {
+    const labels = previewSamples.value.map(s => `${s.source} · ${s.label}`)
+    return labels.slice(0, 2).join(", ") + (labels.length > 2 ? ` +${labels.length - 2}` : "")
+})
+const previewEmpty = computed(() => previewSamples.value.length === 0 || previewFields.value.length === 0)
+
+const previewCell = (spec: { from?: string, path?: string, type: string }, row: Record<string, any>): string => {
+    const cell = extractCell({ from: spec.from ?? spec.path, type: spec.type } as Column, {
+        json_content: row,
+    } as any)
+    return cell.error ? "–" : (cell.text ?? "")
+}
+
+/** The columns-step preview: the chosen specs against the first sampled rows. */
+const wizardRows = computed(() => parsedRows(wizardSamples.value))
+
+/** The column type a detected kind becomes. */
+const wizardType = (kind: string): ColumnType =>
+    kind === "timestamp" || kind === "number" || kind === "bool" ? kind : "string"
 
 /** The mapping parsed live: the specs it produces, or why it does not parse. */
 const wizardMappingState = computed(() => {
@@ -487,12 +567,23 @@ const wizardSpecs = computed(() => {
         }))
 })
 
-/** What each spec would read out of the first sample line. */
-const wizardPreview = (spec: { from: string, type: string }): string => {
-    const cell = extractCell({ from: spec.from, type: spec.type } as Column, {
-        json_content: wizardFirstLine.value,
-    } as any)
-    return cell.error ? "–" : (cell.text ?? "")
+/** The fields the timestamp select offers: anything that can carry a date. */
+const timestampCandidates = computed(() =>
+    wizardFields.value.filter(f =>
+        f.kind === "timestamp" || f.kind === "string" || f.kind === "number" || f.kind === "mixed"))
+
+const setTimestamp = (path: string) => {
+    const nextTypes = { ...wizardTypes.value }
+    for (const field of wizardFields.value) {
+        if (nextTypes[field.path] === "timestamp") {
+            delete nextTypes[field.path]
+        }
+    }
+    if (path !== "") {
+        nextTypes[path] = "timestamp"
+        wizardSelected.value = { ...wizardSelected.value, [path]: true }
+    }
+    wizardTypes.value = nextTypes
 }
 
 const applyWizard = async () => {
@@ -772,6 +863,26 @@ const toggleItem = (source: string, id: string) => {
 }
 
 /** How many checkboxes are ticked and still loadable; a checked whole source counts as one. */
+/** What the current pick weighs, for the sources-step summary. */
+const selectedSummary = computed(() => {
+    let files = 0
+    let bytes = 0
+    for (const detection of detections.value) {
+        const whole = selectedWhole.value.includes(detection.source)
+        for (const item of itemsFor(detection)) {
+            if (!(whole || checkedItems(detection.source).includes(item.id))) {
+                continue
+            }
+            if (itemLoaded(detection.source, item.id) || item.kind !== "file") {
+                continue
+            }
+            files++
+            bytes += item.size || 0
+        }
+    }
+    return { files, bytes }
+})
+
 const selectionCount = computed(() => {
     let count = selectedWhole.value.filter(source => !isReading(source)).length
     for (const [source, ids] of Object.entries(selectedItems.value)) {
@@ -1114,11 +1225,6 @@ onMounted(() => {
 
 <template>
     <div class="sources-picker">
-        <h3>
-            Log sources
-            <Info v-tooltip="pickerTooltip" />
-        </h3>
-
         <div class="loaded-summary" v-if="readingCount > 0">
             <div class="loaded-summary-line">
                 <span class="loaded-dot">●</span>
@@ -1136,265 +1242,335 @@ onMounted(() => {
                 </button>
             </span>
         </div>
-        <p class="hint" v-else-if="!unavailable">
-            Pick the sources — and the files or services under them — to load into Logdy's buffer.
-        </p>
 
-        <div class="toolbar">
-            <input class="input grow" v-model="filter" placeholder="Filter by name or description" />
-            <button @click="refresh" :disabled="loading" v-tooltip="'Detect the log sources again'">Refresh</button>
-            <button @click="attachSelected" :disabled="selectionCount === 0 || attaching">
-                {{ attaching ? "Starting…" : `Load logs (${selectionCount})` }}
-            </button>
-            <label class="follow-toggle"
-                v-tooltip="'Uncheck to load the files once and stop — a snapshot without following new lines'">
-                <input type="checkbox" v-model="followNew" /> keep following
-            </label>
-            <button @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
-                v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
-        </div>
-
-        <div class="buffer-panel">
-            <span class="buffer-panel-title">Buffer</span>
-            <div class="buffer-row">
-            <span class="buffer-row-label"
-                v-tooltip="'How many records the buffer may hold in memory — bigger files load further back into it'">Buffer
-                size</span>
-            <select class="input buffer-select" v-model="bufferChoice">
-                <option value="100000">100,000 records</option>
-                <option value="250000">250,000 records</option>
-                <option value="500000">500,000 records</option>
-                <option value="1000000">1,000,000 records</option>
-                <option value="custom">custom…</option>
-            </select>
-            <input v-if="bufferChoice === 'custom'" class="input buffer-custom" type="number" min="1000" step="1000"
-                v-model="bufferCustom" placeholder="records" />
-            <button class="btn-sm" @click="applyBuffer" :disabled="applyingBuffer || bufferRecords <= 0">
-                {{ applyingBuffer ? "Applying…" : "Apply" }}
-            </button>
-            <span class="buffer-note" v-if="bufferNote">{{ bufferNote }}</span>
-            <span class="buffer-note muted" v-else-if="store.bufferStats">
-                now: {{ store.bufferStats.records.toLocaleString() }} of
-                {{ store.bufferStats.records_limit.toLocaleString() }}
-            </span>
+        <header class="ls-head">
+            <div class="ls-title">
+                <h3>Load logs <Info v-tooltip="pickerTooltip" /></h3>
+                <div class="ls-tabs">
+                    <button class="ls-tab" :class="{ on: !wizardOpen }" @click="closeWizard">
+                        <span class="n">1</span> Sources
+                    </button>
+                    <button class="ls-tab" :class="{ on: wizardOpen }"
+                        :disabled="wizardOpen || (selectionCount === 0 && !pendingLoad)" @click="attachSelected">
+                        <span class="n">2</span> Columns
+                    </button>
+                </div>
             </div>
+            <span class="ls-pick" v-if="!wizardOpen && selectionCount > 0">
+                {{ selectionCount }} picked<template v-if="selectedSummary.files > 0"> · {{ selectedSummary.files }}
+                    {{ selectedSummary.files === 1 ? "file" : "files" }} · {{ formatSize(selectedSummary.bytes) }}</template>
+            </span>
+            <span class="ls-pick" v-else-if="wizardOpen && pendingLoad">
+                {{ pendingLoad.fileCount }} {{ pendingLoad.fileCount === 1 ? "file" : "files" }} ·
+                {{ formatSize(pendingLoad.bytes) }}
+            </span>
+        </header>
+
+        <div class="ls-body">
+            <section class="ls-left" v-if="!wizardOpen">
+                <div class="pane-title">
+                    <span class="t">Sources</span>
+                    <span class="hint">{{ readable.length }} readable</span>
+                </div>
+
+                <div class="ls-search">
+                    <input class="input grow" v-model="filter" placeholder="Filter by name or description" />
+                    <button class="btn-sm" @click="refresh" :disabled="loading"
+                        v-tooltip="'Detect the log sources again'">Refresh</button>
+                </div>
+
+                <p class="hint" v-if="unavailable">
+                    Run <code>logdy service</code> to detect and stream this host's log sources.
+                </p>
+                <p class="hint" v-else-if="!loading && loaded && filtered.length === 0">
+                    No log sources found on this host.
+                </p>
+                <p class="hint" v-else-if="loading && filtered.length === 0">Detecting log sources…</p>
+
+                <div class="source-list" v-if="filtered.length > 0">
+                    <div v-for="detection in filtered" :key="detection.source" class="ls-src">
+                        <div class="source-row" :data-source="detection.source" :class="{ present: detection.matched }">
+                            <input v-if="loadable(detection)" type="checkbox" :id="'source-' + detection.source"
+                                :checked="sourceChecked(detection)" :indeterminate.prop="sourceIndeterminate(detection)"
+                                :disabled="sourceSelectionDisabled(detection)" @change="toggleSource(detection)" />
+                            <button v-if="itemsFor(detection).length > 0" class="chevron"
+                                :title="isExpanded(detection.source) ? 'Hide the list' : 'Show what can be loaded'"
+                                @click="toggleExpanded(detection.source)">
+                                {{ isExpanded(detection.source) ? '▾' : '▸' }}
+                            </button>
+                            <span v-else class="chevron"></span>
+                            <div class="ls-src-name">
+                                <label :for="'source-' + detection.source" class="nm">{{ detection.source }}</label>
+                                <div class="muted desc">
+                                    {{ detection.description }}
+                                    <span class="hint-inline" v-if="detection.hint">· {{ detection.hint }}</span>
+                                </div>
+                                <div class="err inline" v-if="attachErrors[detection.source]">
+                                    {{ attachErrors[detection.source] }}
+                                </div>
+                            </div>
+                            <div class="ls-src-meta">
+                                <span class="status" :class="statusClass(detection)">{{ statusLabel(detection) }}</span>
+                                <span class="muted" v-if="itemsFor(detection).length > 0">{{ itemCountLabel(detection) }}</span>
+                            </div>
+                        </div>
+                        <template v-if="isExpanded(detection.source)">
+                            <div v-for="item in itemsFor(detection)" :key="item.id" class="item-row" :data-source="detection.source">
+                                <input type="checkbox" :id="'item-' + detection.source + '-' + item.id"
+                                    :checked="itemChecked(detection.source, item.id)"
+                                    :disabled="itemLoaded(detection.source, item.id)"
+                                    @change="toggleItem(detection.source, item.id)" />
+                                <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
+                                    :title="itemTitle(item)">{{ item.label }}</label>
+                                <span v-if="item.kind === 'unit'" class="tag">service</span>
+                                <span class="muted item-dir" :title="itemTitle(item)">
+                                    {{ itemDir(item) ? itemDir(item) : '' }}{{ itemMeta(item) ? (itemDir(item) ? ' · ' : '') + itemMeta(item) : '' }}
+                                </span>
+                                <span class="muted sz">{{ formatSize(item.size) }}</span>
+                                <span v-if="itemLoaded(detection.source, item.id)" class="reading">● reading</span>
+                            </div>
+                        </template>
+                        <div class="ls-reading" v-if="isReading(detection.source)">
+                            <span class="reading">● {{ readingLabel(detection.source) }}</span>
+                            <div class="attach-progress" v-if="loadingPercent(detection.source) !== null">
+                                <div class="attach-progress-fill"
+                                    :style="{ width: loadingPercent(detection.source) + '%' }"></div>
+                            </div>
+                            <span class="muted read-type">{{ attachmentFor(detection.source)?.read_type }}
+                                <span v-if="loadedItemsLabel(detection.source)"> · {{ loadedItemsLabel(detection.source) }}</span>
+                            </span>
+                            <button class="btn-sm" @click="detach(detection.source)">Stop</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="ls-buffer buffer-panel">
+                    <span class="buffer-panel-title">Buffer</span>
+                    <div class="buffer-row">
+                        <span class="buffer-row-label"
+                            v-tooltip="'How many records the buffer may hold in memory — bigger files load further back into it'">Buffer size</span>
+                        <select class="input buffer-select" v-model="bufferChoice">
+                            <option value="100000">100,000 records</option>
+                            <option value="250000">250,000 records</option>
+                            <option value="500000">500,000 records</option>
+                            <option value="1000000">1,000,000 records</option>
+                            <option value="custom">custom…</option>
+                        </select>
+                        <input v-if="bufferChoice === 'custom'" class="input buffer-custom" type="number" min="1000"
+                            step="1000" v-model="bufferCustom" placeholder="records" />
+                        <button class="btn-sm" @click="applyBuffer" :disabled="applyingBuffer || bufferRecords <= 0">
+                            {{ applyingBuffer ? "Applying…" : "Apply" }}
+                        </button>
+                        <span class="buffer-note" v-if="bufferNote">{{ bufferNote }}</span>
+                        <span class="buffer-note muted" v-else-if="store.bufferStats">
+                            now: {{ store.bufferStats.records.toLocaleString() }} of
+                            {{ store.bufferStats.records_limit.toLocaleString() }}
+                        </span>
+                    </div>
+                </div>
+            </section>
+
+            <section class="ls-left wizard-pane" v-else>
+                <div class="pane-title">
+                    <span class="t">Columns</span>
+                    <span class="hint" v-if="wizardSamples.length > 0">
+                        sampled {{ wizardSamples.length }} file(s) · {{ wizardFields.length }} fields
+                    </span>
+                </div>
+
+                <div class="wizard-modes">
+                    <button :class="{ active: wizardMode === 'fields' }" @click="wizardMode = 'fields'">Fields</button>
+                    <button :class="{ active: wizardMode === 'mapping' }" @click="wizardMode = 'mapping'">JSON mapping</button>
+                    <button :class="{ active: wizardMode === 'parser' }" @click="wizardMode = 'parser'">Parser (plain text)</button>
+                </div>
+
+                <div v-if="wizardLoading" class="muted">Reading samples from the picked files…</div>
+                <div v-else-if="wizardError" class="wizard-error">{{ wizardError }}</div>
+
+                <template v-else>
+                    <div class="ls-ts">
+                        <span class="lbl">Timestamp</span>
+                        <select class="input" :value="timestampSpec?.from ?? ''" @change="setTimestamp(($event.target as HTMLSelectElement).value)">
+                            <option value="">pick a timestamp field…</option>
+                            <option v-for="field in timestampCandidates" :key="field.path" :value="field.path">
+                                {{ field.path }} — {{ field.sample }}
+                            </option>
+                        </select>
+                        <span class="muted req">required</span>
+                    </div>
+
+                    <div class="wizard-files" v-if="wizardSamples.length > 0">
+                        <span class="wizard-file" v-for="sample in wizardSamples" :key="sample.item"
+                            :class="{ error: !!sample.error }" :title="sample.error || sample.item">
+                            {{ sample.label }}<template v-if="!sample.error"> · {{ sample.lines.length }} lines</template>
+                        </span>
+                    </div>
+
+                    <template v-if="wizardMode === 'parser'">
+                        <div class="wizard-mapping-hint muted">
+                            One function per line: it receives the raw line and returns the fields.
+                            The raw line is always a column; the timestamp is required.
+                        </div>
+                        <textarea class="input wizard-mapping" v-model="parserCode" rows="8" spellcheck="false"></textarea>
+                        <div class="wizard-error" v-if="parserError">{{ parserError }}</div>
+                        <button class="btn-sm" @click="runParser">Run on the sampled lines</button>
+                    </template>
+
+                    <template v-if="wizardMode !== 'mapping'">
+                        <input class="input wizard-filter" v-model="wizardFilter" placeholder="Filter fields by name" />
+                        <div class="wizard-fields">
+                            <div class="wizard-field" v-for="field in wizardVisibleFields" :key="field.path"
+                                @click="wizardSelected[field.path] = !wizardSelected[field.path]">
+                                <input type="checkbox" :checked="!!wizardSelected[field.path]" />
+                                <span class="wizard-path">{{ field.path }}</span>
+                                <span class="tag" v-if="isPrevious(field.path)"
+                                    title="Exact match of the previous layout">previous layout</span>
+                                <span class="tag" v-if="isSuggested(field.path, field.kind)">suggested</span>
+                                <span class="wizard-files-in muted" :title="field.files.join(', ')">in
+                                    {{ field.files.length }}/{{ wizardSamples.length }} files</span>
+                                <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
+                                <select v-if="wizardMode === 'fields'" class="input wizard-type"
+                                    :value="wizardTypes[field.path] || wizardType(field.kind)"
+                                    @click.stop @change="wizardTypes[field.path] = ($event.target as HTMLSelectElement).value">
+                                    <option>string</option>
+                                    <option>number</option>
+                                    <option>bool</option>
+                                    <option>timestamp</option>
+                                </select>
+                                <span v-else class="tag">{{ wizardTypes[field.path] || wizardType(field.kind) }}</span>
+                            </div>
+                            <div class="muted wizard-empty" v-if="wizardVisibleFields.length === 0">
+                                {{ wizardFields.length === 0 ? (wizardMode === 'parser' ? "Run the parser to see its fields." : "No JSON fields in the sampled lines.") : "No fields match the filter." }}
+                            </div>
+                        </div>
+                    </template>
+
+                    <template v-else>
+                        <div class="wizard-mapping-hint muted">
+                            One object: column name → path, or { "from": path, "type": "string|number|bool|timestamp" }.
+                            It is applied to every line.
+                        </div>
+                        <textarea class="input wizard-mapping" v-model="wizardMapping" rows="7" spellcheck="false"></textarea>
+                        <div class="wizard-error" v-if="wizardMappingState.error">{{ wizardMappingState.error }}</div>
+                    </template>
+                </template>
+            </section>
+
+            <section class="ls-right">
+                <div class="pane-title">
+                    <span class="t">Preview</span>
+                    <span class="hint" v-if="wizardOpen">
+                        {{ wizardSpecs.length }} selected {{ wizardSpecs.length === 1 ? "column" : "columns" }}
+                    </span>
+                    <span class="hint" v-else-if="previewLoading">sampling…</span>
+                    <span class="hint" v-else>{{ previewLabel }}</span>
+                </div>
+
+                <div class="ls-preview">
+                    <template v-if="!wizardOpen">
+                        <table class="ls-pv" v-if="!previewEmpty">
+                            <thead>
+                                <tr><th v-for="field in previewFields" :key="field.path">{{ field.path }}</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(row, i) in previewRows" :key="i">
+                                    <td v-for="field in previewFields" :key="field.path">
+                                        {{ previewCell({ from: field.path, type: wizardType(field.kind) }, row) }}
+                                    </td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="ls-empty" v-else-if="previewLoading">Sampling the picked files…</div>
+                        <div class="ls-empty" v-else-if="selectionCount === 0">
+                            Pick a source on the left to see its lines.
+                        </div>
+                        <div class="ls-empty" v-else>
+                            No JSON fields in these files — continue to columns to map them or add a parser.
+                        </div>
+                    </template>
+                    <template v-else>
+                        <table class="ls-pv" v-if="wizardSpecs.length > 0">
+                            <thead>
+                                <tr><th v-for="spec in wizardSpecs" :key="spec.name">{{ spec.name }}</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr v-for="(row, i) in wizardRows" :key="i">
+                                    <td v-for="spec in wizardSpecs" :key="spec.name">
+                                        {{ previewCell(spec, row) }}
+                                    </td>
+                                </tr>
+                                <tr v-if="wizardRows.length === 0">
+                                    <td class="muted">No sampled lines to preview.</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        <div class="ls-empty" v-else>
+                            Pick columns on the left to preview the resulting table.
+                        </div>
+                    </template>
+                </div>
+                <div class="ls-note">
+                    Sampled from the first lines of the selected files.
+                    Columns apply at ingest — the load replaces the buffer.
+                </div>
+
+                <div class="sources-loading" v-if="attaching || loadProgress.loading">
+                    <div class="scan-progress-track">
+                        <div class="scan-progress-fill" :style="{ width: loadProgress.percent + '%' }"></div>
+                    </div>
+                    <span class="scan-status">Loading sources… {{ loadProgress.lines.toLocaleString() }}<template
+                            v-if="loadProgress.total > 0"> of {{ loadProgress.total.toLocaleString() }}</template> lines</span>
+                </div>
+                <div class="sources-loading" v-else-if="loadProgress.lines > 0">
+                    <span class="scan-status">Loaded {{ loadProgress.lines.toLocaleString() }} lines</span>
+                </div>
+            </section>
         </div>
 
         <div class="err" v-if="error">{{ error }}</div>
         <div class="notice" v-if="notice">{{ notice }}</div>
 
-        <p class="hint" v-if="unavailable">
-            Run <code>logdy service</code> to detect and stream this host's log sources.
-        </p>
-
-        <div class="sources-loading" v-if="attaching || loadProgress.loading">
-            <div class="scan-progress-track">
-                <div class="scan-progress-fill" :style="{ width: loadProgress.percent + '%' }"></div>
-            </div>
-            <span class="scan-status">Loading sources… {{ loadProgress.lines.toLocaleString() }}<template
-                    v-if="loadProgress.total > 0"> of {{ loadProgress.total.toLocaleString() }}</template> lines</span>
-        </div>
-        <div class="sources-loading" v-else-if="loadProgress.lines > 0">
-            <span class="scan-status">Loaded {{ loadProgress.lines.toLocaleString() }} lines</span>
-        </div>
-
-        <div class="table-scroll" v-if="filtered.length > 0">
-            <table>
-                <thead>
-                    <tr>
-                        <th></th>
-                        <th>Source</th>
-                        <th>Status</th>
-                        <th>Items</th>
-                        <th>Reading</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <template v-for="detection in filtered" :key="detection.source">
-                        <tr class="source-row" :class="{ present: detection.matched }" :data-source="detection.source">
-                            <td>
-                                <input v-if="loadable(detection)" type="checkbox" :id="'source-' + detection.source"
-                                    :checked="sourceChecked(detection)" :indeterminate.prop="sourceIndeterminate(detection)"
-                                    :disabled="sourceSelectionDisabled(detection)"
-                                    @change="toggleSource(detection)" />
-                            </td>
-                            <td>
-                                <button v-if="itemsFor(detection).length > 0" class="chevron"
-                                    :title="isExpanded(detection.source) ? 'Hide the list' : 'Show what can be loaded'"
-                                    @click="toggleExpanded(detection.source)">
-                                    {{ isExpanded(detection.source) ? '▾' : '▸' }}
-                                </button>
-                                <label :for="'source-' + detection.source">{{ detection.source }}</label>
-                                <div class="muted desc">{{ detection.description }}</div>
-                                <div class="err inline" v-if="attachErrors[detection.source]">{{ attachErrors[detection.source] }}
-                                </div>
-                            </td>
-                            <td>
-                                <span class="status" :class="statusClass(detection)">{{ statusLabel(detection) }}</span>
-                                <div class="hint-inline" v-if="detection.hint">{{ detection.hint }}</div>
-                            </td>
-                            <td>
-                                <template v-if="itemsFor(detection).length > 0">
-                                    <button class="link" @click="toggleExpanded(detection.source)">
-                                        {{ itemCountLabel(detection) }} {{ isExpanded(detection.source) ? '▾' : '▸' }}
-                                    </button>
-                                </template>
-                                <span class="muted" v-else>–</span>
-                            </td>
-                            <td>
-                                <span v-if="isReading(detection.source)" class="reading">● {{ readingLabel(detection.source)
-                                    }}</span>
-                                <div class="attach-progress" v-if="loadingPercent(detection.source) !== null">
-                                    <div class="attach-progress-fill"
-                                        :style="{ width: loadingPercent(detection.source) + '%' }"></div>
-                                </div>
-                                <div class="muted read-type" v-if="isReading(detection.source)">{{
-                                    attachmentFor(detection.source)?.read_type }}
-                                    <span v-if="loadedItemsLabel(detection.source)"> · {{
-                                        loadedItemsLabel(detection.source) }}</span>
-                                </div>
-                                <span v-else class="muted">–</span>
-                            </td>
-                            <td>
-                                <button v-if="isReading(detection.source)" class="btn-sm"
-                                    @click="detach(detection.source)">Stop</button>
-                            </td>
-                        </tr>
-                        <template v-if="isExpanded(detection.source)">
-                        <tr v-for="item in itemsFor(detection)" :key="item.id"
-                            class="item-row" :data-source="detection.source">
-                            <td>
-                                <input type="checkbox" :id="'item-' + detection.source + '-' + item.id"
-                                    :checked="itemChecked(detection.source, item.id)"
-                                    :disabled="itemLoaded(detection.source, item.id)"
-                                    @change="toggleItem(detection.source, item.id)" />
-                            </td>
-                            <td class="item-cell">
-                                <div class="item-line">
-                                    <label :for="'item-' + detection.source + '-' + item.id" class="item-label"
-                                        :title="itemTitle(item)">{{ item.label }}</label>
-                                    <span v-if="item.kind === 'unit'" class="tag">service</span>
-                                </div>
-                                <div v-if="itemMeta(item) || itemDir(item)" class="muted item-dir"
-                                    :title="itemTitle(item)">{{ itemDir(item) ? itemDir(item) + (itemMeta(item) ? ' · ' : '') : '' }}{{ itemMeta(item) }}</div>
-                            </td>
-                            <td></td>
-                            <td></td>
-                            <td>
-                                <span v-if="itemLoaded(detection.source, item.id)" class="reading">● reading</span>
-                            </td>
-                            <td></td>
-                        </tr>
-                        </template>
-                    </template>
-                </tbody>
-            </table>
-        </div>
-
-        <p class="hint" v-else-if="!loading && loaded && !unavailable">
-            No log sources found on this host.
-        </p>
-        <p class="hint" v-else-if="loading">Detecting log sources…</p>
-    </div>
-
-        <div class="wizard-pane" v-if="wizardOpen">
-            <div class="wizard-head">
-                <button class="link" @click="closeWizard">← Back</button>
-                <h4>Step 2 of 2 · Columns</h4>
-                <span class="muted" v-if="wizardSamples.length > 0">
-                    sampled {{ wizardSamples.length }} file(s) · {{ wizardFields.length }} fields
-                </span>
-            </div>
-
-            <div class="wizard-modes">
-                <button :class="{ active: wizardMode === 'fields' }" @click="wizardMode = 'fields'">Fields</button>
-                <button :class="{ active: wizardMode === 'mapping' }" @click="wizardMode = 'mapping'">JSON mapping</button>
-                <button :class="{ active: wizardMode === 'parser' }" @click="wizardMode = 'parser'">Parser (plain text)</button>
-            </div>
-
-            <div v-if="wizardLoading" class="muted">Reading samples from the picked files…</div>
-            <div v-else-if="wizardError" class="wizard-error">{{ wizardError }}</div>
-
-            <template v-else>
-                <div class="wizard-files">
-                    <span class="wizard-file" v-for="sample in wizardSamples" :key="sample.item"
-                        :class="{ error: !!sample.error }" :title="sample.error || sample.item">
-                        {{ sample.label }}<template v-if="!sample.error"> · {{ sample.lines.length }} lines</template>
+        <footer class="ls-foot">
+            <div class="summary">
+                <template v-if="!wizardOpen">
+                    <span v-if="selectionCount > 0">
+                        <b>{{ selectionCount }}</b> picked<template v-if="selectedSummary.files > 0"> ·
+                            {{ selectedSummary.files }} {{ selectedSummary.files === 1 ? "file" : "files" }} ·
+                            {{ formatSize(selectedSummary.bytes) }}</template>
                     </span>
-                </div>
-
-                <template v-if="wizardMode === 'parser'">
-                    <div class="wizard-mapping-hint muted">
-                        One function per line: it receives the raw line and returns the fields.
-                        The raw line is always a column; the timestamp is required.
-                    </div>
-                    <textarea class="input wizard-mapping" v-model="parserCode" rows="10" spellcheck="false"></textarea>
-                    <div class="wizard-error" v-if="parserError">{{ parserError }}</div>
-                    <button class="btn-sm" @click="runParser">Run on the sampled lines</button>
+                    <span v-else>Pick the sources — and the files or services under them — to load into Logdy's buffer.</span>
                 </template>
-
-                <template v-if="wizardMode !== 'mapping'">
-                    <input class="input wizard-filter" v-model="wizardFilter" placeholder="Filter fields by name" />
-                    <div class="wizard-fields">
-                        <div class="wizard-field" v-for="field in wizardVisibleFields" :key="field.path"
-                            @click="wizardSelected[field.path] = !wizardSelected[field.path]">
-                            <input type="checkbox" :checked="!!wizardSelected[field.path]" />
-                            <span class="wizard-path">{{ field.path }}</span>
-                            <span class="tag" v-if="isPrevious(field.path)" title="Exact match of the previous layout">previous layout</span>
-                            <span class="tag" v-if="isSuggested(field.path, field.kind)">suggested</span>
-                            <span class="tag">{{ field.kind }}</span>
-                            <span class="wizard-files-in muted" :title="field.files.join(', ')">in
-                                {{ field.files.length }}/{{ wizardSamples.length }} files</span>
-                            <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
-                        </div>
-                        <div class="muted wizard-empty" v-if="wizardVisibleFields.length === 0">
-                            {{ wizardFields.length === 0 ? (wizardMode === 'parser' ? "Run the parser to see its fields." : "No JSON fields in the sampled lines.") : "No fields match the filter." }}
-                        </div>
-                    </div>
-                </template>
-
                 <template v-else>
-                    <div class="wizard-mapping-hint muted">
-                        One object: column name → path, or { "from": path, "type": "string|number|bool|timestamp" }.
-                        It is applied to every line.
-                    </div>
-                    <textarea class="input wizard-mapping" v-model="wizardMapping" rows="8" spellcheck="false"></textarea>
-                    <div class="wizard-error" v-if="wizardMappingState.error">{{ wizardMappingState.error }}</div>
+                    <span v-if="pendingLoad">
+                        <b>{{ pendingLoad.fileCount }}</b> {{ pendingLoad.fileCount === 1 ? "file" : "files" }} ·
+                        {{ formatSize(pendingLoad.bytes) }}
+                    </span>
+                    <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }}</span>
                 </template>
-
-                <div class="wizard-preview" v-if="wizardSpecs.length > 0">
-                    <div class="wizard-preview-row wizard-preview-head">
-                        <span>column</span><span>from</span><span>type</span><span>first line</span>
-                    </div>
-                    <div class="wizard-preview-row" v-for="spec in wizardSpecs" :key="spec.name">
-                        <span class="wizard-path">{{ spec.name }}</span>
-                        <span class="muted">{{ spec.from }}</span>
-                        <select v-if="wizardMode === 'fields'" class="input wizard-type"
-                            :value="wizardTypes[spec.from] || spec.type" @click.stop
-                            @change="wizardTypes[spec.from] = ($event.target as HTMLSelectElement).value">
-                            <option>string</option>
-                            <option>number</option>
-                            <option>bool</option>
-                            <option>timestamp</option>
-                        </select>
-                        <span v-else class="tag">{{ spec.type }}</span>
-                        <span class="muted">{{ wizardPreview(spec) }}</span>
-                    </div>
-                </div>
-
-                <div class="wizard-foot">
-                    <button :disabled="!loadReady" @click="applyWizard">
+            </div>
+            <div class="foot-actions">
+                <label class="follow-toggle"
+                    v-tooltip="'Uncheck to load the files once and stop — a snapshot without following new lines'">
+                    <input type="checkbox" v-model="followNew" /> keep following
+                </label>
+                <button v-if="!wizardOpen" @click="attachAllReadable" :disabled="readable.length === 0 || attaching"
+                    v-tooltip="'Load every readable source whole, without picking items'">Attach all readable</button>
+                <button v-if="!wizardOpen" class="ls-load" @click="attachSelected"
+                    :disabled="selectionCount === 0 || attaching">
+                    {{ attaching ? "Starting…" : `Load logs (${selectionCount})` }}
+                </button>
+                <template v-else>
+                    <button @click="closeWizard">← Back</button>
+                    <button class="ls-load" :disabled="!loadReady" @click="applyWizard">
                         <template v-if="loadReady">{{ loadLabel }}</template>
                         <template v-else>Pick a timestamp column</template>
                     </button>
-                    <span class="muted" v-if="timestampSpec">⏱ {{ timestampSpec.from }} ·
-                        the load replaces the buffer, columns apply at ingest</span>
-                    <span class="muted" v-else>the timestamp column is required — the chart is built on it</span>
-                </div>
-            </template>
-        </div>
+                </template>
+            </div>
+        </footer>
+    </div>
 </template>
+
 
 <style lang="scss" scoped>
 // Same visual language as the docker picker and the settings drawer: the
@@ -1651,6 +1827,375 @@ onMounted(() => {
     .btn-sm {
         padding: 4px 8px;
         font-size: 12px;
+    }
+
+    // ---- split-pane load modal (sources -> columns, preview always visible) ----
+    .ls-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 12px;
+        padding-right: 64px;
+    }
+
+    .ls-title {
+        display: flex;
+        align-items: center;
+        gap: 16px;
+
+        h3 {
+            margin: 0;
+            font-size: 18px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+    }
+
+    .ls-tabs {
+        display: inline-flex;
+        gap: 2px;
+        padding: 2px;
+        border-radius: 8px;
+        background: var(--hl-bg2, rgba(128, 128, 128, .25));
+    }
+
+    .ls-tab {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: none;
+        background: transparent;
+        border-radius: 6px;
+        padding: 3px 10px;
+        font-size: 12px;
+        color: var(--text-muted, #bbb);
+
+        &:hover:not(:disabled) {
+            color: var(--font);
+        }
+
+        &.on {
+            background: var(--bg, #141414);
+            color: var(--font);
+            font-weight: 600;
+            box-shadow: 0 1px 2px rgba(0, 0, 0, .12);
+        }
+
+        &:disabled {
+            opacity: .5;
+        }
+
+        .n {
+            display: inline-grid;
+            place-items: center;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            font-size: 10px;
+            border: 1px solid var(--hl-bg3, rgba(128, 128, 128, .4));
+        }
+
+        &.on .n {
+            background: var(--info, #4c9aff);
+            border-color: transparent;
+            color: #fff;
+        }
+    }
+
+    .ls-pick {
+        color: var(--text-muted, #bbb);
+        font-size: 12px;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .ls-body {
+        display: flex;
+        align-items: flex-start;
+        gap: 18px;
+        min-height: 360px;
+    }
+
+    .ls-left {
+        flex: 0 0 44%;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        border-right: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        padding-right: 18px;
+    }
+
+    .ls-right {
+        flex: 1;
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+    }
+
+    .wizard-modes button {
+        padding: 2px 8px;
+        font-size: 11px;
+    }
+
+    .wizard-type {
+        width: 104px;
+        flex: 0 0 104px;
+        padding: 2px 4px;
+        font-size: 11px;
+    }
+
+    // the pane is now a column, not the old full-overlay view
+    .wizard-pane {
+        position: static;
+        inset: auto;
+        z-index: auto;
+        background: transparent;
+        padding: 0;
+        overflow: visible;
+        border-radius: 0;
+    }
+
+    .pane-title {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 8px;
+
+        .t {
+            font-size: 12px;
+            font-weight: 700;
+        }
+
+        .hint {
+            margin: 0;
+            font-size: 11px;
+        }
+    }
+
+    .ls-search {
+        display: flex;
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .source-list {
+        overflow-y: auto;
+        max-height: min(420px, 46vh);
+        border: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        border-radius: 10px;
+        padding: 2px 6px;
+    }
+
+    .ls-src {
+        border-bottom: 1px solid var(--hl-bg, rgba(128, 128, 128, .12));
+
+        &:last-child {
+            border-bottom: 0;
+        }
+    }
+
+    .source-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 4px;
+    }
+
+    .ls-src-name {
+        flex: 1;
+        min-width: 0;
+
+        .nm {
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .desc {
+            font-size: 11px;
+            line-height: 1.4;
+            max-width: none;
+        }
+    }
+
+    .ls-src-meta {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 2px;
+        font-size: 11px;
+        white-space: nowrap;
+        flex: 0 0 auto;
+    }
+
+    .item-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 4px 4px 4px 28px;
+        font-size: 12px;
+
+        &:hover {
+            background: var(--hl-bg, rgba(128, 128, 128, .08));
+        }
+
+        .sz {
+            margin-left: auto;
+            font-size: 11px;
+            white-space: nowrap;
+        }
+    }
+
+    .ls-reading {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 2px 4px 6px 28px;
+        font-size: 11px;
+        flex-wrap: wrap;
+    }
+
+    .ls-buffer {
+        margin-top: 12px;
+        padding-top: 10px;
+        border-top: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        font-size: 12px;
+    }
+
+    .ls-ts {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border: 1px solid var(--info, #4c9aff);
+        border-radius: 8px;
+        padding: 6px 8px;
+        margin: 2px 0 8px;
+
+        .lbl {
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: .04em;
+            text-transform: uppercase;
+            color: var(--info, #4c9aff);
+            white-space: nowrap;
+        }
+
+        select.input {
+            flex: 1;
+            min-width: 0;
+        }
+
+        .req {
+            font-size: 11px;
+            white-space: nowrap;
+        }
+    }
+
+    .ls-preview {
+        border: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        border-radius: 10px;
+        overflow: auto;
+        min-height: 170px;
+        max-height: min(380px, 42vh);
+        font-size: 12px;
+    }
+
+    .ls-pv {
+        width: 100%;
+        border-collapse: collapse;
+        font-family: var(--font-mono, ui-monospace, Menlo, monospace);
+        font-size: 11.5px;
+
+        th {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            text-align: left;
+            font-family: inherit;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: .04em;
+            text-transform: uppercase;
+            color: var(--text-muted, #bbb);
+            padding: 6px 8px;
+            border-bottom: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+            background: var(--hl-bg, rgba(128, 128, 128, .12));
+            white-space: nowrap;
+        }
+
+        td {
+            padding: 5px 8px;
+            border-bottom: 1px solid var(--hl-bg, rgba(128, 128, 128, .12));
+            white-space: nowrap;
+            max-width: 260px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        tr:last-child td {
+            border-bottom: 0;
+        }
+    }
+
+    .ls-empty {
+        padding: 22px 14px;
+        color: var(--text-muted, #bbb);
+        font-size: 12px;
+        line-height: 1.5;
+    }
+
+    .ls-note {
+        margin: 8px 0 0;
+        color: var(--text-muted, #bbb);
+        font-size: 11px;
+        line-height: 1.5;
+    }
+
+    .ls-foot {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        border-top: 1px solid var(--hl-bg, rgba(128, 128, 128, .25));
+        margin-top: 12px;
+        padding-top: 10px;
+        font-size: 12px;
+
+        .summary {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            min-width: 0;
+            color: var(--text-muted, #bbb);
+
+            b {
+                color: var(--font);
+            }
+        }
+
+        .foot-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 0 0 auto;
+        }
+    }
+
+    .ls-load {
+        background: var(--info, #4c9aff);
+        border-color: transparent;
+        color: #fff;
+        font-weight: 600;
+
+        &:hover:not(:disabled) {
+            background: color-mix(in srgb, var(--info, #4c9aff) 85%, black);
+            border-color: transparent;
+        }
     }
 }
 </style>

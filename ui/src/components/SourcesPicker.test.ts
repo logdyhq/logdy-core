@@ -98,18 +98,18 @@ const buttonByText = (wrapper: ReturnType<typeof mountPicker>, text: string) =>
 const loadThroughWizard = async (wrapper: ReturnType<typeof mountPicker>) => {
     await buttonByText(wrapper, "Load logs").trigger("click")
     await flushPromises()
-    await wrapper.find(".wizard-foot button").trigger("click")
+    await wrapper.find(".ls-load").trigger("click")
     await flushPromises()
 }
 
 const rowOf = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
-    wrapper.find(`tr.source-row[data-source="${source}"]`)
+    wrapper.findAll(".ls-src").find(r => r.find(`.source-row[data-source="${source}"]`).exists())!
 
 const rowCheckbox = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
     rowOf(wrapper, source).find("input[type='checkbox']")
 
 const itemRows = (wrapper: ReturnType<typeof mountPicker>, source: string) =>
-    wrapper.findAll(`tr.item-row[data-source="${source}"]`)
+    wrapper.findAll(`.item-row[data-source="${source}"]`)
 
 describe("SourcesPicker", () => {
     beforeEach(() => {
@@ -462,7 +462,7 @@ describe("SourcesPicker", () => {
 
         await buttonByText(wrapper, "Attach all readable").trigger("click")
         await flushPromises()
-        await wrapper.find(".wizard-foot button").trigger("click")
+        await wrapper.find(".ls-load").trigger("click")
         await flushPromises()
 
         // no items map: everything loads whole, and "nothing to load" sources
@@ -727,10 +727,50 @@ describe("the columns wizard", () => {
         },
     })
 
+    it("switches to the columns step from the tab and back to the sources step", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        const tab = (label: string) => wrapper.findAll(".ls-tab").find(b => b.text().includes(label))!
+        expect(tab("Columns").attributes("disabled")).toBeDefined()
+
+        await rowCheckbox(wrapper, "pm2").setValue(true)
+        await flushPromises()
+        expect(tab("Columns").attributes("disabled")).toBeUndefined()
+
+        await tab("Columns").trigger("click")
+        await flushPromises()
+        expect(wrapper.find(".wizard-pane").exists()).toBe(true)
+        expect(wrapper.find(".source-list").exists()).toBe(false)
+
+        await tab("Sources").trigger("click")
+        await flushPromises()
+        expect(wrapper.find(".source-list").exists()).toBe(true)
+    })
+
+    it("samples the picked files and shows the detected fields on the sources step", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowCheckbox(wrapper, "pm2").setValue(true)
+        await flushPromises()
+        // the preview fetch is debounced: give it its window
+        await new Promise(resolve => setTimeout(resolve, 350))
+        await flushPromises()
+
+        expect(api.client.sourcesSample).toHaveBeenCalledWith("secret", "pm2", ["/a.log", "/b.log"], 5)
+        expect(wrapper.find(".ls-preview .ls-pv").exists()).toBe(true)
+        expect(wrapper.find(".ls-preview").text()).toContain("ts")
+    })
+
     const openWizardOnBoth = async (wrapper: ReturnType<typeof mountPicker>) => {
         await rowOf(wrapper, "pm2").find("button.chevron").trigger("click")
         await flushPromises()
-        const itemBoxes = wrapper.findAll("tr.item-row input[type=checkbox]")
+        const itemBoxes = wrapper.findAll(".item-row input[type=checkbox]")
         await itemBoxes[0].setValue(true)
         await itemBoxes[1].setValue(true)
         await buttonByText(wrapper, "Load logs").trigger("click")
@@ -776,13 +816,11 @@ describe("the columns wizard", () => {
             .find(r => r.find(".wizard-path").text() === "message")!
         await messageRow.trigger("click")
         await flushPromises()
-        const previewRow = wrapper.findAll(".wizard-preview-row")
-            .find(r => r.find(".wizard-path").exists() && r.find(".wizard-path").text() === "message")!
-        await previewRow.find("select.wizard-type").setValue("bool")
+        await messageRow.find("select.wizard-type").setValue("bool")
         await flushPromises()
 
         // the load can run: the footer button names the files
-        await wrapper.find(".wizard-foot button").trigger("click")
+        await wrapper.find(".ls-load").trigger("click")
         await flushPromises()
 
         const emitted = (wrapper.emitted()["replace-columns"] as any[])[0][0]
@@ -845,7 +883,7 @@ describe("the columns wizard", () => {
         // the detected timestamp is picked and the load is ready
         const rows = wrapper.findAll(".wizard-field")
         expect(rows.some(r => r.find(".wizard-path").text() === "timestamp")).toBe(true)
-        expect(wrapper.find(".wizard-foot button").attributes("disabled")).toBeUndefined()
+        expect(wrapper.find(".ls-load").attributes("disabled")).toBeUndefined()
     })
 
     it("refuses a broken mapping instead of guessing", async () => {
@@ -903,9 +941,9 @@ describe("editing the current load's columns", () => {
         const picked = wrapper.findAll(".wizard-field input[type=checkbox]")
             .filter(c => (c.element as HTMLInputElement).checked)
         expect(picked).toHaveLength(2)
-        expect(wrapper.find(".wizard-foot button").text()).toContain("Apply columns & reload")
+        expect(wrapper.find(".ls-load").text()).toContain("Apply columns & reload")
 
-        await wrapper.find(".wizard-foot button").trigger("click")
+        await wrapper.find(".ls-load").trigger("click")
         await flushPromises()
 
         expect(wrapper.emitted()["replace-columns"]).toBeTruthy()
@@ -977,7 +1015,7 @@ describe("load modes and label states", () => {
         const wrapper = mountPicker()
         await flushPromises()
 
-        await wrapper.find("input[type=checkbox]").setValue(false)
+        await wrapper.find(".follow-toggle input[type=checkbox]").setValue(false)
         await rowCheckbox(wrapper, "pm2").setValue(true)
         await loadThroughWizard(wrapper)
 

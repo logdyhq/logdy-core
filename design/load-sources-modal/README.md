@@ -1,5 +1,13 @@
 # Load sources modal — 4 UX variants
 
+> **Status:** the review picked **B — Split-pane explorer**. It is implemented in
+> `ui/src/components/SourcesPicker.vue` (Sources / Columns tabs in the header,
+> sources or fields on the left, the live preview on the right, timestamp pinned,
+> footer summary + keep-following). The static mockups below are the design record;
+> the shipped modal follows B's layout with the app's own tokens. Real captures:
+> `screenshots/implemented-step1.png` (sources + live preview) and
+> `screenshots/implemented-step2.png` (columns + preview).
+
 A design exploration for the two-step **Load sources** modal:
 
 1. **Source selection** — pick sources and the files/units under them.
