@@ -27,8 +27,6 @@ const props = defineProps<{
     bucketOverride: number
     /** True when the chart is drawing a zoomed window, not the whole buffer. */
     zoomed: boolean
-    /** True while the chart data is being computed on the backend. */
-    loading?: boolean
     /** The time span of the rows on screen, and how many there are. */
     visible: { from: number, to: number, count: number } | null
     /** Records matching the query inside the selected window (0: not known yet). */
@@ -523,7 +521,6 @@ const onGroupChoice = (value: string) => {
         :style="{ height: chartHeight + 'px' }" :data-height="chartHeight"
         :data-from-ts="histogram?.firstTs ?? 0" :data-to-ts="histogram?.lastTs ?? 0" @pointerdown="onPointerDown"
         @pointermove="onPointerMove" @pointerup="onPointerUp" @pointercancel="onPointerUp">
-        <div class="panel-progress" v-if="loading"></div>
         <div class="timeline-bars" v-if="hasData" :class="{ 'has-preview': previewing }" :style="{ height: barHeight + 'px' }">
             <div v-if="readingBand" class="timeline-reading" :style="readingBand"></div>
             <div v-for="(height, index) in scaled" :key="index" class="timeline-bar"

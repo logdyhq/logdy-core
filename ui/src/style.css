@@ -16,6 +16,7 @@ body.dark {
   
   --font: #efefef;
   --bg: #242424;
+  --surface: #2e2e2e;
   --hl-bg: #373737;
   --hl-bg2: #3f3f3f;
   --hl-bg3: #595959;
@@ -29,6 +30,7 @@ body.light{
   color: #213547;
   --font: #303030;
   --bg: #f8f8f8;
+  --surface: #ffffff;
   --hl-bg: #e0e0e0;
   --hl-bg2: #9d9d9d;
   --hl-bg3: #8c8c8c;
@@ -43,6 +45,7 @@ body.light{
     color-scheme: light;
     --font: #303030;
     --bg: #f8f8f8;
+    --surface: #ffffff;
     --hl-bg: #e0e0e0;
     --hl-bg2: #9d9d9d;
     --hl-bg3: #8c8c8c;
@@ -55,6 +58,7 @@ body.light{
     color-scheme: dark;
     --font: #efefef;
     --bg: #242424;
+    --surface: #2e2e2e;
     --hl-bg: #373737;
     --hl-bg2: #3f3f3f;
     --hl-bg3: #595959;

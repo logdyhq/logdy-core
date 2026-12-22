@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { StyleValue, computed, nextTick, onMounted, ref, watch } from 'vue';
+import { StyleValue, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Column } from "./types"
 import { Layout } from "./config"
 import { columnFromField, type ColumnType } from "./rows"
@@ -17,6 +17,7 @@ import DockerPicker from "./components/DockerPicker.vue"
 import SourcesPicker from "./components/SourcesPicker.vue"
 import DoubleLeft from "./components/icon/DoubleLeft.vue"
 import DoubleRight from "./components/icon/DoubleRight.vue"
+import Dots from "./components/icon/Dots.vue"
 import Flag from "./components/icon/Flag.vue"
 import ArrowRightUp from "./components/icon/ArrowRightUp.vue"
 import HideColumnIcon from "./components/HideColumnIcon.vue"
@@ -64,6 +65,41 @@ console.log("Logdy version", __APP_VERSION__)
 
 const toggleLeftCol = () => {
   leftColHidden.value = !leftColHidden.value
+}
+
+/** The left column's one context menu (buffer details, actions, facet order). */
+const colMenuOpen = ref<boolean>(false)
+
+const closeColMenuOnEscape = (event: KeyboardEvent) => {
+  if (event.key === "Escape") {
+    colMenuOpen.value = false
+  }
+}
+
+watch(colMenuOpen, (open) => {
+  if (open) {
+    document.addEventListener("keydown", closeColMenuOnEscape)
+  } else {
+    document.removeEventListener("keydown", closeColMenuOnEscape)
+  }
+})
+
+onBeforeUnmount(() => {
+  document.removeEventListener("keydown", closeColMenuOnEscape)
+})
+
+watch(leftColHidden, () => {
+  colMenuOpen.value = false
+})
+
+const openExport = () => {
+  colMenuOpen.value = false
+  store.modalShow = "export-logs"
+}
+
+const resetFilters = () => {
+  colMenuOpen.value = false
+  store.resetAllFiltersAndFacets()
 }
 
 const shouldStickToBottom = () => {
@@ -607,19 +643,90 @@ const activeOps = computed(() => {
         scanned: p?.scanned ?? 0,
         total: p?.total ?? 0,
         matched: p?.matched ?? 0,
+        elapsedMs: p?.elapsed_ms ?? 0,
         percent: p && p.total > 0 ? Math.min(100, Math.round((p.scanned / p.total) * 100)) : 0,
       }
     })
 })
 
-/** How full the buffer's memory budget is. */
-const bufferPercent = computed(() => {
-  const stats = store.bufferStats
-  if (!stats || stats.bytes_limit <= 0) {
-    return 0
+/** Operations shorter than this are not worth a status flash: the routine
+ *  facet recount every second would otherwise blink the status line. */
+const STATUS_SETTLE_MS = 400
+
+/** The one operation the status line and the rail name while something heavy
+ *  loads. Quick page reads only flip the loading flag and stay invisible. */
+const leadingOp = computed(() => activeOps.value.find(op => {
+  if (op.total <= 0 && op.scanned <= 0) {
+    return false
   }
-  return Math.min(100, Math.round((stats.bytes / stats.bytes_limit) * 100))
+  // a source load reports no elapsed time; it is a user action worth naming at once
+  return op.name === "sources" || op.elapsedMs >= STATUS_SETTLE_MS
+}) ?? null)
+
+/** One line per operation: what is running and how far. The status line keeps
+ *  it to the progress; the hover title adds what it matched. */
+const opText = (op: { label: string, scanned: number, total: number, matched: number, percent: number },
+  withMatches = false) => {
+  let text = op.label
+  if (op.total > 0) {
+    text += ` ${op.percent}% · ${op.scanned.toLocaleString()} of ${op.total.toLocaleString()} lines`
+  } else if (op.scanned > 0) {
+    text += ` ${op.scanned.toLocaleString()} lines`
+  }
+  if (withMatches && op.matched > 0) {
+    text += ` · ${op.matched.toLocaleString()} matches`
+  }
+  return text
+}
+
+/** The left column's single status line: what is loading, else what the buffer
+ *  holds. It replaces the stacked stats/loaded/read lines in one row. */
+const counterLine = computed(() => {
+  if (leadingOp.value) {
+    return opText(leadingOp.value)
+  }
+  const stats = store.bufferStats
+  if (stats) {
+    let text = `${stats.records.toLocaleString()} records · ${formatBytes(stats.bytes)}`
+    if (stats.bytes_limit > 0) {
+      text += ` of ${formatBytes(stats.bytes_limit)}`
+    }
+    return text
+  }
+  return store.scanLabel
 })
+
+/** Hover text for the status line: every operation, the buffer and the read. */
+const counterTitle = computed(() => {
+  const parts: string[] = []
+  for (const op of activeOps.value) {
+    parts.push(opText(op, true) + (op.title ? ` — ${op.title}` : ""))
+  }
+  if (parts.length === 0) {
+    parts.push(`${store.displayRows.length.toLocaleString()} rows on screen`)
+  }
+  const stats = store.bufferStats
+  if (stats) {
+    let buffer = `${stats.records.toLocaleString()} records · ${formatBytes(stats.bytes)}`
+    if (stats.bytes_limit > 0) {
+      buffer += ` of ${formatBytes(stats.bytes_limit)}`
+    }
+    if (stats.rss_bytes) {
+      buffer += ` · process ${formatBytes(stats.rss_bytes)}`
+    }
+    parts.push(buffer)
+  }
+  if (sourcesLoaded.value) {
+    parts.push(sourcesLoaded.value)
+  }
+  parts.push(store.scanLabel)
+  return parts.join(" · ")
+})
+
+/** The rail under the status line: the leading op's progress. Its height is
+ *  reserved, so any operation can run without the facets below moving. */
+const railPercent = computed(() => leadingOp.value?.percent ?? 0)
+const railIndeterminate = computed(() => leadingOp.value !== null && railPercent.value === 0)
 
 const formatBytes = (bytes: number): string => {
   if (bytes >= 1 << 30) {
@@ -718,7 +825,6 @@ const changeDemoMode = (mode: "json" | "string") => {
     </div>
     <TimelineChart :histogram="store.histogram" :from="store.datepicker.from" :to="store.datepicker.to"
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
-      :loading="store.histogramLoading"
       :window-count="store.facetRecords" :group-by="store.groupBy" :facet-names="Object.keys(store.facets)"
       :chart-height="store.chartHeight" @height="store.setChartHeight"
       @range="applyTimelineRange" @zoomout="store.zoomOut" @resetzoom="store.resetZoom" @bar="jumpToWindow"
@@ -727,66 +833,85 @@ const changeDemoMode = (mode: "json" | "string") => {
       <div style="position: relative">
         <div class="left-col" :style="{ width: store.layout.settings.leftColWidth + 'px' }"
           :class="{ empty: leftColHidden }">
-          <div style="position:absolute; right: 0; cursor: pointer;">
-            <DoubleLeft v-if="!leftColHidden" style="height: 25px; width: 25px;" @click="toggleLeftCol" />
-            <DoubleRight v-if="leftColHidden" style="height: 25px; width: 25px;" @click="toggleLeftCol" />
+          <div class="left-corner">
+            <button v-if="!leftColHidden" class="left-corner-btn" :class="{ open: colMenuOpen }"
+              aria-haspopup="menu" :aria-expanded="colMenuOpen" aria-label="Column options"
+              v-tooltip="'Buffer, actions and facet order'" @click="colMenuOpen = !colMenuOpen">
+              <Dots width="16" height="16" />
+            </button>
+            <DoubleLeft v-if="!leftColHidden" class="left-corner-collapse" @click="toggleLeftCol" />
+            <DoubleRight v-if="leftColHidden" class="left-corner-collapse" @click="toggleLeftCol" />
           </div>
           <template v-if="!leftColHidden">
             <div class="counter">
-              <div class="buffer-stats" v-if="store.bufferStats"
-                :title="'What the buffer holds in memory, and what it may hold'">
-                <span class="buffer-stats-line">
-                  {{ store.bufferStats.records.toLocaleString() }} records ·
-                  {{ formatBytes(store.bufferStats.bytes) }}<template
-                    v-if="store.bufferStats.bytes_limit > 0"> of {{ formatBytes(store.bufferStats.bytes_limit) }}</template><template
-                    v-if="store.bufferStats.rss_bytes"> · process {{ formatBytes(store.bufferStats.rss_bytes) }}</template>
-                </span>
-                <div class="scan-progress-track buffer-stats-bar" v-if="store.bufferStats.bytes_limit > 0">
-                  <div class="scan-progress-fill" :style="{ width: bufferPercent + '%' }"></div>
-                </div>
+              <div class="counter-line">
+                <span class="counter-text" :title="counterTitle">{{ counterLine }}</span>
               </div>
-              <div class="scan-progress" v-for="op in activeOps" :key="op.name" :title="op.title">
-                <div class="scan-progress-track">
-                  <div class="scan-progress-fill" :style="{ width: op.percent + '%' }"></div>
-                </div>
-                <span class="scan-status">{{ op.label }}<template v-if="op.total > 0">
-                    {{ op.scanned.toLocaleString() }} of {{ op.total.toLocaleString() }} lines</template><template
-                    v-else-if="op.scanned > 0"> {{ op.scanned.toLocaleString() }} lines</template><template
-                    v-if="op.matched > 0"> · {{ op.matched.toLocaleString() }} matches</template></span>
+              <div class="counter-rail" :class="{ on: !!leadingOp, indeterminate: railIndeterminate }">
+                <span :style="{ width: railPercent + '%' }"></span>
               </div>
-              <div class="window-range" v-if="sourcesLoaded">{{ sourcesLoaded }}</div>
-              <span class="scan-status" v-if="activeOps.length === 0"
-                :title="`${store.displayRows.length} rows on screen`">{{ store.scanLabel }}</span>
-              <div class="window-range dropped-note" v-if="store.droppedCount > 0"
-                :title="'The buffer dropped its oldest records to stay within --buffer-size / --max-message-count'">
-                {{ store.droppedCount.toLocaleString() }} oldest dropped · buffer full
-              </div>
-              <br />
-              <button class="btn-sm" style="margin-top:4px" @click="store.modalShow = 'export-logs'">Export
-                messages</button>
-              <button class="btn-sm" style="margin-top:4px" @click="store.resetAllFiltersAndFacets()">Reset all
-                filters</button>
-              <div v-if="store.correlationFilter" class="alert alert-info"
-                style="margin-top: 10px; margin:10px; font-size: 13px">
-                Correlation filter active ({{ store.correlationFilter }})
-                <br />
-                Change resolution:
-                <button class="btn-sm" @click="changeTraceResolution(1)">-</button>
-                <button class="btn-sm" @click="changeTraceResolution(-1)">+</button>
-                <br />
-                <button class="btn-sm" style="margin-top:4px" @click="store.resetCorrelationFilter()">Reset correlation
-                  filter</button>
-              </div>
-              <br />
-              <span class="sort-label">Sort facets </span>
-              <button class="btn-sm" @click="store.facetSort = 'label'"
-                :disabled="store.facetSort === 'label'">Label</button>
-              <button class="btn-sm" @click="store.facetSort = 'count'"
-                :disabled="store.facetSort === 'count'">Count</button>
             </div>
             <FacetComponent :facets="store.facets" :sort="store.facetSort" />
           </template>
         </div>
+        <template v-if="colMenuOpen && !leftColHidden">
+          <div class="left-menu-overlay" @click="colMenuOpen = false"></div>
+          <div class="left-menu">
+            <button class="left-menu-item" @click="openExport">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M8 2v8M5 7l3 3 3-3M3 12v2h10v-2" />
+              </svg>
+              Export messages
+            </button>
+            <button class="left-menu-item" @click="resetFilters">
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"
+                stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 8a5 5 0 1 0 1.5-3.5M3 3v3h3" />
+              </svg>
+              Reset all filters
+            </button>
+            <div class="left-menu-sep"></div>
+            <div class="left-menu-label">Sort facets</div>
+            <div class="left-menu-seg">
+              <button :class="{ on: store.facetSort === 'label' }" @click="store.facetSort = 'label'">Label</button>
+              <button :class="{ on: store.facetSort === 'count' }" @click="store.facetSort = 'count'">Count</button>
+            </div>
+            <template v-if="store.correlationFilter">
+              <div class="left-menu-sep"></div>
+              <div class="left-menu-label">Correlation {{ store.correlationFilter }}</div>
+              <div class="left-menu-seg">
+                <button @click="changeTraceResolution(1)">-</button>
+                <button @click="changeTraceResolution(-1)">+</button>
+                <button @click="store.resetCorrelationFilter()">Reset</button>
+              </div>
+            </template>
+            <template v-if="store.droppedCount > 0">
+              <div class="left-menu-sep"></div>
+              <div class="left-menu-warn"
+                v-tooltip="'The buffer dropped its oldest records to stay within --buffer-size / --max-message-count'">
+                {{ store.droppedCount.toLocaleString() }} oldest dropped · buffer full
+              </div>
+            </template>
+            <div class="left-menu-sep"></div>
+            <div class="left-menu-meta">
+              <div v-if="store.bufferStats" class="left-menu-kv">
+                <span>Buffer</span>
+                <b>{{ store.bufferStats.records.toLocaleString() }} records · {{ formatBytes(store.bufferStats.bytes) }}<template
+                    v-if="store.bufferStats.bytes_limit > 0"> of {{ formatBytes(store.bufferStats.bytes_limit) }}</template></b>
+              </div>
+              <div v-if="store.bufferStats?.rss_bytes" class="left-menu-kv">
+                <span>Process</span><b>{{ formatBytes(store.bufferStats.rss_bytes) }}</b>
+              </div>
+              <div v-if="sourcesLoaded" class="left-menu-kv">
+                <span>Loaded</span><b>{{ sourcesLoaded }}</b>
+              </div>
+              <div class="left-menu-kv">
+                <span>Last read</span><b>{{ store.scanLabel }}</b>
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
 
       <div>

@@ -11,8 +11,8 @@ test.describe("breser filtering", () => {
 
     test("shows every record without a query", async ({ page }) => {
         expect(await rowCount(page)).toBe(RECORDS)
-        // what the buffer holds is the buffer stats' job now
-        await expect(page.locator(".buffer-stats")).toContainText(`${RECORDS} records`)
+        // what the buffer holds is the one status line's job now
+        await expect(page.locator(".counter-text")).toContainText(`${RECORDS} records`)
     })
 
     for (const { query, count, label } of QUERY_COUNTS) {

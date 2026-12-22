@@ -40,7 +40,6 @@ const formatNumber = (num: number): string => {
 
 
 <template>
-    <div class="panel-progress" v-if="useMainStore().facetsLoading"></div>
     <div v-for="f in facetsSorted" class="facet">
         <div class="facet-header">
             <span class="facet-title" @click="f.toggled = !f.toggled">

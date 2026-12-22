@@ -37,6 +37,9 @@
     align-items: center;
     flex-direction: row;
     padding: 8px;
+    // the table's row count changes the flex shrink of the shell; the bar
+    // keeps its height so a search never nudges the whole window
+    flex: 0 0 auto;
   
   
     &div {
@@ -310,33 +313,14 @@
       }
   
       .counter {
-        text-align: center;
-        padding-bottom: 10px;
-        // the collapse chevron is positioned over the column's top-right corner
-        padding-right: 24px;
-
-        .sort-label{
-          font-size: 12px;
-        }
+        // the corner icons (menu + collapse) sit over the top-right
+        padding: 1px 52px 4px 1px;
       }
 
-      // narrow column: the header shrinks instead of running under the chevron
+      // narrow column: the status line shrinks instead of running under the corner
       @container (max-width: 215px) {
         .counter {
-          padding-right: 20px;
-
-          .scan-status {
-            font-size: 11px;
-          }
-
-          .sort-label {
-            font-size: 10.5px;
-          }
-
-          .btn-sm {
-            font-size: 10.5px;
-            padding: 3px 5px;
-          }
+          padding-right: 48px;
         }
       }
   
@@ -767,41 +751,197 @@
     transition: width 0.3s ease;
   }
 
-  .buffer-stats {
-    margin: 2px 0 6px;
+  // The left column's single status line. It says what is loading, else what
+  // the buffer holds; the rail under it has a reserved height, so a load state
+  // never pushes the facets below.
+  .counter-text {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
     font-size: 11.5px;
+    line-height: 18px;
     color: var(--text-muted, #bbb);
     font-variant-numeric: tabular-nums;
   }
 
-  .buffer-stats-bar {
-    margin-top: 3px;
+  .counter-rail {
     height: 2px;
-  }
-
-  // A heavy backend operation says so on the panel it feeds: a thin moving
-  // line, not a spinner over the data.
-  .panel-progress {
-    height: 2px;
-    margin: -4px 0 6px;
+    margin-top: 6px;
     border-radius: 2px;
-    background: linear-gradient(
-      90deg,
-      transparent 0%,
-      color-mix(in srgb, var(--info, #4c9aff) 70%, transparent) 45%,
-      transparent 90%
-    );
-    background-size: 200% 100%;
-    animation: panel-progress 1.1s linear infinite;
+    background: color-mix(in srgb, var(--hl-bg) 75%, transparent);
+    overflow: hidden;
+
+    > span {
+      display: block;
+      height: 100%;
+      width: 0;
+      border-radius: 2px;
+      background: var(--info);
+      transition: width .2s ease;
+    }
+
+    &.indeterminate > span {
+      width: 35% !important;
+      animation: counter-rail-slide 1.1s ease-in-out infinite;
+    }
   }
 
-  @keyframes panel-progress {
-    from { background-position: 200% 0; }
-    to { background-position: -200% 0; }
+  @keyframes counter-rail-slide {
+    from { transform: translateX(-110%); }
+    to { transform: translateX(320%); }
   }
 
-  .scan-progress {
-    margin: 2px 0 4px;
+  // Corner of the left column: the one menu icon and the collapse chevron.
+  .left-corner {
+    position: absolute;
+    top: 4px;
+    right: 2px;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+
+  .left-corner-btn {
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted, #bbb);
+    cursor: pointer;
+
+    &:hover,
+    &.open {
+      background: var(--hl-bg);
+      color: var(--font);
+    }
+  }
+
+  .left-corner-collapse {
+    width: 25px;
+    height: 25px;
+    color: var(--text-muted, #bbb);
+    cursor: pointer;
+
+    &:hover {
+      color: var(--font);
+    }
+  }
+
+  .left-menu-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+  }
+
+  .left-menu {
+    position: absolute;
+    top: 32px;
+    right: 2px;
+    z-index: 41;
+    box-sizing: border-box;
+    width: 252px;
+    padding: 5px;
+    background: var(--surface, #ffffff);
+    border: 1px solid var(--hl-bg2);
+    border-radius: 10px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, .18), 0 1px 3px rgba(0, 0, 0, .08);
+    font-size: 12px;
+    color: var(--font);
+  }
+
+  .left-menu-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--font);
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+
+    &:hover {
+      background: var(--hl-bg);
+    }
+  }
+
+  .left-menu-sep {
+    height: 1px;
+    margin: 5px 2px;
+    background: var(--hl-bg);
+  }
+
+  .left-menu-label {
+    padding: 5px 9px 3px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+    color: var(--text-muted, #bbb);
+  }
+
+  .left-menu-seg {
+    display: flex;
+    gap: 4px;
+    padding: 0 6px 4px;
+
+    button {
+      flex: 1;
+      padding: 5px 6px;
+      border: 1px solid var(--hl-bg);
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-muted, #bbb);
+      font-size: 11.5px;
+      cursor: pointer;
+
+      &:hover {
+        background: var(--hl-bg);
+        color: var(--font);
+      }
+
+      &.on {
+        border-color: var(--info);
+        background: color-mix(in srgb, var(--info) 25%, transparent);
+        color: var(--font);
+        font-weight: 600;
+      }
+    }
+  }
+
+  .left-menu-warn {
+    padding: 4px 9px;
+    font-size: 11.5px;
+    color: var(--danger, #ff8282);
+  }
+
+  .left-menu-meta {
+    padding: 3px 9px 5px;
+    font-size: 11px;
+    color: var(--text-muted, #bbb);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .left-menu-kv {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 2px 0;
+
+    b {
+      color: var(--font);
+      font-weight: 600;
+      text-align: right;
+    }
   }
 
   .scan-progress-track {
@@ -816,13 +956,6 @@
     border-radius: 2px;
     background: var(--info, #3b82f6);
     transition: width 0.2s ease;
-  }
-
-  .window-range {
-    margin-top: 4px;
-    font-size: 11.5px;
-    color: var(--text-muted, #bbb);
-    font-variant-numeric: tabular-nums;
   }
 
   .kdb, kbd {

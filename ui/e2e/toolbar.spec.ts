@@ -96,10 +96,12 @@ test.describe("paging the window", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
 
-        const label = await page.innerText(".scan-status")
+        // the read timing lives in the column's one menu now
+        await page.locator(".left-corner-btn").click()
+        const label = await page.locator(".left-menu").innerText()
 
         // milliseconds below a second, seconds above it
-        expect(label).toMatch(/^read in (\d+ ms|\d+\.\d{2} s)$/)
+        expect(label).toMatch(/read in (\d+ ms|\d+\.\d{2} s)/)
         expect(label).not.toContain("shown")
     })
 
@@ -706,7 +708,9 @@ test.describe("grouping the chart by a facet", () => {
         await page.goto("/")
         await waitForRows(page, 100)
 
-        await expect(page.getByText(/read in \d+ ms/)).toBeVisible()
+        await page.locator(".left-corner-btn").click()
+        await expect(page.locator(".left-menu")).toBeVisible()
+        await expect(page.locator(".left-menu").getByText(/read in \d+ ms/)).toBeVisible()
     })
 })
 
@@ -810,5 +814,71 @@ test.describe("resizing the chart", () => {
 
         expect(await dropdownLabel(page, "group")).toBe(chosen)
         await expect(page.locator(".timeline-legend")).toBeVisible()
+    })
+})
+
+test.describe("the column menu", () => {
+    test("holds the actions, the buffer and the read under one icon", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 100)
+
+        await page.locator(".left-corner-btn").click()
+        const menu = page.locator(".left-menu")
+        await expect(menu).toBeVisible()
+        await expect(menu).toContainText("Export messages")
+        await expect(menu).toContainText("Reset all filters")
+        await expect(menu).toContainText("Sort facets")
+        await expect(menu).toContainText("Buffer")
+        await expect(menu).toContainText(/records · .* of /)
+        await expect(menu).toContainText("Last read")
+        await expect(menu).toContainText(/read in \d+ ms/)
+
+        // Escape closes it and leaves the column as it was
+        await page.keyboard.press("Escape")
+        await expect(menu).toHaveCount(0)
+    })
+
+    test("opens the export dialog from the menu", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 100)
+
+        await page.locator(".left-corner-btn").click()
+        await page.locator(".left-menu").getByRole("button", { name: "Export messages" }).click()
+        await expect(page.locator(".modal")).toContainText("Full row")
+        await expect(page.locator(".left-menu")).toHaveCount(0)
+    })
+
+    test("sorts the facets from the menu", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 100)
+
+        await page.locator(".left-corner-btn").click()
+        await page.locator(".left-menu-seg").getByRole("button", { name: "Count" }).click()
+        await expect(page.locator(".left-menu-seg button.on")).toHaveText("Count")
+    })
+
+    test("the facets stay put while the status line shows a scan", async ({ page }) => {
+        await page.goto("/")
+        await waitForRows(page, 100)
+
+        // the status line is one fixed-height line with a reserved rail; the
+        // facets start right below the counter and stay there
+        const offset = async () => {
+            const counter = (await page.locator(".counter").boundingBox())!
+            const facet = (await page.locator(".left-col .facet").first().boundingBox())!
+            return { text: (await page.locator(".counter-text").boundingBox())!.height, gap: facet.y - counter.y }
+        }
+        const before = await offset()
+
+        await search(page, 'level == "error"')
+        await expect.poll(() => rowCount(page)).toBe(34)
+
+        const during = await offset()
+        expect(during.text).toBe(before.text)
+        expect(during.gap).toBe(before.gap)
+
+        // one status line and one rail: no extra bars are ever added
+        await expect(page.locator(".counter-text")).toHaveCount(1)
+        await expect(page.locator(".counter-rail")).toHaveCount(1)
     })
 })
