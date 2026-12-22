@@ -358,6 +358,13 @@ const zoomTimelineAt = (step: { anchorMs: number, factor: number }) => {
   store.zoomAt(step.anchorMs, step.factor)
 }
 
+/** The rows on screen sit outside the chart's view: bring the view to them. */
+const revealRows = () => {
+  if (visibleRange.value) {
+    store.revealRows(visibleRange.value)
+  }
+}
+
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
   if (newVal && store.initSettings?.analyticsEnabled) {
     loadAnalytics(false)
@@ -836,7 +843,8 @@ const changeDemoMode = (mode: "json" | "string") => {
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
       :window-count="store.facetRecords" :group-by="store.groupBy" :facet-names="Object.keys(store.facets)"
       :chart-height="store.chartHeight" @height="store.setChartHeight"
-      @zoom="zoomTimeline" @zoomstep="zoomTimelineAt" @resetzoom="store.resetZoom" @bar="jumpToWindow"
+      @zoom="zoomTimeline" @zoomstep="zoomTimelineAt" @resetzoom="store.resetZoom" @rows="revealRows"
+      @bar="jumpToWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" @group="store.setGroupBy" />
     <div class="layout" @mouseup="endDragging">
       <div style="position: relative">

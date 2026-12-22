@@ -452,6 +452,42 @@ describe("zooming the timeline", () => {
         expect(store.viewRange!.from).toBe(1700000000000)
     })
 
+    it("brings the rows on screen into the view, keeping the zoom", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700001000000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // a view at the start of the buffer, the rows are near its end
+        store.zoomTo({ from: 1700000000000, to: 1700000200000 })
+        store.revealRows({ from: 1700000800000, to: 1700000810000 })
+
+        const view = store.viewRange!
+        // the zoom's span is kept, the view is centred on the rows
+        expect(view.to - view.from).toBeCloseTo(200_000, -3)
+        expect(view.from).toBeLessThanOrEqual(1700000800000)
+        expect(view.to).toBeGreaterThanOrEqual(1700000810000)
+    })
+
+    it("widens the view when the rows are wider than it", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700001000000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000000000, to: 1700000100000 })
+        store.revealRows({ from: 1700000200000, to: 1700000400000 })
+
+        const view = store.viewRange!
+        expect(view.from).toBeLessThanOrEqual(1700000200000)
+        expect(view.to).toBeGreaterThanOrEqual(1700000400000)
+        expect(view.to - view.from).toBeGreaterThan(200_000)
+    })
+
     it("resets the zoom but keeps the timeframe filter", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)

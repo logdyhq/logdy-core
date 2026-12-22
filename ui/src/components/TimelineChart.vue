@@ -46,6 +46,8 @@ const emit = defineEmits<{
     (e: "zoomstep", step: { anchorMs: number, factor: number }): void
     /** Back to the whole buffer. */
     (e: "resetzoom"): void
+    /** The rows on screen are off the view: bring the view to them. */
+    (e: "rows"): void
     /** A press without a drag: put the table window at that time (ms). */
     (e: "bar", ts: number): void
     /** The chart width, so the parent can ask for as many bars as fit. */
@@ -516,7 +518,13 @@ const previewing = computed(() => activeBars.value.size > 0)
  * The bars are whole buckets (ten minutes wide, say) while the rows may span
  * two minutes: the band is the precise mark, and it moves smoothly with the
  * scroll instead of snapping between buckets.
+ *
+ * It is never thinner than a few pixels and never hangs past the right edge:
+ * a screenful of a three-hour buffer is 0.04% of a week's chart, and a mark
+ * that is a hairline nobody can see is not a mark.
  */
+const READING_MIN_PX = 8
+
 const readingBand = computed(() => {
     const histogram = props.histogram
     const visible = props.visible
@@ -528,9 +536,35 @@ const readingBand = computed(() => {
     const from = Math.min(1, Math.max(0, (visible.from - histogram.firstTs) / span))
     const to = Math.min(1, Math.max(0, (visible.to - histogram.firstTs) / span))
 
+    const chartWidth = width.value > 0 ? width.value : 800
+    const share = Math.max(READING_MIN_PX / chartWidth, to - from)
+    // keep the mark inside the chart at both ends instead of clipping it away
+    const left = Math.min(Math.max(0, from), Math.max(0, 1 - share))
+
     return {
-        left: `${(from * 100).toFixed(3)}%`,
-        width: `${(Math.max(0.002, to - from) * 100).toFixed(3)}%`,
+        left: `${(left * 100).toFixed(3)}%`,
+        width: `${(share * 100).toFixed(3)}%`,
+    }
+})
+
+/**
+ * Which sides of the charted view the rows on screen run past.
+ *
+ * A zoom is a view of one stretch of the buffer while the table keeps reading
+ * wherever it is, so the rows are often outside it. The band clamps to the
+ * edge; these drive the edge marker so the highlight is never silently gone.
+ */
+const rowsOffView = computed(() => {
+    const histogram = props.histogram
+    const visible = props.visible
+
+    if (!histogram || !visible || histogram.lastTs <= histogram.firstTs) {
+        return { before: false, after: false }
+    }
+
+    return {
+        before: visible.from < histogram.firstTs,
+        after: visible.to > histogram.lastTs,
     }
 })
 
@@ -557,6 +591,13 @@ const onGroupChoice = (value: string) => {
 
         <div v-if="filterBox" class="timeline-filter" :style="{ left: filterBox.left + '%', width: filterBox.width + '%' }"></div>
         <div v-if="dragBox" class="timeline-drag" :style="{ left: dragBox.left + '%', width: dragBox.width + '%' }"></div>
+
+        <button v-if="rowsOffView.before" class="timeline-rows-marker left" type="button"
+            title="The rows on screen are older than the chart's view — click to show them" @pointerdown.stop
+            @click="emit('rows')">‹ rows</button>
+        <button v-if="rowsOffView.after" class="timeline-rows-marker right" type="button"
+            title="The rows on screen are newer than the chart's view — click to show them" @pointerdown.stop
+            @click="emit('rows')">rows ›</button>
 
         <template v-if="dragLabels">
             <div class="timeline-edge-label" :style="{ left: dragLabels.fromLeft + '%' }">{{ dragLabels.from }}</div>

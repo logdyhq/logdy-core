@@ -27,7 +27,19 @@ and the numbers wandered while you dragged.
   returns everything to the whole buffer. Its span stays visible on the chart
   as a read-only tint (`.timeline-filter`), not a control.
 - The rows-on-screen highlight (`.timeline-reading` + the lit `.active` bars)
-  is untouched; clicking a bar still moves the table window there.
+  still wraps the rows on screen, but it no longer vanishes when they are
+  outside the charted view:
+  - the band is never thinner than `READING_MIN_PX` (8px) and never hangs past
+    the right edge — a screenful of a three-hour buffer is 0.04% of a week's
+    chart, and a clipped hairline is not a mark;
+  - the rows that run past the view are marked at the edge (`.timeline-rows-
+    marker`, `‹ rows` / `rows ›`); clicking it calls `store.revealRows(range)`,
+    which pans the view to the rows at the current zoom span (or widens the view
+    just enough to hold a spread wider than the span). So zooming elsewhere or
+    scrolling the table past the view leaves a clickable marker instead of
+    nothing at all.
+- Clicking a bar still moves the table window there; the highlight is then
+  drawn where the loaded rows land (clamped to the edge if they spill).
 - The label: `N matching` (whole buffer), `zoomed · N in view` (view only),
   `N in window · M in view` (a chip timeframe; "in window" is the filtered
   count, "in view" the histogram's count in the charted view).
@@ -35,13 +47,15 @@ and the numbers wandered while you dragged.
 ## Code
 
 - `ui/src/store.ts`: `zoomTo(rangeMs)`, `zoomAt(anchorMs, factor)`,
-  `resetZoom()` (view only); `applyTimeframe` still centres the view on a
-  timeframe and `clearTimeframe` returns to the whole buffer; `zoomOut` and the
-  view history are gone; `scheduleHistogram` coalesces wheel reads.
+  `resetZoom()` (view only), `revealRows(range)` (pan/widen the view to the
+  rows on screen); `applyTimeframe` still centres the view on a timeframe and
+  `clearTimeframe` returns to the whole buffer; `zoomOut` and the view history
+  are gone; `scheduleHistogram` coalesces wheel reads.
 - `ui/src/components/TimelineChart.vue`: the selection band, grip, handles and
   `startMove` are gone; `filterBand`/`filterBox` draw the timeframe tint;
   `dragBox` draws the drag in progress; `onWheel` emits `zoomstep`; drags emit
-  `zoom`; the step-out chip is removed and `Reset zoom` stays.
+  `zoom`; `rowsOffView` drives the edge markers and emits `rows`; the step-out
+  chip is removed and `Reset zoom` stays.
 - `ui/src/timeline.ts`: `hitTestSelection`, `dragUpdate`, `dragToRange`,
   `selectionToRange` removed; `viewRangeOf(selection, firstTs, lastTs)` turns a
   drag into the view range (ms).
@@ -61,4 +75,8 @@ and the numbers wandered while you dragged.
   the zoomed view zooms deeper) and `e2e/toolbar.spec.ts` "zooming the chart"
   (drag without filtering, wheel in/out, reset keeps the timeframe); the
   timeframe/facet agreement tests now pick "Past 1 day" from the chip instead
-  of dragging a band.
+  of dragging a band. "the highlighted bars" covers the edge marker after a
+  zoom, the marker click bringing the band back, and a bar click inside the
+  zoomed view drawing the highlight.
+- Unit: `store.test.ts` "revealing the rows" (pan keeps the zoom span, a wider
+  spread widens the view).

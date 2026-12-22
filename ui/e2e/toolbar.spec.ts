@@ -192,6 +192,64 @@ test.describe("the highlighted bars", () => {
         await expect.poll(() => activeIndexes(page)).not.toEqual(before)
     })
 
+    test("a zoom away from the rows keeps them marked at the edge", async ({ page }) => {
+        await openDemo(page)
+
+        const box = (await page.locator(".timeline").boundingBox())!
+        const y = box.y + box.height * 0.45
+        await page.mouse.move(box.x + box.width * 0.3, y)
+        await page.mouse.down()
+        await page.mouse.move(box.x + box.width * 0.5, y, { steps: 8 })
+        await page.mouse.up()
+
+        // the newest rows sit right of the zoomed view: the marker says so
+        // instead of the highlight silently disappearing
+        await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+        await expect(page.locator(".timeline-reading")).toHaveCount(0)
+
+        // clicking it brings the view to the rows, and the band is back
+        await page.locator(".timeline-rows-marker.right").click()
+        await expect(page.locator(".timeline-rows-marker")).toHaveCount(0)
+        await expect(page.locator(".timeline-reading")).toBeVisible()
+
+        // the band is a readable mark, not a clipped hairline
+        const band = (await page.locator(".timeline-reading").boundingBox())!
+        expect(band.width).toBeGreaterThanOrEqual(4)
+    })
+
+    test("a bar click inside the zoomed view shows the rows again", async ({ page }) => {
+        await openDemo(page)
+
+        const box = (await page.locator(".timeline").boundingBox())!
+        const y = box.y + box.height * 0.45
+        await page.mouse.move(box.x + box.width * 0.3, y)
+        await page.mouse.down()
+        await page.mouse.move(box.x + box.width * 0.7, y, { steps: 8 })
+        await page.mouse.up()
+        await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+
+        // click a drawn bar in the middle of the zoomed view
+        const target = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            const pick = bars.slice(Math.floor(bars.length * 0.4), Math.floor(bars.length * 0.6))
+                .find(bar => bar.getBoundingClientRect().height > 6)
+
+            if (!pick) {
+                return null
+            }
+
+            const rect = pick.getBoundingClientRect()
+
+            return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+        })
+
+        expect(target).not.toBeNull()
+        await page.mouse.click(target!.x, target!.y)
+
+        // the table jumped there, and the rows highlight is drawn on the chart
+        await expect(page.locator(".timeline-reading")).toBeVisible()
+    })
+
     test("clicking a bar moves the viewport there", async ({ page }) => {
         await openDemo(page)
 

@@ -243,6 +243,9 @@ test.describe("zooming by dragging", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: let the last debounced
+        // histogram land before a test reads the range it is drawn over
+        await page.waitForTimeout(800)
     }
 
     const dragOn = async (page: import("@playwright/test").Page, from: number, to: number) => {

@@ -449,6 +449,46 @@ export const useMainStore = defineStore("main", () => {
     }
 
     /**
+     * Brings the rows on screen into the chart's view: pans the view to them,
+     * keeping the zoom's span when they fit in it. A spread of rows wider than
+     * the view widens the view just enough to hold it.
+     */
+    const revealRows = (range: { from: number, to: number }) => {
+        const bounds = bufferRange.value
+        const view = viewRange.value
+
+        if (!bounds || !view) {
+            return
+        }
+
+        const span = view.to - view.from
+        const rowsSpan = Math.max(1, range.to - range.from)
+        const wanted = Math.min(bounds.to - bounds.from, rowsSpan >= span ? rowsSpan * 1.1 : span)
+        const centre = (range.from + range.to) / 2
+
+        let from = centre - wanted / 2
+        let to = from + wanted
+
+        if (from < bounds.from) {
+            to += bounds.from - from
+            from = bounds.from
+        }
+        if (to > bounds.to) {
+            from -= to - bounds.to
+            to = bounds.to
+        }
+        from = Math.max(from, bounds.from)
+        to = Math.min(to, bounds.to)
+
+        if (to - from <= 0 || to - from >= bounds.to - bounds.from) {
+            setView(null)
+            return
+        }
+
+        setView({ from: Math.round(from), to: Math.round(to) })
+    }
+
+    /**
      * Puts the chart back on the whole buffer. It only clears the zoom: the
      * timeframe filter (the chip in the top bar) is a filter, not a view.
      */
@@ -1546,6 +1586,7 @@ export const useMainStore = defineStore("main", () => {
         zoomTo,
         zoomAt,
         resetZoom,
+        revealRows,
         zoomedIn,
         viewRange,
         bufferRange,

@@ -1210,6 +1210,41 @@
     pointer-events: none;
   }
 
+  // The rows on screen are outside the chart's view (zoomed elsewhere, or the
+  // table scrolled past it): a marker on the side they are on, which brings
+  // the view back to them when clicked.
+  .timeline-rows-marker {
+    position: absolute;
+    // just above the axis, under the controls and the label
+    bottom: 34px;
+    z-index: 2;
+    display: flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 6px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--surface);
+    box-shadow: var(--shadow);
+    color: var(--info-strong);
+    font-size: 10px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &.left {
+      left: 2px;
+    }
+
+    &.right {
+      right: 2px;
+    }
+
+    &:hover {
+      background: var(--info-soft);
+    }
+  }
+
   // the zoom range being dragged across the chart
   .timeline-drag {
     z-index: 1;
