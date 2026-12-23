@@ -213,12 +213,19 @@ mock. Add:
 - **demo mock sources** — done in `f7f8530`: `demo-sources.ts` answers the sources
   endpoints in demo mode, the wizard/attach/reset work, generated lines carry a
   `ts`. Live build deployed; the demo site itself is the `ui-demo.yml` workflow.
-- **docs revamp (started)** — site repo branch `docs-v0.21` (`ca88ae2`):
-  `explanation/timeline.md` rewritten for the new chart model;
-  `explanation/sources.md` added (the Sources panel + columns wizard) + sidebar.
-- **left**: the rest of the IA (UI section, quick-start, what-is-logdy, reference
-  updates), the homepage, the release post + fresh numbers, the release itself,
-  the demo deploy.
+- **docs revamp** — site repo branch `docs-v0.21`: 11 pages (timeline, sources
+  new, columns, settings, miscellaneous, facets, loading-logs, quick-start,
+  demo-mode, what-is-logdy, performance new) + command-modes; new screenshots
+  (ui-overview, sources-panel, columns-wizard, chart-zoom).
+- **homepage** (`1285812`): NewIn → "New in 0.21" with the three cards, the
+  Service step is `logdy service`, the features list gains the sources, the
+  declarative columns, "it remembers" and the dark theme, the docs cards point
+  at the new pages.
+- **release post** (`1285812`): `blog/post/logdy-new-version-announcement-v021.md`
+  + the blog index entry — sources, columns wizard, the rebuilt browser, the
+  signal socket, the facet model, the buffers, the numbers table, upgrade notes.
+- **left**: freeze v0.20.2 + `logdy_version` 0.21.0 on the site, `make release
+  VERSION=0.21.0`, push the site branches + deploy, the demo deploy.
 
 ## 8. Two ways to proceed
 
