@@ -512,28 +512,61 @@ export const useMainStore = defineStore("main", () => {
         setView(next)
     }
 
-    /** How much of the view stays ahead of the rows when the chart follows them. */
-    const FOLLOW_MARGIN = 0.1
+    /** How many band-widths of the view are left ahead of the rows when following. */
+    const FOLLOW_LEAD = 1
+
+    /**
+     * A single slide stays within a few band-widths of the rows (and at least
+     * this share of the view, so a dense table still moves the chart): a scroll
+     * slides the chart, a reload of the rows does not teleport it across the
+     * buffer — the slide takes the steps, one scroll event at a time.
+     */
+    const FOLLOW_MAX_BANDS = 3
+    const FOLLOW_MIN_SHARE = 0.02
+
+    // The last position the follow saw: whether the rows were inside the view,
+    // and which view that was. Only a crossing moves the chart.
+    let followInside = false
+    let followView = ""
 
     /**
      * Keeps the rows on screen inside the chart's view: as the table scrolls
-     * past an edge, the view slides along so the highlight never leaves the
-     * chart. The zoom's span is kept; a spread of rows wider than the view is
-     * centred, and a tenth of the view is left ahead of the rows so the next
-     * scroll step does not re-read the chart at once.
+     * them past an edge, the view slides along so the highlight never leaves
+     * the chart. The zoom's span is kept; a spread of rows wider than the view
+     * is centred, and one band-width of the view is left ahead of the rows so
+     * the next scroll step does not re-read the chart at once.
      *
-     * It waits for the chart to settle on its current view: while a read is in
-     * flight the drawn bars are the previous view's, and a scroll that landed
-     * mid-read would slide the view before it showed where it had been asked
-     * to go.
+     * Only a crossing moves the chart. Rows that were already outside the view
+     * — it was zoomed or panned elsewhere, or a reload of the buffer put them
+     * there — leave the view where it is and show the edge marker instead; a
+     * jump that large is not the chart "sliding along" with the table.
      */
     const followRows = (range: { from: number, to: number }) => {
         const view = viewRange.value
 
         if (!view) {
+            followInside = false
+            followView = ""
             return
         }
 
+        const id = `${view.from}:${view.to}`
+        const inside = range.from >= view.from && range.to <= view.to
+
+        if (inside) {
+            followInside = true
+            followView = id
+            return
+        }
+
+        if (!followInside || followView !== id) {
+            followInside = false
+            followView = id
+            return
+        }
+
+        // only steer a chart that has settled on the view it was asked for:
+        // while a read is in flight the drawn bars are the previous view's
         const asked = histogramView.value
         if (!asked || asked.from !== view.from || asked.to !== view.to) {
             return
@@ -541,20 +574,22 @@ export const useMainStore = defineStore("main", () => {
 
         const span = view.to - view.from
         const rowsSpan = Math.max(1, range.to - range.from)
-        const margin = span * FOLLOW_MARGIN
-        let centre: number | null = null
+        const centreNow = (view.from + view.to) / 2
+        let centre = centreNow
 
         if (rowsSpan >= span) {
             centre = (range.from + range.to) / 2
         } else if (range.from < view.from) {
-            centre = range.from - margin + span / 2
+            centre = range.from - rowsSpan * FOLLOW_LEAD + span / 2
         } else if (range.to > view.to) {
-            centre = range.to + margin - span / 2
-        }
-
-        if (centre === null) {
+            centre = range.to + rowsSpan * FOLLOW_LEAD - span / 2
+        } else {
             return
         }
+
+        // slide, do not jump: a few bands at a time, never across the buffer
+        const maxShift = Math.max(span * FOLLOW_MIN_SHARE, rowsSpan * FOLLOW_MAX_BANDS)
+        centre = centreNow + Math.min(maxShift, Math.max(-maxShift, centre - centreNow))
 
         const next = slideView(centre, span)
         if (!next || (next.from === view.from && next.to === view.to)) {
@@ -564,6 +599,9 @@ export const useMainStore = defineStore("main", () => {
         setView(next)
         // the rows have just left the chart: the read is what brings them back
         void loadHistogram()
+
+        followInside = true
+        followView = `${next.from}:${next.to}`
     }
 
     /**

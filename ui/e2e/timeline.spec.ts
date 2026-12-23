@@ -556,17 +556,42 @@ test.describe("the chart follows the rows", () => {
         await page.mouse.up()
     }
 
-    test("scrolling the table slides the view to the rows", async ({ page }) => {
+    test("rows already outside the view leave the chart where it is", async ({ page }) => {
         await openStillDemo(page)
 
         // zoom away from the newest rows: the edge marker says they are off it
         await dragOnChart(page, 0.2, 0.5)
         await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+        const before = await page.locator(".timeline").getAttribute("data-from-ts")
 
-        // scrolling the rows slides the chart along to hold them
-        await page.locator(".right-col").evaluate(el => { el.scrollTop += 1200 })
+        // scrolling the table does not teleport the chart to them
+        await page.locator(".right-col").evaluate(el => { el.scrollTop += 2400 })
+        await page.waitForTimeout(900)
 
-        await expect(page.locator(".timeline-rows-marker")).toHaveCount(0)
+        expect(await page.locator(".timeline").getAttribute("data-from-ts")).toBe(before)
+        await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+    })
+
+    test("scrolling the rows across the edge slides the view along", async ({ page }) => {
+        await openStillDemo(page)
+
+        // put the rows on the chart first: the marker brings the view to them
+        await dragOnChart(page, 0.2, 0.5)
+        await page.locator(".timeline-rows-marker.right").click()
+        await expect(page.locator(".timeline-reading")).toBeVisible()
+
+        const before = await page.locator(".timeline").getAttribute("data-from-ts")
+
+        // scroll the table older until the rows leave the view; the chart follows
+        const scroller = page.locator(".right-col")
+        let moved = false
+        for (let step = 0; step < 20 && !moved; step++) {
+            await scroller.evaluate(el => { el.scrollTop += 600 })
+            await page.waitForTimeout(250)
+            moved = (await page.locator(".timeline").getAttribute("data-from-ts")) !== before
+        }
+
+        expect(moved).toBe(true)
         await expect(page.locator(".timeline-reading")).toBeVisible()
     })
 

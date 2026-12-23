@@ -41,13 +41,21 @@ and the numbers wandered while you dragged.
   - **and the chart follows the rows**: `store.followRows(range)` is called as
     the table scrolls (`keepChartOnRows` in the App's scroll handler,
     `applyShift` and `jumpToWindow`) and slides the view along when the rows
-    leave the view — the zoom span is kept, a tenth of it is left ahead of the
-    rows so the next scroll step does not re-read the chart at once, and a
-    spread of rows wider than the view is centred. It waits for the chart to
-    settle on the view it was asked for (`histogramView`), so a scroll landing
-    mid-read cannot slide the view before it shows where it was asked to go.
-    Data refreshes do not go through it: new rows at the head leave the user's
-    zoom alone (the rows slide off the view and get the edge marker).
+    cross its edge — the zoom span is kept, one band-width of the rows
+    (`FOLLOW_LEAD`) is left ahead of them so the next scroll step does not
+    re-read the chart at once, a spread of rows wider than the view is centred,
+    and one slide moves the view at most a few band-widths of the rows
+    (`FOLLOW_MAX_BANDS`, with `FOLLOW_MIN_SHARE` of the view as a floor): a
+    reload that puts the rows far away is covered in steps, not one jump.
+    Only a **crossing** moves the chart: `followRows` remembers whether the
+    rows were inside this view (`followInside` / `followView`), so rows that
+    were already outside it — it was zoomed or panned elsewhere, or a reload of
+    the buffer put them there — leave it where it is and show the edge marker
+    instead. That is what makes the follow a slide rather than a teleport to
+    the rows. It also waits for the chart to settle on the view it was asked
+    for (`histogramView`), so a scroll landing mid-read cannot slide the view
+    before it shows where it was asked to go. Data refreshes do not go through
+    it at all: the user's zoom is not the stream's to move.
 - Clicking a bar still moves the table window there; the highlight is then
   drawn where the loaded rows land (clamped to the edge if they spill).
 - The bar tooltip hangs **beside** the bar (right of its edge, flipped to the
@@ -117,12 +125,14 @@ then). It answers "where am I":
   zoomed view drawing the highlight.
 - Unit: `store.test.ts` "revealing the rows" (pan keeps the zoom span, a wider
   spread widens the view), "keeps a whole-buffer overview while the view zooms",
-  "focuses a moment without changing the zoom span", and the follow: "follows
-  the rows when they scroll off the chart", "leaves the chart alone while the
-  rows are on it", "does not follow while the chart has not caught up with the
-  zoom".
+  "focuses a moment without changing the zoom span", and the follow: "slides
+  the view along when the rows cross its edge", "leaves the chart alone while
+  the rows are on it", "does not jump to rows that were already outside the
+  view", "bounds one slide to a share of the view", "does not follow while the
+  chart has not caught up with the zoom".
 - E2E: `e2e/timeline.spec.ts` "the minimap" — drawn under the chart, the
   window marks the drawn range, a click centres the view at the same span, a
   drag pans it, Reset zoom leaves the whole map; "the chart follows the rows" —
-  scrolling the table slides the view to them, a data refresh does not pull the
-  chart away.
+  rows already outside the view leave the chart where it is, scrolling the rows
+  across the edge slides the view along, a data refresh does not pull the chart
+  away.

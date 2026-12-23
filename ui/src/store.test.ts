@@ -556,7 +556,7 @@ describe("zooming the timeline", () => {
         return source
     }
 
-    it("follows the rows when they scroll off the chart", async () => {
+    it("slides the view along when the rows cross its edge", async () => {
         const source = viewSource()
         store.setDataSource(source)
         await store.loadPage()
@@ -564,14 +564,15 @@ describe("zooming the timeline", () => {
         store.zoomTo({ from: 1700000200000, to: 1700000400000 })
         await vi.waitFor(() => expect(store.histogram?.firstTs).toBe(1700000200000))
 
-        // the rows scroll older, past the chart's left edge
-        store.followRows({ from: 1700000100000, to: 1700000150000 })
+        // the rows are on the chart, then they scroll past its left edge
+        store.followRows({ from: 1700000250000, to: 1700000260000 })
+        store.followRows({ from: 1700000190000, to: 1700000199000 })
 
         const view = store.viewRange!
-        // the view slid along, keeping its span, a tenth of it left ahead
+        // the view slid along, keeping its span, one band-width ahead of the rows
         expect(view.to - view.from).toBeCloseTo(200_000, -3)
-        expect(view.from).toBe(1700000080000)
-        expect(view.to).toBeGreaterThanOrEqual(1700000150000)
+        expect(view.from).toBe(1700000181000)
+        expect(view.to).toBe(1700000381000)
     })
 
     it("leaves the chart alone while the rows are on it", async () => {
@@ -585,6 +586,36 @@ describe("zooming the timeline", () => {
         store.followRows({ from: 1700000250000, to: 1700000300000 })
 
         expect(store.viewRange).toEqual({ from: 1700000200000, to: 1700000400000 })
+    })
+
+    it("does not jump to rows that were already outside the view", async () => {
+        const source = viewSource()
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000200000, to: 1700000400000 })
+        await vi.waitFor(() => expect(store.histogram?.firstTs).toBe(1700000200000))
+
+        // the view was zoomed elsewhere: these rows never crossed its edge
+        store.followRows({ from: 1700000100000, to: 1700000150000 })
+
+        expect(store.viewRange).toEqual({ from: 1700000200000, to: 1700000400000 })
+    })
+
+    it("bounds one slide to a few band-widths", async () => {
+        const source = viewSource()
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000200000, to: 1700000400000 })
+        await vi.waitFor(() => expect(store.histogram?.firstTs).toBe(1700000200000))
+
+        // on the chart, then a reload of the rows puts them far behind it
+        store.followRows({ from: 1700000390000, to: 1700000395000 })
+        store.followRows({ from: 1700000010000, to: 1700000015000 })
+
+        // the view slid three band-widths towards them, not the whole way
+        expect(store.viewRange).toEqual({ from: 1700000185000, to: 1700000385000 })
     })
 
     it("does not follow while the chart has not caught up with the zoom", async () => {
