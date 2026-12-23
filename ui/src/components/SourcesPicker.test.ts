@@ -269,6 +269,44 @@ describe("SourcesPicker", () => {
         expect(wrapper.text()).toContain("add the logdy user to the docker group")
     })
 
+    it("expands and collapses a source from anywhere on its row", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        const row = rowOf(wrapper, "nginx").find(".source-row")
+        expect(itemRows(wrapper, "nginx")).toHaveLength(0)
+
+        // the name is part of the row, not only the chevron
+        await row.find(".nm").trigger("click")
+        await flushPromises()
+        expect(itemRows(wrapper, "nginx").length).toBeGreaterThan(0)
+
+        // and so is the description
+        await rowOf(wrapper, "nginx").find(".source-row .desc").trigger("click")
+        await flushPromises()
+        expect(itemRows(wrapper, "nginx")).toHaveLength(0)
+    })
+
+    it("does not expand a source when its checkbox is clicked", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowCheckbox(wrapper, "nginx").trigger("click")
+        await flushPromises()
+
+        expect(itemRows(wrapper, "nginx")).toHaveLength(0)
+    })
+
+    it("leaves a source with nothing to list unexpanded when its row is clicked", async () => {
+        const wrapper = mountPicker()
+        await flushPromises()
+
+        await rowOf(wrapper, "otlp").find(".source-row").trigger("click")
+        await flushPromises()
+
+        expect(itemRows(wrapper, "otlp")).toHaveLength(0)
+    })
+
     it("shows the files under an expanded source, with the directory and full path", async () => {
         const wrapper = mountPicker()
         await flushPromises()
@@ -861,6 +899,62 @@ describe("the columns wizard", () => {
         await buttonByText(wrapper, "Next: columns").trigger("click")
         await flushPromises()
     }
+
+    it("lets a field that is not in the samples be added by hand", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        const paths = () => wrapper.findAll(".wizard-field .wizard-path").map(p => p.text())
+        expect(paths()).not.toContain("data.price")
+
+        await wrapper.find(".wizard-add-input").setValue("data.price")
+        await wrapper.find(".wizard-add button").trigger("click")
+        await flushPromises()
+
+        expect(paths()).toContain("data.price")
+        const added = wrapper.findAll(".wizard-field")
+            .find(r => r.find(".wizard-path").text() === "data.price")!
+        // added picked, marked by hand, and it becomes a column of the load
+        expect((added.find("input[type=checkbox]").element as HTMLInputElement).checked).toBe(true)
+        expect(added.text()).toContain("by hand")
+        expect(added.find(".wizard-path").attributes("title")).toContain("added by hand")
+
+        await wrapper.find(".ls-load").trigger("click")
+        await flushPromises()
+        const emitted = (wrapper.emitted()["replace-columns"] as any[])[0][0]
+        const byName = Object.fromEntries(emitted.specs.map((s: any) => [s.name, s]))
+        expect(byName["data.price"]).toBeTruthy()
+        expect(byName["data.price"].from).toBe("data.price")
+    })
+
+    it("removes a hand-added field and never duplicates a listed one", async () => {
+        api.client.sourcesList.mockResolvedValue(listResponse(D))
+        api.client.sourcesSample.mockResolvedValue(sampleResponse())
+        const wrapper = mountPicker()
+        await flushPromises()
+        await openWizardOnBoth(wrapper)
+
+        const rowsFor = (path: string) => wrapper.findAll(".wizard-field")
+            .filter(r => r.find(".wizard-path").text() === path)
+
+        // a listed path is only picked, not added a second time
+        await wrapper.find(".wizard-add-input").setValue("message")
+        await wrapper.find(".wizard-add button").trigger("click")
+        await flushPromises()
+        expect(rowsFor("message")).toHaveLength(1)
+
+        await wrapper.find(".wizard-add-input").setValue("data.price")
+        await wrapper.find(".wizard-add button").trigger("click")
+        await flushPromises()
+        expect(rowsFor("data.price")).toHaveLength(1)
+
+        await rowsFor("data.price")[0].find(".wizard-remove").trigger("click")
+        await flushPromises()
+        expect(rowsFor("data.price")).toHaveLength(0)
+    })
 
     it("merges the fields of every picked file and shows where each appears", async () => {
         api.client.sourcesList.mockResolvedValue(listResponse(D))

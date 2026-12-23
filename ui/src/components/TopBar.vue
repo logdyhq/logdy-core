@@ -10,8 +10,13 @@ import Docker from './icon/Docker.vue';
 import Sources from './icon/Sources.vue';
 import Columns from './icon/Columns.vue';
 import { client } from '../api';
+import { themeHandler } from '../theme';
+import Sun from './icon/Sun.vue';
+import Moon from './icon/Moon.vue';
 
 const store = useMainStore()
+// the theme is a top-level ref so the template sees the current value
+const theme = themeHandler.theme
 const datepickerVisible = ref<boolean>()
 
 // The native sources endpoints answer 503 outside `logdy service`, the way the
@@ -80,6 +85,12 @@ const clearTimeframe = () => {
         <button v-if="sourcesAvailable !== false" @click="openColumnPicker" class="ctrl-btn"
             v-tooltip="'Pick the columns for the loaded logs'">
             <Columns width="17" height="17" />
+        </button>
+        <button @click="themeHandler.toggleTheme()" class="ctrl-btn theme-toggle"
+            :aria-label="theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'"
+            v-tooltip="theme === 'dark' ? 'Switch to the light theme' : 'Switch to the dark theme'">
+            <Sun v-if="theme === 'dark'" width="17" height="17" />
+            <Moon v-else width="17" height="17" />
         </button>
     </div>
     <DateModal v-if="datepickerVisible" @close="datepickerVisible = false" @change="updateDates" />

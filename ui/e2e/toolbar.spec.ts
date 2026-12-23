@@ -110,6 +110,10 @@ test.describe("paging the window", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     test("says what the read cost instead of how much was kept", async ({ page }) => {
@@ -164,6 +168,10 @@ test.describe("the highlighted bars", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     const activeIndexes = async (page: import("@playwright/test").Page) =>
@@ -282,6 +290,10 @@ test.describe("zooming the chart", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     /** The span the chart is drawn over, from its own data attributes. */
@@ -369,6 +381,10 @@ test.describe("wheel scrolling", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     const scrollTop = (page: import("@playwright/test").Page) =>
@@ -509,6 +525,10 @@ test.describe("facet counts while scrolling", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     const facetItems = async (page: import("@playwright/test").Page) =>
@@ -551,6 +571,10 @@ test.describe("scrolling after a jump", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     /** Clicks a bar in the middle of the chart: the table window moves there. */
@@ -653,6 +677,10 @@ test.describe("the window count and the facets", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     /**
@@ -748,6 +776,10 @@ test.describe("grouping the chart by a facet", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     /** The split-bars picker is a styled dropdown: trigger chip plus menu. */
@@ -802,8 +834,14 @@ test.describe("grouping the chart by a facet", () => {
 
         await selectDropdown(page, "group", 1)
 
-        const bar = page.locator(".timeline-bar").nth(120)
-        await bar.hover()
+        // the demo's data is random per load: hover the tallest bar, which
+        // always carries lines (a fixed index can be an empty bucket)
+        const index = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            return bars.reduce((best, bar, i) =>
+                bar.getBoundingClientRect().height > bars[best].getBoundingClientRect().height ? i : best, 0)
+        })
+        await page.locator(".timeline-bar").nth(index).hover()
 
         const tooltip = page.locator(".timeline-hover")
         await expect(tooltip).toBeVisible()
@@ -851,6 +889,10 @@ test.describe("resizing the chart", () => {
         await page.goto("/?demo")
         await waitForRows(page, 500)
         await page.getByRole("button", { name: "Stop" }).click()
+        // the demo trims its buffer as it streams: an add that landed just
+        // before Stop moves the buffer's oldest record, so let the last
+        // debounced refresh land before a test reads the range it is drawn over
+        await page.waitForTimeout(1200)
     }
 
     const chartHeight = async (page: import("@playwright/test").Page) =>

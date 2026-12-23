@@ -1,5 +1,7 @@
 <script setup lang="ts">
-defineEmits<{
+import { onBeforeUnmount, onMounted } from "vue"
+
+const emit = defineEmits<{
     (e: 'close'): void,
 }>()
 // a few modals (the sources picker) need the room of the wider split-pane
@@ -7,6 +9,17 @@ defineEmits<{
 defineProps<{
     wide?: boolean,
 }>()
+
+// Escape closes the dialog the way its Close does: a full-screen modal that
+// only closes from one corner's button feels stuck.
+const onKeydown = (event: KeyboardEvent) => {
+    if (event.key === "Escape") {
+        emit("close")
+    }
+}
+
+onMounted(() => document.addEventListener("keydown", onKeydown))
+onBeforeUnmount(() => document.removeEventListener("keydown", onKeydown))
 </script>
 
 <template>
