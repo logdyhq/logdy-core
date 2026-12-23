@@ -6,6 +6,7 @@ import { Layout } from "./config";
 import { SortPropName } from "./components/Facet.vue";
 import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_SCAN, ScanStatus, BufferStats } from "./data";
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
+import { isDemoMode } from "./demo-mode";
 import { buildRowContent } from "./rows";
 import { formatGroupValue, ORIGIN_GROUP } from "./origins";
 import moment from "moment";
@@ -68,11 +69,7 @@ export const useMainStore = defineStore("main", () => {
     // `?demo` is what the readme documents; `?demo_mode` is the older spelling.
     // Both must work, and neither needs a value.
     const urlParams = new URLSearchParams(document.location.search)
-    const demoMode = ref<boolean>(
-        document.location.host.indexOf('demo.logdy.dev') >= 0 ||
-        urlParams.has('demo_mode') ||
-        urlParams.has('demo')
-    )
+    const demoMode = ref<boolean>(isDemoMode())
     // `?embed` is how logdy.dev puts the UI inside an iframe: the demo controls are
     // not shown, so the first thing a visitor sees is the search bar and the table.
     const embedMode = ref<boolean>(urlParams.has('embed'))

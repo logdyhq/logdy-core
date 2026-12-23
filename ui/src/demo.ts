@@ -4,6 +4,10 @@ import { Middleware } from "./types";
 
 export function generateData(json: boolean, separator: string = " | "): object | string {
     let data = {
+        // the record's own time, the way a real service's log line carries one:
+        // the columns wizard has a timestamp to offer, and a hand-made layout
+        // can read it from the line
+        ts: new Date().toISOString(),
         uuid: faker.string.uuid(),
         domain: faker.internet.domainName(),
         ipv4: faker.internet.ipv4(),
@@ -80,7 +84,7 @@ export function getLayout(json: boolean = true): Layout {
         id: "",
         name: "ts",
         handlerTsCode: `(line: Message): CellHandler => {
-            return { text: moment().format('DD-MM HH:mm:ss.SSS') }
+            return { text: moment(line.ts).format('DD-MM HH:mm:ss.SSS') }
         }`
     })
     l.add({

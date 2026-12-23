@@ -24,6 +24,12 @@ export class DemoDataSource implements DataSource {
         private readonly middlewares: () => Middleware[],
     ) {}
 
+    /** Empties the demo buffer, like the process's reset: a load starts over. */
+    reset() {
+        this.messages = []
+        this.seq = 0
+    }
+
     /** Adds generated records at the current time, like a running process. */
     add(count: number, json: boolean) {
         const now = Date.now()

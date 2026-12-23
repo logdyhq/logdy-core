@@ -27,6 +27,7 @@ import ContextMenu from "./components/ContextMenu.vue";
 import { useMainStore, InitSettings, LoadShift } from './store';
 import { startDragging, endDragging, startColumnDragging } from './dragging';
 import * as demo from "./demo";
+import { setDemoLoadSink } from "./demo-sources";
 import { initKeyEventListeners } from "./key_events"
 import loadAnalytics from './analytics';
 import { client } from "./api"
@@ -299,6 +300,25 @@ const loadDemoMode = () => {
   // two months of sample traffic, with a few incidents to look at
   demoSource.seed(store.demoContent === 'json')
   store.setDataSource(demoSource)
+
+  // the Sources panel has no process to talk to in demo mode: its mock attaches
+  // here, so a load brings generated lines and Reset buffer empties them again
+  setDemoLoadSink({
+    add: (count) => {
+      if (!demoSource) {
+        return
+      }
+      demoSource.add(count, store.demoContent === 'json')
+      store.markNewData()
+    },
+    reset: () => {
+      if (!demoSource) {
+        return
+      }
+      demoSource.reset()
+      store.markNewData()
+    },
+  })
 
   const numPerSec = 2
   renderDemoMode()

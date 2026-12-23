@@ -431,8 +431,11 @@ test.describe("wheel scrolling", () => {
         // pick a JSON field in the row drawer and promote it to a column
         await page.locator("tr.row").first().click()
         await page.waitForTimeout(400)
-        await page.locator(".drawer .json-field").first().hover()
-        await page.locator(".drawer .json-field .field-add").first().click()
+        // a field the table already shows has no add button: take the first
+        // that can still become a column
+        const addable = page.locator(".drawer .json-field:has(.field-add)").first()
+        await addable.hover()
+        await addable.locator(".field-add").click()
         await page.waitForTimeout(600)
 
         // the layout change re-renders the table, and the facets panel must

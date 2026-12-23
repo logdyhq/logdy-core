@@ -1,4 +1,7 @@
 
+import { isDemoMode } from "./demo-mode"
+import { demoSources } from "./demo-sources"
+
 class httpClient {
 
     private headers: { [key: string]: string } = {}
@@ -111,13 +114,21 @@ class httpClient {
     // The native sources endpoints carry the same UI-password authentication
     // as the docker ones and, like them, answer 503 when the process was not
     // started in the mode that serves them (`logdy service`).
+    // In demo mode the sources endpoints answer from the in-page mock: the
+    // hosted demo has no process to ask, and the picker should still work.
     async sourcesList(password: string) {
+        if (isDemoMode()) {
+            return demoSources.list()
+        }
         return this.sendGet(`sources?password=${encodeURIComponent(password)}`)
     }
 
     // A source with an item list attaches restricted to those items (files,
     // units); a source without an entry in `items` attaches whole.
     async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>, follow = true, reset = false) {
+        if (isDemoMode()) {
+            return demoSources.attach(sources, items, follow, reset)
+        }
         return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`,
             { sources, follow, ...(reset ? { reset: true } : {}), ...(items && Object.keys(items).length > 0 ? { items } : {}) })
     }
@@ -125,6 +136,9 @@ class httpClient {
     // The wizard's raw material: random lines from across a picked file plus
     // the field paths a column can be built from.
     async sourcesSample(password: string, source: string, items: string[], lines = 100) {
+        if (isDemoMode()) {
+            return demoSources.sample(source, items, lines)
+        }
         const params = new URLSearchParams()
         params.set("password", password)
         params.set("source", source)
@@ -136,17 +150,26 @@ class httpClient {
     }
 
     async sourcesDetach(password: string, source: string) {
+        if (isDemoMode()) {
+            return demoSources.detach(source)
+        }
         return this.sendPost(`sources/detach?password=${encodeURIComponent(password)}`, { source })
     }
 
     // The buffer budgets, changeable while the process runs: what it may
     // hold in memory and in record count (0 fields stay unchanged).
     async bufferLimits(password: string, records: number, bytes: number) {
+        if (isDemoMode()) {
+            return demoSources.bufferLimits(records, bytes)
+        }
         return this.sendPost(`v1/buffer?password=${encodeURIComponent(password)}`, { records, bytes })
     }
 
     // Empties the buffer and detaches every source — the red "Reset buffer".
     async bufferReset(password: string) {
+        if (isDemoMode()) {
+            return demoSources.bufferReset()
+        }
         return this.sendPost(`v1/buffer/reset?password=${encodeURIComponent(password)}`, {})
     }
 
