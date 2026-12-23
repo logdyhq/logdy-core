@@ -370,6 +370,18 @@ const panTimeline = (ts: number) => {
   store.focusView({ from: ts, to: ts })
 }
 
+/**
+ * The table moved: keep the chart's view on the rows it is showing, so the
+ * highlight never slides off the chart as they scroll. A live refresh that
+ * shifts the rows under a still viewport does not come through here — the
+ * chart is the user's, not the stream's.
+ */
+const keepChartOnRows = () => {
+  if (visibleRange.value) {
+    store.followRows(visibleRange.value)
+  }
+}
+
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
   if (newVal && store.initSettings?.analyticsEnabled) {
     loadAnalytics(false)
@@ -453,6 +465,7 @@ onMounted(async () => {
     }
 
     recalcWindow()
+    keepChartOnRows()
 
     // Scrolling towards an edge gets the rows beyond it, so the window follows
     // the scroll instead of ending at a page boundary.
@@ -618,6 +631,7 @@ const applyShift = (shift: LoadShift | null) => {
   }
 
   recalcWindow()
+  keepChartOnRows()
 }
 
 const OP_LABELS: Record<string, { label: string, title: string }> = {
@@ -771,6 +785,7 @@ const jumpToWindow = async (cursorMs: number | null) => {
     table.value.scrollTop = 0
   }
   recalcWindow()
+  keepChartOnRows()
 }
 
 

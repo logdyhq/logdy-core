@@ -175,6 +175,9 @@ export const useMainStore = defineStore("main", () => {
     const page = ref<RecordsPage | null>(null)
     // Distribution of matching records over the whole buffer, drawn by the chart.
     const histogram = ref<Histogram | null>(null)
+    // The view the histogram on screen was read for (null: the whole buffer).
+    // Tells whether the chart has settled on the view the user asked for.
+    const histogramView = ref<{ from: number, to: number } | null>(null)
     // The whole buffer at the width-driven bucket count, drawn by the minimap.
     // It stays put while the view zooms around, so the minimap keeps showing
     // where the current view sits in the buffer.
@@ -453,6 +456,36 @@ export const useMainStore = defineStore("main", () => {
     }
 
     /**
+     * A view of `span` milliseconds centred on `centre`, slid inside the
+     * buffer. The whole buffer is not a zoom, so that is null.
+     */
+    const slideView = (centre: number, span: number): { from: number, to: number } | null => {
+        const bounds = bufferRange.value
+
+        let from = centre - span / 2
+        let to = from + span
+
+        if (bounds) {
+            if (from < bounds.from) {
+                to += bounds.from - from
+                from = bounds.from
+            }
+            if (to > bounds.to) {
+                from -= to - bounds.to
+                to = bounds.to
+            }
+            from = Math.max(from, bounds.from)
+            to = Math.min(to, bounds.to)
+        }
+
+        if (to - from <= 0 || (bounds && to - from >= bounds.to - bounds.from)) {
+            return null
+        }
+
+        return { from: Math.round(from), to: Math.round(to) }
+    }
+
+    /**
      * Brings a time range (the rows on screen, or a moment on the minimap)
      * into the chart's view: pans the view to it, keeping the zoom's span when
      * it fits. A range wider than the view widens the view just enough to hold
@@ -469,28 +502,68 @@ export const useMainStore = defineStore("main", () => {
         const span = view.to - view.from
         const rowsSpan = Math.max(1, range.to - range.from)
         const wanted = Math.min(bounds.to - bounds.from, rowsSpan >= span ? rowsSpan * 1.1 : span)
-        const centre = (range.from + range.to) / 2
+        const next = slideView((range.from + range.to) / 2, wanted)
 
-        let from = centre - wanted / 2
-        let to = from + wanted
-
-        if (from < bounds.from) {
-            to += bounds.from - from
-            from = bounds.from
-        }
-        if (to > bounds.to) {
-            from -= to - bounds.to
-            to = bounds.to
-        }
-        from = Math.max(from, bounds.from)
-        to = Math.min(to, bounds.to)
-
-        if (to - from <= 0 || to - from >= bounds.to - bounds.from) {
+        if (!next) {
             setView(null)
             return
         }
 
-        setView({ from: Math.round(from), to: Math.round(to) })
+        setView(next)
+    }
+
+    /** How much of the view stays ahead of the rows when the chart follows them. */
+    const FOLLOW_MARGIN = 0.1
+
+    /**
+     * Keeps the rows on screen inside the chart's view: as the table scrolls
+     * past an edge, the view slides along so the highlight never leaves the
+     * chart. The zoom's span is kept; a spread of rows wider than the view is
+     * centred, and a tenth of the view is left ahead of the rows so the next
+     * scroll step does not re-read the chart at once.
+     *
+     * It waits for the chart to settle on its current view: while a read is in
+     * flight the drawn bars are the previous view's, and a scroll that landed
+     * mid-read would slide the view before it showed where it had been asked
+     * to go.
+     */
+    const followRows = (range: { from: number, to: number }) => {
+        const view = viewRange.value
+
+        if (!view) {
+            return
+        }
+
+        const asked = histogramView.value
+        if (!asked || asked.from !== view.from || asked.to !== view.to) {
+            return
+        }
+
+        const span = view.to - view.from
+        const rowsSpan = Math.max(1, range.to - range.from)
+        const margin = span * FOLLOW_MARGIN
+        let centre: number | null = null
+
+        if (rowsSpan >= span) {
+            centre = (range.from + range.to) / 2
+        } else if (range.from < view.from) {
+            centre = range.from - margin + span / 2
+        } else if (range.to > view.to) {
+            centre = range.to + margin - span / 2
+        }
+
+        if (centre === null) {
+            return
+        }
+
+        const next = slideView(centre, span)
+        if (!next || (next.from === view.from && next.to === view.to)) {
+            return
+        }
+
+        setView(next)
+        // the rows have just left the chart: the read is what brings them back
+        void loadHistogram()
     }
 
     /**
@@ -1153,6 +1226,7 @@ export const useMainStore = defineStore("main", () => {
 
         try {
             const wholeBuffer = viewRange.value === null
+            const asked = wholeBuffer ? null : { ...viewRange.value! }
 
             const next = await dataSource.value.fetchHistogram({
                 query: breserQuery.value,
@@ -1170,6 +1244,7 @@ export const useMainStore = defineStore("main", () => {
                 return
             }
             histogram.value = next
+            histogramView.value = asked
 
             if (wholeBuffer) {
                 // an unzoomed read describes the whole buffer: it is the
@@ -1650,6 +1725,7 @@ export const useMainStore = defineStore("main", () => {
         zoomAt,
         resetZoom,
         focusView,
+        followRows,
         overviewHistogram,
         zoomedIn,
         viewRange,

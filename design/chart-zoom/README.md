@@ -33,11 +33,21 @@ and the numbers wandered while you dragged.
     the right edge — a screenful of a three-hour buffer is 0.04% of a week's
     chart, and a clipped hairline is not a mark;
   - the rows that run past the view are marked at the edge (`.timeline-rows-
-    marker`, `‹ rows` / `rows ›`); clicking it calls `store.revealRows(range)`,
+    marker`, `‹ rows` / `rows ›`); clicking it calls `store.focusView(range)`,
     which pans the view to the rows at the current zoom span (or widens the view
     just enough to hold a spread wider than the span). So zooming elsewhere or
     scrolling the table past the view leaves a clickable marker instead of
-    nothing at all.
+    nothing at all;
+  - **and the chart follows the rows**: `store.followRows(range)` is called as
+    the table scrolls (`keepChartOnRows` in the App's scroll handler,
+    `applyShift` and `jumpToWindow`) and slides the view along when the rows
+    leave the view — the zoom span is kept, a tenth of it is left ahead of the
+    rows so the next scroll step does not re-read the chart at once, and a
+    spread of rows wider than the view is centred. It waits for the chart to
+    settle on the view it was asked for (`histogramView`), so a scroll landing
+    mid-read cannot slide the view before it shows where it was asked to go.
+    Data refreshes do not go through it: new rows at the head leave the user's
+    zoom alone (the rows slide off the view and get the edge marker).
 - Clicking a bar still moves the table window there; the highlight is then
   drawn where the loaded rows land (clamped to the edge if they spill).
 - The bar tooltip hangs **beside** the bar (right of its edge, flipped to the
@@ -71,7 +81,9 @@ then). It answers "where am I":
 
 - `ui/src/store.ts`: `zoomTo(rangeMs)`, `zoomAt(anchorMs, factor)`,
   `resetZoom()` (view only), `focusView(range)` (pan/widen the view to a range
-  — the rows on screen or a moment on the minimap), `overviewHistogram`;
+  — the rows on screen or a moment on the minimap), `followRows(range)` (slide
+  the view along as the table scrolls, waiting for `histogramView` to settle),
+  `overviewHistogram`;
   `applyTimeframe` still centres the view on a timeframe and
   `clearTimeframe` returns to the whole buffer; `zoomOut` and the view history
   are gone; `scheduleHistogram` coalesces wheel reads.
@@ -105,7 +117,12 @@ then). It answers "where am I":
   zoomed view drawing the highlight.
 - Unit: `store.test.ts` "revealing the rows" (pan keeps the zoom span, a wider
   spread widens the view), "keeps a whole-buffer overview while the view zooms",
-  "focuses a moment without changing the zoom span".
+  "focuses a moment without changing the zoom span", and the follow: "follows
+  the rows when they scroll off the chart", "leaves the chart alone while the
+  rows are on it", "does not follow while the chart has not caught up with the
+  zoom".
 - E2E: `e2e/timeline.spec.ts` "the minimap" — drawn under the chart, the
   window marks the drawn range, a click centres the view at the same span, a
-  drag pans it, Reset zoom leaves the whole map.
+  drag pans it, Reset zoom leaves the whole map; "the chart follows the rows" —
+  scrolling the table slides the view to them, a data refresh does not pull the
+  chart away.

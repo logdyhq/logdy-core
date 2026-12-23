@@ -535,6 +535,70 @@ describe("zooming the timeline", () => {
         expect((view.from + view.to) / 2).toBeCloseTo(1700000700000, -3)
     })
 
+    /** A source whose histogram reports the window it was asked for. */
+    const viewSource = () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700001000000,
+        })
+        ;(source.fetchHistogram as ReturnType<typeof vi.fn>).mockImplementation(async (query: RecordsQuery) => ({
+            firstTs: query.fromTs ?? 1700000000000,
+            lastTs: query.toTs ?? 1700001000000,
+            bucketMs: 1000,
+            counts: [1, 1, 1],
+            matched: 3,
+            scanned: 3,
+            truncated: false,
+            group: "",
+            groups: [],
+        }))
+
+        return source
+    }
+
+    it("follows the rows when they scroll off the chart", async () => {
+        const source = viewSource()
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000200000, to: 1700000400000 })
+        await vi.waitFor(() => expect(store.histogram?.firstTs).toBe(1700000200000))
+
+        // the rows scroll older, past the chart's left edge
+        store.followRows({ from: 1700000100000, to: 1700000150000 })
+
+        const view = store.viewRange!
+        // the view slid along, keeping its span, a tenth of it left ahead
+        expect(view.to - view.from).toBeCloseTo(200_000, -3)
+        expect(view.from).toBe(1700000080000)
+        expect(view.to).toBeGreaterThanOrEqual(1700000150000)
+    })
+
+    it("leaves the chart alone while the rows are on it", async () => {
+        const source = viewSource()
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000200000, to: 1700000400000 })
+        await vi.waitFor(() => expect(store.histogram?.firstTs).toBe(1700000200000))
+
+        store.followRows({ from: 1700000250000, to: 1700000300000 })
+
+        expect(store.viewRange).toEqual({ from: 1700000200000, to: 1700000400000 })
+    })
+
+    it("does not follow while the chart has not caught up with the zoom", async () => {
+        const source = viewSource()
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000200000, to: 1700000400000 })
+        // the read has not landed: the drawn chart is still the whole buffer
+        store.followRows({ from: 1700000100000, to: 1700000150000 })
+
+        expect(store.viewRange).toEqual({ from: 1700000200000, to: 1700000400000 })
+    })
+
     it("resets the zoom but keeps the timeframe filter", async () => {
         const { source } = fakeSource(async () => page())
         store.setDataSource(source)

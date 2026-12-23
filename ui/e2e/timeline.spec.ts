@@ -538,6 +538,54 @@ test.describe("the minimap", () => {
     })
 })
 
+test.describe("the chart follows the rows", () => {
+    const openStillDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+        await page.waitForTimeout(800)
+    }
+
+    const dragOnChart = async (page: import("@playwright/test").Page, from: number, to: number) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.4
+
+        await page.mouse.move(chart.x + chart.width * from, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
+        await page.mouse.up()
+    }
+
+    test("scrolling the table slides the view to the rows", async ({ page }) => {
+        await openStillDemo(page)
+
+        // zoom away from the newest rows: the edge marker says they are off it
+        await dragOnChart(page, 0.2, 0.5)
+        await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+
+        // scrolling the rows slides the chart along to hold them
+        await page.locator(".right-col").evaluate(el => { el.scrollTop += 1200 })
+
+        await expect(page.locator(".timeline-rows-marker")).toHaveCount(0)
+        await expect(page.locator(".timeline-reading")).toBeVisible()
+    })
+
+    test("a data refresh does not pull the chart away", async ({ page }) => {
+        await openStillDemo(page)
+
+        await dragOnChart(page, 0.2, 0.5)
+        await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+
+        // new rows arrive at the head and the table's rows move with them
+        await page.getByRole("button", { name: "Add 100 messages" }).click()
+        await page.waitForTimeout(1200)
+
+        // the chart stays where the user put it: only the table's own
+        // scrolling moves it
+        await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
+    })
+})
+
 test.describe("time axis", () => {
     const tickLabels = async (page: import("@playwright/test").Page) =>
         page.locator(".timeline-tick").allInnerTexts()
