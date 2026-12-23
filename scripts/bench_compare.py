@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Compare Go benchmark output with bench/baseline.txt.
 
-Allocations and allocated bytes are deterministic: any regression fails.
+Allocations and allocated bytes are gated: an allocation added to a hot path
+fails. The allocation count is compared with a 0.1 % allowance because a load
+that goes through a channel allocates a few batches whose count follows the
+scheduler — on the 20k-line load benchmark that is ~15 allocations of noise
+against the thousands a per-record regression adds.
 Timings are compared only when the baseline was recorded on the same
 GOOS/GOARCH and Go version; pass --allocs (or run on another machine) and the
 timings are reported but not gated.
@@ -21,6 +25,9 @@ BENCH_LINE = re.compile(
 # A timing change under this is noise (a bench run is one sample).
 NS_REGRESSION = 1.25
 BYTES_REGRESSION = 1.10
+# 0.1 % of noise on the allocation count: see the docstring. A small benchmark
+# (10 allocs) still fails on a single added allocation.
+ALLOCS_REGRESSION = 1.001
 
 
 def parse(text):
@@ -110,7 +117,7 @@ def main():
             rows.append((name, "-", "-", "-", "GONE"))
             continue
         verdict = "ok"
-        if new["allocs"] > old["allocs"]:
+        if new["allocs"] > old["allocs"] * ALLOCS_REGRESSION:
             failed.append(f"{name}: allocations {old['allocs']:.0f} -> {new['allocs']:.0f}")
             verdict = "REGRESSED"
         if old["bytes"] > 0 and new["bytes"] > old["bytes"] * BYTES_REGRESSION:

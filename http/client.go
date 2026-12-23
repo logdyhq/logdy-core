@@ -331,6 +331,11 @@ type ClientsStruct struct {
 	// bodies stay beside their records (tests, stdin without a store).
 	content *contentstore.Store
 
+	// chunkMu guards chunkBufs: the scan chunk buffers kept for reuse (see
+	// eachRowChunk). Never held while walking the ring.
+	chunkMu   sync.Mutex
+	chunkBufs [][]models.Row
+
 	// histStates caches the answer to one chart question (query + selection
 	// + group) so refreshes evaluate only new records.
 	histMu     sync.Mutex
@@ -1115,16 +1120,17 @@ func (c *ClientsStruct) facetEpochOf(seq uint64) uint64 {
 
 // eachRowChunk copies the buffer range in bounded chunks under short locks:
 // a full-window copy held the ring for the whole scan, while a chunk is
-// collected between ticks. The chunk buffers come from a pool: a full-buffer
-// walk copies the whole buffer out of the ring (22 MB at 357k rows), and a
-// new chart question paid that allocation per walk.
+// collected between ticks. A full-buffer walk copies the whole buffer out of
+// the ring (22 MB at 357k rows), so the buffers are kept by the clients and
+// reused between walks: a walk allocates one only when every kept buffer is
+// busy.
 func (c *ClientsStruct) eachRowChunk(from, to int, fn func(rows []models.Row) bool) {
-	const chunk = 4096
+	const chunk = rowChunkSize
 	if from >= to {
 		return
 	}
-	buf := rowChunkPool.Get().([]models.Row)
-	defer rowChunkPool.Put(buf)
+	buf := c.rowChunk()
+	defer c.putRowChunk(buf)
 
 	for start := from; start < to; start += chunk {
 		end := start + chunk
@@ -1148,8 +1154,42 @@ func (c *ClientsStruct) eachRowChunk(from, to int, fn func(rows []models.Row) bo
 	}
 }
 
-// rowChunkPool reuses the scan chunk buffers between walks.
-var rowChunkPool = sync.Pool{New: func() any { return make([]models.Row, 4096) }}
+// The scan chunk buffers. They outlive a walk (a chart question and a facet
+// count walk the same buffer), so they belong to the clients rather than to a
+// sync.Pool: a pool is emptied by every GC, and the next walk then allocated a
+// fresh 229 KB chunk — an allocation that landed inside the read paths'
+// steady state and made the benchmark's B/op flap between runs.
+const rowChunkSize = 4096
+
+// rowChunkBuffers is how many chunk buffers one clients keeps for concurrent
+// walks; a walk that finds none free allocates its own.
+const rowChunkBuffers = 4
+
+func (c *ClientsStruct) rowChunk() []models.Row {
+	c.chunkMu.Lock()
+	n := len(c.chunkBufs)
+	if n > 0 {
+		buf := c.chunkBufs[n-1]
+		c.chunkBufs = c.chunkBufs[:n-1]
+		c.chunkMu.Unlock()
+		return buf
+	}
+	c.chunkMu.Unlock()
+
+	return make([]models.Row, rowChunkSize)
+}
+
+func (c *ClientsStruct) putRowChunk(buf []models.Row) {
+	if cap(buf) < rowChunkSize {
+		return
+	}
+	buf = buf[:rowChunkSize]
+	c.chunkMu.Lock()
+	if len(c.chunkBufs) < rowChunkBuffers {
+		c.chunkBufs = append(c.chunkBufs, buf)
+	}
+	c.chunkMu.Unlock()
+}
 
 // rowMessage materialises the wire form of one row, copying its facet range
 // out of the arena so a later reuse of the slot cannot rewrite it.

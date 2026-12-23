@@ -1,46 +1,46 @@
 # perf baseline — regenerate with ./scripts/bench.sh --write
 # meta: goos=darwin goarch=arm64 go=go1.26.4
-BenchmarkEvaluateMany-12             	    8533	    138654 ns/op	  273618 B/op	    3101 allocs/op
-BenchmarkEvaluateTraderFast-12       	 1937979	       620.7 ns/op	 188.51 MB/s	    1200 B/op	       7 allocs/op
-BenchmarkEvaluateTraderDecoded-12    	  634368	      1688 ns/op	  69.29 MB/s	    2192 B/op	      30 allocs/op
-BenchmarkEvaluateManyPage-12         	    4159	    299144 ns/op	  604122 B/op	    3501 allocs/op
-BenchmarkFacetsTrader-12             	 6190239	       170.3 ns/op	 610.58 MB/s	       0 B/op	       0 allocs/op
-BenchmarkFacetsDeclarative4-12       	 3770889	       300.6 ns/op	 558.82 MB/s	       0 B/op	       0 allocs/op
-BenchmarkFacetsGoja4-12              	  175902	      6949 ns/op	  24.18 MB/s	   12030 B/op	     161 allocs/op
-BenchmarkMaterializePinned/pread-12   	 2003512	       620.0 ns/op	     688 B/op	       6 allocs/op
-BenchmarkMaterializePinned/cached-12  	44018052	        24.13 ns/op	       0 B/op	       0 allocs/op
-BenchmarkClientsIngest-12             	 2681206	       474.2 ns/op	      83 B/op	       1 allocs/op
-BenchmarkSnapshotTail-12              	  277088	      4394 ns/op	   12810 B/op	      52 allocs/op
-BenchmarkFacetCounts/full-12          	     595	   2015117 ns/op	 2803996 B/op	      33 allocs/op
-BenchmarkFacetCounts/incremental-12   	 1459600	       841.9 ns/op	    1536 B/op	      12 allocs/op
-BenchmarkHistogram/new-question-grouped-12         	     598	   1919587 ns/op	 2402244 B/op	      15 allocs/op
-BenchmarkHistogram/incremental-grouped-12          	    1504	    794383 ns/op	     779 B/op	      10 allocs/op
-BenchmarkHistogram/selection-view-grouped-12       	    2068	    518761 ns/op	     449 B/op	       6 allocs/op
-BenchmarkHubFanout-12                              	    9720	    122197 ns/op	  149318 B/op	     405 allocs/op
-BenchmarkFacetSelectionTailRead-12                 	   16581	     72682 ns/op	  153450 B/op	    1002 allocs/op
-BenchmarkLoadStages/parse-json-12                  	 1000000	      1092 ns/op	     352 B/op	      17 allocs/op
-BenchmarkLoadStages/fastjson-validate-12           	 6568395	       186.2 ns/op	       0 B/op	       0 allocs/op
-BenchmarkLoadStages/goja-facets-x4-12              	  180777	      6534 ns/op	   12029 B/op	     161 allocs/op
-BenchmarkLoadStages/declarative-facets-x4-12       	 4249881	       293.0 ns/op	       0 B/op	       0 allocs/op
-BenchmarkLoadStages/content-put-12                 	18464899	        79.26 ns/op	       0 B/op	       0 allocs/op
-BenchmarkFullLoadDeclarative-12                    	      78	  16711717 ns/op	18566351 B/op	   31005 allocs/op
-BenchmarkFullLoad-12                               	       6	 185302125 ns/op	274576438 B/op	 3431468 allocs/op
-BenchmarkJSONLineFast-12         	 4067930	       297.4 ns/op	 393.45 MB/s	       0 B/op	       0 allocs/op
-BenchmarkJSONLineFullParse-12    	 1000000	      1028 ns/op	 113.77 MB/s	     280 B/op	      16 allocs/op
-BenchmarkParseTsBytes/rfc3339-12 	48067856	        25.71 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsBytes/nodate-12  	54855156	        22.64 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsBytes/epochs-12  	74065122	        16.60 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsBytes/epochms-12 	63542210	        20.77 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsBytes/offset-12  	45163576	        28.18 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsBytes/fallback-12         	 2839006	       426.4 ns/op	     896 B/op	      19 allocs/op
-BenchmarkParseTsValue/epochms-12          	 1927240	       583.7 ns/op	     672 B/op	      18 allocs/op
-BenchmarkParseTsValue/offset-12           	32478590	        37.13 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsValue/rfc3339-12          	33624314	        36.84 ns/op	       0 B/op	       0 allocs/op
-BenchmarkParseTsValue/nodate-12           	 1627369	       716.2 ns/op	     552 B/op	      12 allocs/op
-BenchmarkParseTsValue/epochs-12           	 2061477	       546.0 ns/op	     576 B/op	      18 allocs/op
-BenchmarkJSONLineStages/validate-fastjson-removed-12         	 8860218	       140.2 ns/op	       0 B/op	       0 allocs/op
-BenchmarkJSONLineStages/validate-encoding-json-removed-12    	 3452806	       339.3 ns/op	       0 B/op	       0 allocs/op
-BenchmarkJSONLineStages/scan-12                              	 7239702	       182.5 ns/op	       0 B/op	       0 allocs/op
-BenchmarkJSONLineStages/timestamp-12                         	35636241	        32.32 ns/op	       0 B/op	       0 allocs/op
-BenchmarkJSONLineStages/labels-12                            	29835994	        42.01 ns/op	       0 B/op	       0 allocs/op
-BenchmarkJSONLineStages/origin-12                            	34613054	        33.00 ns/op	       0 B/op	       0 allocs/op
+BenchmarkEvaluateMany-12             	    9152	    129219 ns/op	  273618 B/op	    3101 allocs/op
+BenchmarkEvaluateTraderFast-12       	 2172477	       558.1 ns/op	 209.62 MB/s	    1200 B/op	       7 allocs/op
+BenchmarkEvaluateTraderDecoded-12    	  772929	      1607 ns/op	  72.80 MB/s	    2192 B/op	      30 allocs/op
+BenchmarkEvaluateManyPage-12         	    4284	    283708 ns/op	  604121 B/op	    3501 allocs/op
+BenchmarkFacetsTrader-12             	 7432604	       164.4 ns/op	 632.57 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFacetsDeclarative4-12       	 4175473	       290.7 ns/op	 577.85 MB/s	       0 B/op	       0 allocs/op
+BenchmarkFacetsGoja4-12              	  177531	      7056 ns/op	  23.81 MB/s	   12030 B/op	     161 allocs/op
+BenchmarkMaterializePinned/pread-12   	 2019000	       591.6 ns/op	     688 B/op	       6 allocs/op
+BenchmarkMaterializePinned/cached-12  	52447742	        22.92 ns/op	       0 B/op	       0 allocs/op
+BenchmarkClientsIngest-12             	 2741694	       442.4 ns/op	      83 B/op	       1 allocs/op
+BenchmarkSnapshotTail-12              	  239228	      4220 ns/op	   12810 B/op	      52 allocs/op
+BenchmarkFacetCounts/full-12          	     600	   1966912 ns/op	 2803997 B/op	      33 allocs/op
+BenchmarkFacetCounts/incremental-12   	 1454917	       824.8 ns/op	    1536 B/op	      12 allocs/op
+BenchmarkHistogram/new-question-grouped-12         	     608	   1907104 ns/op	 2401031 B/op	      13 allocs/op
+BenchmarkHistogram/incremental-grouped-12          	    1570	    759033 ns/op	     601 B/op	       9 allocs/op
+BenchmarkHistogram/selection-view-grouped-12       	    2407	    514075 ns/op	     312 B/op	       5 allocs/op
+BenchmarkHubFanout-12                              	    8853	    124126 ns/op	  149381 B/op	     405 allocs/op
+BenchmarkFacetSelectionTailRead-12                 	   16924	     71841 ns/op	  153450 B/op	    1002 allocs/op
+BenchmarkLoadStages/parse-json-12                  	 1000000	      1103 ns/op	     352 B/op	      17 allocs/op
+BenchmarkLoadStages/fastjson-validate-12           	 6751608	       182.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLoadStages/goja-facets-x4-12              	  172248	      6395 ns/op	   12030 B/op	     161 allocs/op
+BenchmarkLoadStages/declarative-facets-x4-12       	 4129926	       292.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkLoadStages/content-put-12                 	11391661	        99.69 ns/op	       0 B/op	       0 allocs/op
+BenchmarkFullLoadDeclarative-12                    	      79	  15598953 ns/op	18568092 B/op	   31019 allocs/op
+BenchmarkFullLoad-12                               	       6	 176949174 ns/op	274577050 B/op	 3431483 allocs/op
+BenchmarkJSONLineFast-12         	 4143830	       296.1 ns/op	 395.18 MB/s	       0 B/op	       0 allocs/op
+BenchmarkJSONLineFullParse-12    	 1000000	      1012 ns/op	 115.59 MB/s	     280 B/op	      16 allocs/op
+BenchmarkParseTsBytes/epochs-12  	68667889	        17.15 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/epochms-12 	58803111	        19.64 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/offset-12  	43966108	        28.13 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/fallback-12         	 2994210	       411.8 ns/op	     896 B/op	      19 allocs/op
+BenchmarkParseTsBytes/rfc3339-12          	47178852	        26.02 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsBytes/nodate-12           	56501497	        21.61 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsValue/rfc3339-12          	33909121	        37.02 ns/op	       0 B/op	       0 allocs/op
+BenchmarkParseTsValue/nodate-12           	 1780657	       677.8 ns/op	     552 B/op	      12 allocs/op
+BenchmarkParseTsValue/epochs-12           	 2310466	       518.4 ns/op	     576 B/op	      18 allocs/op
+BenchmarkParseTsValue/epochms-12          	 2153247	       561.4 ns/op	     672 B/op	      18 allocs/op
+BenchmarkParseTsValue/offset-12           	33569563	        36.09 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/validate-fastjson-removed-12         	 8146519	       147.3 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/validate-encoding-json-removed-12    	 3629160	       329.1 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/scan-12                              	 7388659	       164.0 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/timestamp-12                         	39940365	        30.79 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/labels-12                            	30410317	        39.79 ns/op	       0 B/op	       0 allocs/op
+BenchmarkJSONLineStages/origin-12                            	36381136	        33.25 ns/op	       0 B/op	       0 allocs/op

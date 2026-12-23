@@ -58,8 +58,8 @@ views each, and is capped at 64 MB of match entries: one full-buffer question
 always fits, the second (the ungrouped/grouped pair) where the cap allows.
 Before the cap, the 2x-buffer allowance at the 1M-record limit was 2M entries
 (~110 MB); the box's RSS after several selection questions is now ~150 MB
-(was 170–230 MB), including the scan pool that removed the per-walk 22 MB of
-chunk copies.
+(was 170–230 MB), including the scan chunk buffers that removed the per-walk
+22 MB of chunk copies.
 
 ## Allocation figures (committed benchmarks, 50k retained rows)
 
@@ -82,9 +82,9 @@ The histogram's new-question bytes are the state's match array; the
 allocation-count regression (40,058 per-row group slices for one question) was
 fixed by storing the single group value inline. The match entry is 48 bytes
 (the facet range and origin id it carries for the selection views, pinned by
-`TestPerfStructSizes`), the scan chunks come from a pool (the incremental read
-was 2.8 MB/op, now 47 KB) and an unfiltered question's matches are allocated at
-the examined size instead of grown into.
+`TestPerfStructSizes`), the scan chunk buffers are kept by the process (the
+incremental read was 2.8 MB/op, now 47 KB) and an unfiltered question's matches
+are allocated at the examined size instead of grown into.
 
 ## Reproduce
 
@@ -97,3 +97,7 @@ make bench-baseline           # record a new baseline after an intended change
 `bench/baseline.txt` records the GOOS/GOARCH/Go version it was written with:
 timings are only gated there, allocations and bytes are compared on any
 machine. `make check` and the CI's `bench` job run the `--allocs` comparison.
+The allocation count is compared with a 0.1 % allowance: a load through a
+channel allocates a few batches whose count follows the scheduler (~15
+allocations on the 20k-line load benchmark), which must not fail the gate, while
+a per-record allocation a hot path adds is thousands.

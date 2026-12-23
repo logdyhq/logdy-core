@@ -27,6 +27,7 @@ func BenchmarkFacetCounts(b *testing.B) {
 		if _, err := f.clients.FacetCounts(warm); err != nil {
 			b.Fatal(err)
 		}
+		b.ResetTimer()
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			if _, err := f.clients.FacetCounts(warm); err != nil {
@@ -55,6 +56,7 @@ func BenchmarkHistogram(b *testing.B) {
 		if _, err := f.clients.Histogram(req); err != nil {
 			b.Fatal(err)
 		}
+		b.ResetTimer()
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			if _, err := f.clients.Histogram(req); err != nil {
@@ -73,6 +75,7 @@ func BenchmarkHistogram(b *testing.B) {
 		req := warm
 		req.FacetMatch = f.clients.compileFacetMatch(parseFacetSelection([]string{"Level:error"}))
 		req.FacetKey = "Level:error"
+		b.ResetTimer()
 		b.ReportAllocs()
 		for i := 0; i < b.N; i++ {
 			if _, err := f.clients.Histogram(req); err != nil {
