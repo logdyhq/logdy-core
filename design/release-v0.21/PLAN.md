@@ -224,8 +224,21 @@ mock. Add:
 - **release post** (`1285812`): `blog/post/logdy-new-version-announcement-v021.md`
   + the blog index entry — sources, columns wizard, the rebuilt browser, the
   signal socket, the facet model, the buffers, the numbers table, upgrade notes.
-- **left**: freeze v0.20.2 + `logdy_version` 0.21.0 on the site, `make release
-  VERSION=0.21.0`, push the site branches + deploy, the demo deploy.
+- **site freeze** (`caeaee5`): `versions.json` v0.20.2 frozen from main,
+  `logdy_version` 0.21.0; the build now makes 4 trees (latest + 3 frozen).
+- **the release** (local): `ui/package.json` 0.21.0 (`a363bd0`), then
+  `make release VERSION=0.21.0` → commit `aa2af44` "v0.21.0" + tag **v0.21.0**,
+  `release` = `ghr v0.21.0 bin/`, README "Latest version: 0.21.0 (23 December
+  2026)", binaries in `bin/` for all 7 targets (`logdy --version` → 0.21.0).
+  The Makefile's release commit now stages new files too (`git add -A`): the
+  rebuilt UI's asset filename changes, and `git commit -am` left it untracked —
+  fixed in the same commit (the tag was re-pointed at the amended one).
+  Deployed the release build to the instance (serves `index-_yyTWS9N.js`,
+  sources re-attached, 224,074 records).
+- **left (needs your go-ahead)**: `git push origin main --tags` +
+  `gh release create v0.21.0 bin/* --title v0.21.0`; merge `docs-v0.21` into
+  the site's main (push to main publishes to Cloudflare Pages); dispatch
+  `ui-demo.yml` for demo.logdy.dev.
 
 ## 8. Two ways to proceed
 
