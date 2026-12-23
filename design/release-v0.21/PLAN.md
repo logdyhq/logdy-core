@@ -205,6 +205,21 @@ mock. Add:
    `logdy_version` to 0.21.0;
 7. publish the blog post (flip `draft`, date, canonical), the demo redeploy.
 
+## 7a. Progress (updated as the work lands)
+
+- **sitemap** — done, site repo branch `sitemap-latest-docs` (`f8ab2af`): latest
+  sitemap 440 → 150 URLs, no `/versions/`; frozen builds write no sitemap/feed.
+  Verified with `npm run docs:build`. Not pushed.
+- **demo mock sources** — done in `f7f8530`: `demo-sources.ts` answers the sources
+  endpoints in demo mode, the wizard/attach/reset work, generated lines carry a
+  `ts`. Live build deployed; the demo site itself is the `ui-demo.yml` workflow.
+- **docs revamp (started)** — site repo branch `docs-v0.21` (`ca88ae2`):
+  `explanation/timeline.md` rewritten for the new chart model;
+  `explanation/sources.md` added (the Sources panel + columns wizard) + sidebar.
+- **left**: the rest of the IA (UI section, quick-start, what-is-logdy, reference
+  updates), the homepage, the release post + fresh numbers, the release itself,
+  the demo deploy.
+
 ## 8. Two ways to proceed
 
 ### Variant A — docs first, one release (recommended)
