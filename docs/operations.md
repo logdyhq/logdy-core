@@ -21,7 +21,7 @@ When the buffer is full, the source that filled it rotates its **own** oldest
 records instead of evicting other sources' records: `--max-source-share`
 (default 0.5) is the share of the buffer one source may occupy before it starts
 evicting itself. Records without a source label (piped stdin) are not capped.
-`--max-source-lines` and `--max-source-age` are optional per-source caps
+`--source-max-lines` and `--source-max-age` are optional per-source caps
 (0 = unlimited).
 
 ## The content store
@@ -60,7 +60,7 @@ progress. `/api/v1/scan-status` reports the heavy-scan progress.
 ## Flags to know
 
 - Buffer: `--max-message-count`, `--buffer-size`, `--max-source-share`,
-  `--max-source-lines`, `--max-source-age`, `--content-dir`, `--gogc`.
+  `--source-max-lines`, `--source-max-age`, `--content-dir`, `--gogc`.
 - Reaper: `--source-reaper`, `--source-reaper-idle`.
 - Exposure: `--ui-ip` (default `127.0.0.1`), `--ui-pass`, `--api-key`,
   `--pprof` (off by default; pprof listens on `127.0.0.1:6060`).
