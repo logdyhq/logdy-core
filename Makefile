@@ -142,7 +142,8 @@ release: ## prepare a release: UI build, version bump, binaries, commit + tag (V
 	./build_across "$$v"; \
 	./scripts/build_rpi.sh "$$v"; \
 	echo "==> Committing and tagging v$$v"; \
-	git commit -am "v$$v"; \
+	git add -A; \
+	git commit -m "v$$v"; \
 	git tag "v$$v"; \
 	echo; \
 	echo "Release v$$v is prepared. Two commands left (the tag publishes the docker image):"; \
