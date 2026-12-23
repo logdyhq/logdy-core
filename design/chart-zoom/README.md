@@ -40,6 +40,11 @@ and the numbers wandered while you dragged.
     nothing at all.
 - Clicking a bar still moves the table window there; the highlight is then
   drawn where the loaded rows land (clamped to the edge if they spill).
+- The bar tooltip hangs **beside** the bar (right of its edge, flipped to the
+  left when that side has no room, pulled back inside the chart) instead of
+  centred over it — the pointer stays on the bar it is explaining. Its width is
+  measured after the series rows render, so the side is chosen from the real
+  box. `.timeline-hover.left` flips via `translateX(-100%)`.
 - The label: `N matching` (whole buffer), `zoomed · N in view` (view only),
   `N in window · M in view` (a chip timeframe; "in window" is the filtered
   count, "in view" the histogram's count in the charted view).

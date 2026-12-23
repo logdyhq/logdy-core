@@ -153,6 +153,44 @@ test.describe("zooming deeper", () => {
         await expect(tooltip).toBeVisible()
         await expect(tooltip).toContainText(/line/)
         await expect(tooltip).toContainText(/–/)
+
+        // the tip hangs beside the bar: the pointer is not under it
+        const tip = (await tooltip.boundingBox())!
+        expect(bar!.x < tip.x || bar!.x > tip.x + tip.width).toBe(true)
+    })
+
+    test("the tooltip flips to the left near the right edge of the chart", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+
+        const target = await page.evaluate(() => {
+            const bars = [...document.querySelectorAll(".timeline-bar")]
+            const pick = bars.slice(Math.floor(bars.length * 0.9))
+                .find(bar => bar.getBoundingClientRect().height > 6)
+
+            if (!pick) {
+                return null
+            }
+
+            const box = pick.getBoundingClientRect()
+
+            return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+        })
+
+        expect(target).not.toBeNull()
+        await page.mouse.move(target!.x, target!.y)
+
+        const tooltip = page.locator(".timeline-hover")
+        await expect(tooltip).toBeVisible()
+        await expect(tooltip).toHaveClass(/\bleft\b/)
+
+        // the tip stays inside the chart and to the left of the pointer
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const tip = (await tooltip.boundingBox())!
+        expect(tip.x).toBeGreaterThanOrEqual(chart.x - 1)
+        expect(tip.x + tip.width).toBeLessThanOrEqual(chart.x + chart.width + 1)
+        expect(tip.x + tip.width).toBeLessThan(target!.x)
     })
 })
 

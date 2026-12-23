@@ -1276,7 +1276,6 @@
   .timeline-hover {
     position: absolute;
     top: 2px;
-    transform: translateX(-50%);
     padding: 4px 8px;
     border-radius: 8px;
     background: var(--surface);
@@ -1287,6 +1286,12 @@
     white-space: nowrap;
     pointer-events: none;
     z-index: 2;
+
+    // the tip hangs off the bar's edge: right of it by default, left of it
+    // when that is where the room is
+    &.left {
+      transform: translateX(-100%);
+    }
 
     strong {
       color: var(--font);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue"
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue"
 import type { Histogram } from "../data"
 import {
     TimelineSelection,
@@ -421,22 +421,62 @@ const groupChoices = computed(() => {
     return choices.includes(ORIGIN_GROUP) ? choices : [...choices, ORIGIN_GROUP]
 })
 
-// Hovering a bar explains it: how many lines it holds and which time range it is.
+// Hovering a bar explains it: how many lines it holds and which time range it
+// is. The tip hangs beside the bar, never over the pointer that is on it.
+const HOVER_GAP_PX = 6
+
 const hover = ref<{
     index: number
     count: number
     range: string
-    left: number
+    /** The edge the tip hangs from, as a percentage of the chart width. */
+    at: number
+    side: "left" | "right"
     series: { value: string, count: number, color: string }[]
 } | null>(null)
+
+const tooltip = ref<HTMLElement>()
+
+/**
+ * Where the tip goes for a bar: beside it, in the direction that has room, and
+ * always inside the chart. Right is tried first; a bar near the right edge
+ * flips the tip to its left, so the cursor stays on the bar it is pointing at.
+ */
+const hoverPlace = (index: number): { at: number, side: "left" | "right" } => {
+    const histogram = props.histogram
+    if (!histogram) {
+        return { at: 50, side: "right" }
+    }
+
+    const bars = Math.max(1, histogram.counts.length)
+    const chartWidth = width.value > 0 ? width.value : 800
+    const stepPx = chartWidth / bars
+    const centrePx = (index + 0.5) * stepPx
+    const tipWidth = tooltip.value?.offsetWidth ?? 220
+    const margin = 4
+
+    const rightAnchor = centrePx + stepPx / 2 + HOVER_GAP_PX
+    const leftAnchor = centrePx - stepPx / 2 - HOVER_GAP_PX
+    const fitsRight = rightAnchor + tipWidth <= chartWidth - margin
+    const fitsLeft = leftAnchor - tipWidth >= margin
+
+    if (fitsRight || (!fitsLeft && centrePx < chartWidth / 2)) {
+        // hang from the bar's right edge, pulled back inside the chart if needed
+        const at = Math.min(rightAnchor, chartWidth - margin - tipWidth)
+
+        return { at: (at / chartWidth) * 100, side: "right" }
+    }
+
+    const at = Math.max(leftAnchor, margin + tipWidth)
+
+    return { at: (at / chartWidth) * 100, side: "left" }
+}
 
 const onBarEnter = (index: number) => {
     const histogram = props.histogram
     if (!histogram) {
         return
     }
-
-    const center = ((index + 0.5) / histogram.counts.length) * 100
 
     const stack = segmentsOf(index)
 
@@ -449,9 +489,18 @@ const onBarEnter = (index: number) => {
             color: segment.color,
         })),
         range: formatBucketRange(index, histogram.firstTs, histogram.bucketMs),
-        // keep the tooltip inside the chart at both ends
-        left: Math.min(92, Math.max(8, center)),
+        ...hoverPlace(index),
     }
+
+    // the tip's width follows its content (the series rows): once it is on the
+    // page, take the side that actually fits rather than the estimated one
+    void nextTick(() => {
+        if (hover.value?.index !== index) {
+            return
+        }
+
+        hover.value = { ...hover.value, ...hoverPlace(index) }
+    })
 }
 
 const onBarLeave = () => {
@@ -604,8 +653,8 @@ const onGroupChoice = (value: string) => {
             <div class="timeline-edge-label" :style="{ left: dragLabels.toLeft + '%' }">{{ dragLabels.to }}</div>
         </template>
 
-        <div class="timeline-hover" v-if="hover"
-            :style="{ left: hover.left + '%' }">
+        <div class="timeline-hover" v-if="hover" ref="tooltip" :class="hover.side"
+            :style="{ left: hover.at + '%' }">
             <strong>{{ hover.count.toLocaleString() }}</strong> {{ hover.count === 1 ? "line" : "lines" }}
             <span class="timeline-hover-range">{{ hover.range }}</span>
             <div v-if="hover.series.length > 0" class="timeline-hover-series">
