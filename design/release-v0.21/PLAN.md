@@ -245,13 +245,18 @@ mock. Add:
   frozen trees write none). `Deploy UI demo` (ui-demo.yml) succeeded:
   demo.logdy.dev serves `index-_yyTWS9N.js` with the mock sources.
 - **CI after the push**: UI Tests and build, Cross-build Raspberry Pi, Docker
-  Publish and the site publish all green. **Go Tests is red on the bench gate**
-  — pre-existing since 2026-12-15 (main was already failing on
-  BenchmarkHistogram/incremental-grouped and /selection-view-grouped bytes);
-  this run adds BenchmarkFullLoadDeclarative allocations 31005 → 31017. The
-  bytes figures move with the machine/iteration count (779 on the dev Mac,
-  950/605 on the CI runner), so the gate needs a stable measurement (or a
-  baseline recorded where it runs) — not a v0.21 change.
+  Publish and the site publish all green; Go Tests was red on the bench gate
+  (pre-existing since 2026-12-15) — **fixed in `08fd826`**: the scan chunk
+  buffers were a sync.Pool, so a GC emptied it and the next walk allocated a
+  fresh 229 KB chunk inside the measured loop (the B/op flap: 625..1085 on the
+  Mac, 771/919/770 in CI). They are now kept by the ClientsStruct (up to four,
+  per walk reuse); the histogram/facet benchmarks warm up before `ResetTimer`;
+  bench_compare.py allows 0.1 % on the allocation count (the full-load
+  benchmarks' channel batches drift ~15 on 31k/3.4M); baseline regenerated.
+  CI result: all 44 benchmarks within budget — histogram 601 → 602 and 312 → 313
+  B/op, 9/5 allocs (was 779 → 950 / 449 → 605). `go test ./...` passes.
+  Note: `http.test` (a 61 MB test binary) is tracked in the repo from before —
+  profiling runs overwrite it; restored, worth untracking at some point.
 - **known leftover**: a stale Cloudflare edge cache still answers
   /v0.20.0/sitemap.xml (the old frozen sitemap, `?x=1` shows the file is gone
   from the deployment; `x-robots-tag: noindex`, s-maxage 7 days).
