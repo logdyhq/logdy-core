@@ -615,6 +615,19 @@
     margin: 6px 0;
   }
 
+  // A path the samples never showed can still be a column: type it in.
+  .wizard-add {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 6px;
+  }
+
+  .wizard-add-input {
+    flex: 1;
+    min-width: 0;
+  }
+
   .wizard-files-in {
     font-size: 11px;
     white-space: nowrap;
@@ -750,7 +763,9 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    margin: 6px 0 4px;
+    // the modal's Close floats in the top-right corner: start the strip below
+    // it, or the Reset buffer button sits right under the Close
+    margin: 20px 0 4px;
     padding: 8px 12px;
     border-radius: 8px;
     background: var(--hl-bg, rgba(255, 255, 255, 0.04));

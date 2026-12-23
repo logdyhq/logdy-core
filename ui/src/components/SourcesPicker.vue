@@ -132,6 +132,42 @@ const wizardVisibleFields = computed(() => {
         : wizardFields.value.filter(f => f.path.toLowerCase().includes(needle))
 })
 
+// Fields the samples never showed: a path typed by hand becomes a column like
+// any other. (The JSON mapping mode could always name a path; the list should
+// not be the only place a column cannot come from.)
+const manualFields = ref<WizardMerged[]>([])
+const manualFieldPath = ref("")
+
+const isManualField = (path: string): boolean => manualFields.value.some(field => field.path === path)
+
+const addManualField = () => {
+    const path = manualFieldPath.value.trim()
+    if (path === "") {
+        return
+    }
+    if (!wizardFields.value.some(field => field.path === path)) {
+        manualFields.value = [...manualFields.value, { path, kind: "string", sample: "", files: [] }]
+    }
+    wizardSelected.value = { ...wizardSelected.value, [path]: true }
+    manualFieldPath.value = ""
+}
+
+const removeManualField = (path: string) => {
+    manualFields.value = manualFields.value.filter(field => field.path !== path)
+
+    const selected = { ...wizardSelected.value }
+    delete selected[path]
+    wizardSelected.value = selected
+
+    const types = { ...wizardTypes.value }
+    delete types[path]
+    wizardTypes.value = types
+
+    const faceted = { ...wizardFaceted.value }
+    delete faceted[path]
+    wizardFaceted.value = faceted
+}
+
 /** The pick a load wizard is configuring: sources, item map and the files
  *  to sample. Set by startLoad; the wizard fills the columns, the load then
  *  runs from scratch (reset). */
@@ -499,6 +535,10 @@ const wizardSampleErrors = computed(() => wizardSamples.value.filter(sample => !
 
 /** The hover detail of a field row: why it is suggested and which files carry it. */
 const wizardFieldTitle = (field: WizardMerged): string => {
+    if (isManualField(field.path)) {
+        return "added by hand — not in the sampled lines"
+    }
+
     const notes: string[] = []
     if (isSuggested(field.path, field.kind)) {
         notes.push("suggested column")
@@ -563,8 +603,13 @@ const wizardMappingState = computed(() => {
 
 /** The fields the current wizard mode offers: the file samples' JSON fields
  *  or what the line parser produced. */
-const wizardFields = computed<WizardMerged[]>(() =>
-    wizardMode.value === "parser" ? (parserMerged.value ?? []) : wizardMerged.value)
+const wizardFields = computed<WizardMerged[]>(() => {
+    const fields = wizardMode.value === "parser" ? (parserMerged.value ?? []) : wizardMerged.value
+    const known = new Set(fields.map(field => field.path))
+    const manual = manualFields.value.filter(field => !known.has(field.path))
+
+    return manual.length === 0 ? fields : [...fields, ...manual]
+})
 
 const timestampSpec = computed(() =>
     wizardSpecs.value.find(spec => spec.type === "timestamp"))
@@ -854,6 +899,15 @@ const toggleExpanded = (source: string) => {
         expanded.value = expanded.value.filter(s => s !== source)
     } else {
         expanded.value = [...expanded.value, source]
+    }
+}
+
+/** The chevron is the affordance, the whole row is the target: a click
+ *  anywhere on a source expands its files. Sources with nothing to list
+ *  (a push or journald unit) do nothing. */
+const toggleRow = (detection: SourceDetection) => {
+    if (itemsFor(detection).length > 0) {
+        toggleExpanded(detection.source)
     }
 }
 
@@ -1365,20 +1419,23 @@ onMounted(async () => {
                 <div class="source-list" v-if="filtered.length > 0">
                     <div v-for="detection in filtered" :key="detection.source" class="ls-src">
                         <div class="source-row" :data-source="detection.source"
-                            :class="{ present: detection.matched, off: !detection.matched || !detection.readable }"
-                            :title="statusLabel(detection)">
+                            :class="{ present: detection.matched, off: !detection.matched || !detection.readable,
+                                expandable: itemsFor(detection).length > 0 }"
+                            :title="statusLabel(detection)" @click="toggleRow(detection)">
                             <input v-if="loadable(detection)" type="checkbox" :id="'source-' + detection.source"
+                                :aria-label="'Load ' + detection.source"
                                 :checked="sourceChecked(detection)" :indeterminate.prop="sourceIndeterminate(detection)"
-                                :disabled="sourceSelectionDisabled(detection)" @change="toggleSource(detection)" />
+                                :disabled="sourceSelectionDisabled(detection)" @click.stop
+                                @change="toggleSource(detection)" />
                             <span v-else class="cbx-empty" aria-hidden="true"></span>
                             <button v-if="itemsFor(detection).length > 0" class="chevron"
                                 :title="isExpanded(detection.source) ? 'Hide the list' : 'Show what can be loaded'"
-                                @click="toggleExpanded(detection.source)">
+                                @click.stop="toggleExpanded(detection.source)">
                                 {{ isExpanded(detection.source) ? '▾' : '▸' }}
                             </button>
                             <span v-else class="chevron"></span>
                             <div class="ls-src-name">
-                                <label :for="'source-' + detection.source" class="nm">{{ detection.source }}</label>
+                                <span class="nm">{{ detection.source }}</span>
                                 <div class="muted desc">
                                     {{ detection.description }}
                                     <span class="hint-inline" v-if="detection.hint">· {{ detection.hint }}</span>
@@ -1493,12 +1550,21 @@ onMounted(async () => {
 
                     <template v-if="wizardMode !== 'mapping'">
                         <input class="input wizard-filter" v-model="wizardFilter" placeholder="Filter fields by name" />
+                        <div class="wizard-add">
+                            <input class="input wizard-add-input" v-model="manualFieldPath"
+                                placeholder="Add a field that is not in the list — e.g. data.price"
+                                @keyup.enter="addManualField" />
+                            <button type="button" class="btn-sm" :disabled="manualFieldPath.trim() === ''"
+                                @click="addManualField">Add field</button>
+                        </div>
                         <div class="wizard-fields">
                             <div class="wizard-field" v-for="field in wizardVisibleFields" :key="field.path"
                                 @click="wizardSelected[field.path] = !wizardSelected[field.path]">
                                 <input type="checkbox" :checked="!!wizardSelected[field.path]" />
                                 <span class="wizard-path" :title="wizardFieldTitle(field)">{{ field.path }}</span>
-                                <span class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
+                                <span v-if="isManualField(field.path)" class="tag wizard-manual"
+                                    title="Added by hand: the sampled lines do not carry this path">by hand</span>
+                                <span v-else class="muted wizard-sample" :title="field.sample">{{ field.sample }}</span>
                                 <button type="button" class="wizard-facet" :class="{ on: !!wizardFaceted[field.path] }"
                                     :aria-pressed="!!wizardFaceted[field.path]"
                                     :title="wizardFaceted[field.path] ? 'Faceted column — click to stop' : 'Use this column as a facet'"
@@ -1515,6 +1581,9 @@ onMounted(async () => {
                                     <option>timestamp</option>
                                 </select>
                                 <span v-else class="tag">{{ wizardTypes[field.path] || wizardType(field.kind) }}</span>
+                                <button v-if="isManualField(field.path)" type="button" class="wizard-remove"
+                                    title="Remove the added field" aria-label="Remove the added field"
+                                    @click.stop="removeManualField(field.path)">×</button>
                             </div>
                             <div class="muted wizard-empty" v-if="wizardVisibleFields.length === 0">
                                 {{ wizardFields.length === 0 ? (wizardMode === 'parser' ? "Run the parser to see its fields." : "No JSON fields in the sampled lines.") : "No fields match the filter." }}
@@ -2075,7 +2144,12 @@ onMounted(async () => {
         gap: 9px;
         padding: 7px 8px;
         border-radius: 8px;
-        cursor: pointer;
+        cursor: default;
+
+        // the chevron is the affordance, the whole row is the target
+        &.expandable {
+            cursor: pointer;
+        }
 
         &:hover {
             background: var(--hl-bg);
@@ -2242,6 +2316,30 @@ onMounted(async () => {
     .wizard-sample {
         margin-left: 0;
         max-width: 130px;
+    }
+
+    .wizard-manual {
+        flex: 0 0 auto;
+    }
+
+    .wizard-remove {
+        flex: 0 0 auto;
+        display: inline-grid;
+        place-items: center;
+        width: 20px;
+        height: 22px;
+        padding: 0;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--text-muted, #bbb);
+        font-size: 14px;
+        line-height: 1;
+
+        &:hover {
+            color: var(--danger, #e5484d);
+            background: var(--hl-bg);
+        }
     }
 
     .wizard-facet {
