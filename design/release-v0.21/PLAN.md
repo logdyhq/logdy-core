@@ -235,10 +235,26 @@ mock. Add:
   fixed in the same commit (the tag was re-pointed at the amended one).
   Deployed the release build to the instance (serves `index-_yyTWS9N.js`,
   sources re-attached, 224,074 records).
-- **left (needs your go-ahead)**: `git push origin main --tags` +
-  `gh release create v0.21.0 bin/* --title v0.21.0`; merge `docs-v0.21` into
-  the site's main (push to main publishes to Cloudflare Pages); dispatch
-  `ui-demo.yml` for demo.logdy.dev.
+- **published** (2026-12-23): v0.21.0 pushed to github.com/logdyhq/logdy-core
+  (main + tag) — the GitHub release is
+  https://github.com/logdyhq/logdy-core/releases/tag/v0.21.0 with the eight
+  binaries, the Docker image built from the tag (GHCR publish: success), and
+  the site's main (`73b33b1..ae4f6ff`) deployed via `publish-logdy.yml` to
+  Cloudflare Pages — logdy.dev shows "New in 0.21", the new docs pages and the
+  release post; the sitemap is latest-only (153 URLs, no `/versions/`, the
+  frozen trees write none). `Deploy UI demo` (ui-demo.yml) succeeded:
+  demo.logdy.dev serves `index-_yyTWS9N.js` with the mock sources.
+- **CI after the push**: UI Tests and build, Cross-build Raspberry Pi, Docker
+  Publish and the site publish all green. **Go Tests is red on the bench gate**
+  — pre-existing since 2026-12-15 (main was already failing on
+  BenchmarkHistogram/incremental-grouped and /selection-view-grouped bytes);
+  this run adds BenchmarkFullLoadDeclarative allocations 31005 → 31017. The
+  bytes figures move with the machine/iteration count (779 on the dev Mac,
+  950/605 on the CI runner), so the gate needs a stable measurement (or a
+  baseline recorded where it runs) — not a v0.21 change.
+- **known leftover**: a stale Cloudflare edge cache still answers
+  /v0.20.0/sitemap.xml (the old frozen sitemap, `?x=1` shows the file is gone
+  from the deployment; `x-robots-tag: noindex`, s-maxage 7 days).
 
 ## 8. Two ways to proceed
 
