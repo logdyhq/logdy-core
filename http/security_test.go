@@ -127,3 +127,47 @@ func TestReadApiRejectsAnOversizedQuery(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.True(t, reached)
 }
+
+// With --ui-pass set the read API requires the password even on loopback: a
+// reverse proxy on the same host reaches Logdy over loopback, and the read API
+// is the data. The loopback exception is for an instance with no secret at all.
+func TestReadApiRequiresTheUiPasswordOnLoopback(t *testing.T) {
+	reached := false
+	h := readApiMiddleware(&Config{ServerIp: "127.0.0.1", UiPass: "secret"}, func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	rec := httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/v1/records", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "no password on loopback")
+	assert.False(t, reached)
+
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/v1/records?password=wrong", nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code, "a wrong password is refused, not ignored")
+
+	rec = httptest.NewRecorder()
+	h(rec, httptest.NewRequest(http.MethodGet, "/api/v1/records?password=secret", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, reached)
+
+	reached = false
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/records", nil)
+	req.Header.Set("Authorization", "Bearer secret")
+	h(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code, "the bearer form needs no password in the URL")
+	assert.True(t, reached)
+
+	// no secret configured: loopback stays the trust boundary
+	reached = false
+	open := readApiMiddleware(&Config{ServerIp: "127.0.0.1"}, func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		w.WriteHeader(http.StatusOK)
+	})
+	rec = httptest.NewRecorder()
+	open(rec, httptest.NewRequest(http.MethodGet, "/api/v1/records", nil))
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, reached)
+}

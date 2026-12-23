@@ -866,6 +866,9 @@ func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 		}
 		bearer, _ := strings.CutPrefix(r.Header.Get(API_KEY_HEADER_NAME), "Bearer ")
 
+		// The UI password unlocks the read API: the query parameter is what
+		// the UI sends, the bearer form what a script can use without putting
+		// the password in its URLs.
 		if config.UiPass != "" && (secretEqual(r.URL.Query().Get("password"), config.UiPass) || secretEqual(bearer, config.UiPass)) {
 			f(w, r)
 			return
@@ -882,6 +885,15 @@ func readApiMiddleware(config *Config, f http.HandlerFunc) http.HandlerFunc {
 			}
 
 			f(w, r)
+			return
+		}
+
+		// A UI password is configured, so the loopback exception does not
+		// apply: a reverse proxy on the same host reaches Logdy over loopback,
+		// and the read API is the data (the records, the facets, the meta).
+		// Without any configured secret, loopback is the whole trust boundary.
+		if config.UiPass != "" {
+			httpError("The read API requires the UI password (or --api-key) when --ui-pass is set", w, http.StatusForbidden)
 			return
 		}
 

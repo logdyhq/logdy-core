@@ -29,7 +29,9 @@ func apiKeyMiddleware(apiKey string, f http.HandlerFunc) http.HandlerFunc {
 		}
 
 		key, _ = strings.CutPrefix(key, "Bearer ")
-		if apiKey != key {
+		// constant time: a plain compare leaks the matching prefix through the
+		// response time, the same reason the read API uses secretEqual
+		if !secretEqual(key, apiKey) {
 			httpError("Invalid api key", w, http.StatusUnauthorized)
 			return
 		}

@@ -201,6 +201,18 @@ func TestLogdyE2E_AuthAndOrigin(t *testing.T) {
 	require.NoError(t, err)
 	defer resp3.Body.Close()
 	assert.Equal(t, http.StatusOK, resp3.StatusCode)
+
+	// with the UI password and no api key, loopback does not exempt the read
+	// API either: a reverse proxy on the same host talks to Logdy over loopback
+	base3, _ := startStdinLogdy(t, "--ui-pass", "secret")
+	resp4, err := client.Get(base3 + "/api/v1/meta")
+	require.NoError(t, err)
+	defer resp4.Body.Close()
+	assert.Equal(t, http.StatusForbidden, resp4.StatusCode, "read API without the password on loopback")
+	resp5, err := client.Get(base3 + "/api/v1/meta?password=secret")
+	require.NoError(t, err)
+	defer resp5.Body.Close()
+	assert.Equal(t, http.StatusOK, resp5.StatusCode)
 }
 
 // waitMeta polls /api/v1/meta until cond accepts the body. The meta endpoint

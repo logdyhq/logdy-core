@@ -21,8 +21,10 @@ library.
 ## Contracts that span the docs
 
 - **Auth**: the UI password (query `password=` or `Authorization: Bearer
-  <password>`) unlocks the read API; with `--api-key` the key is required even
-  on loopback; without either, reads work only on a loopback bind. The
+  <password>`) unlocks the read API; with `--ui-pass` set the password is
+  required even on loopback (a reverse proxy on the same host reaches Logdy
+  over loopback); with `--api-key` the key is required even on loopback;
+  without either, reads work only on a loopback bind. The
   WebSocket and `/api/v1/buffer` accept the UI password only. A non-loopback UI
   needs `--ui-pass` (a non-loopback start without it is refused). The
   remembered password is opt-in; the status endpoint only returns the layout

@@ -13,10 +13,14 @@ whole window.
 | `--api-key` set | wrong key | `401 {"error":"Invalid api key"}` |
 | `--api-key` set | `Authorization: Bearer <key>` | 200 |
 | `--api-key` set (no `--ui-pass`) | no credentials, even on loopback | 401 |
+| `--ui-pass` set, no `--api-key` | no credentials (or a wrong password), **even on loopback** | `403 {"error":"The read API requires the UI password (or --api-key) when --ui-pass is set"}` |
 | no password, no key, loopback bind | any | 200 |
 | no password, no key, non-loopback bind | any | `403 {"error":"The read API requires --api-key unless Logdy is bound to loopback (--ui-ip 127.0.0.1)"}` |
 
 Precedence: the UI password, then the API key (if set), then the loopback rule.
+The loopback rule is for an instance with **no** configured secret: a reverse
+proxy on the same host reaches Logdy over loopback, so a configured `--ui-pass`
+applies there too.
 `--ui-pass` + `--api-key` accepts either credential. `/api/v1/buffer` and the
 WebSocket accept only the UI password. A non-loopback UI needs `--ui-pass`: the
 browser cannot send the API key.
