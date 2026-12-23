@@ -134,6 +134,15 @@ export type DemoLoadSink = {
 
 let sink: DemoLoadSink | null = null
 
+/**
+ * What the demo's buffer budget says it may hold. The pages are the page's own
+ * array, so the number is only reported back (the Sources panel shows
+ * "now: 1,883 of 1,000,000" and the Apply button changes it).
+ */
+let bufferRecordLimit = 1_000_000
+
+export const demoBufferRecordLimit = () => bufferRecordLimit
+
 export const setDemoLoadSink = (next: DemoLoadSink | null) => {
     sink = next
 }
@@ -142,6 +151,7 @@ export const setDemoLoadSink = (next: DemoLoadSink | null) => {
 export const resetDemoSources = () => {
     readings = []
     sink = null
+    bufferRecordLimit = 1_000_000
 }
 
 const ok = <T>(json: T) => ({
@@ -330,9 +340,14 @@ export const demoSources = {
     },
 
     bufferLimits(records: number, bytes: number) {
-        // the demo's buffer is the page's array: the number is acknowledged,
-        // the array is never trimmed by it
-        return ok({ records_limit: records, bytes_limit: bytes })
+        // the demo's buffer is the page's array: the number is reported back,
+        // the array is never trimmed by it (0 leaves the limit as it is, like
+        // the process's own endpoint)
+        if (records > 0) {
+            bufferRecordLimit = records
+        }
+
+        return ok({ records_limit: bufferRecordLimit, bytes_limit: bytes })
     },
 
     bufferReset() {

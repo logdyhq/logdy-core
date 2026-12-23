@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { demoSources, resetDemoSources, setDemoLoadSink } from "./demo-sources"
+import { demoBufferRecordLimit, demoSources, resetDemoSources, setDemoLoadSink } from "./demo-sources"
 
 const itemIds = (source: string) =>
     demoSources.list().json.detections.find(detection => detection.source === source)!.items.map(item => item.id)
@@ -77,6 +77,17 @@ describe("the demo sources", () => {
         const unreadable = demoSources.attach(["caddy"])
         expect(unreadable.json.results[0].error).toBeTruthy()
         expect(demoSources.list().json.attachments).toHaveLength(1)
+    })
+
+    it("reports the demo buffer's limit and only changes it for a positive number", () => {
+        expect(demoBufferRecordLimit()).toBe(1_000_000)
+
+        expect(demoSources.bufferLimits(250_000, 0).json.records_limit).toBe(250_000)
+        expect(demoBufferRecordLimit()).toBe(250_000)
+
+        // 0 fields stay unchanged, like the process's own endpoint
+        demoSources.bufferLimits(0, 0)
+        expect(demoBufferRecordLimit()).toBe(250_000)
     })
 
     it("detaches a reading and resets the buffer", () => {

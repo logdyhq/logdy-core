@@ -1,5 +1,6 @@
 import { BreserFilterData, BreserSetQuery, buildFilterPayload, interpretFilterResult } from "./breser"
 import { applyMiddlewares, buildRowContent } from "./rows"
+import { demoBufferRecordLimit } from "./demo-sources"
 import { generateData } from "./demo"
 import type { BufferStats, DataSource, FacetCount, FacetsPage, Histogram, RecordsPage, RecordsQuery, ScanStatus } from "./data"
 import type { Column, Middleware, Message } from "./types"
@@ -187,7 +188,7 @@ export class DemoDataSource implements DataSource {
         return {
             records: this.messages.length,
             bytes: 0,
-            records_limit: 0,
+            records_limit: demoBufferRecordLimit(),
             bytes_limit: 0,
             dropped_total: 0,
         }
