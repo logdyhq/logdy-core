@@ -1376,6 +1376,51 @@
   }
 
   // the time axis: checkpoints for orientation, not decoration
+  // The minimap: the whole buffer under the chart, so a zoomed view has a
+  // place on the map. The window is the current view; the band is the rows on
+  // screen. Clicking or dragging it moves the view.
+  .timeline-minimap {
+    position: absolute;
+    left: 6px;
+    right: 6px;
+    // in the gap between the bars and the axis
+    bottom: 18px;
+    height: 12px;
+    z-index: 1;
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--line-soft) 45%, transparent);
+    overflow: hidden;
+    cursor: pointer;
+
+    .timeline-minimap-bar {
+      flex: 1 1 0;
+      min-width: 0;
+      border-radius: 1px 1px 0 0;
+      background: color-mix(in srgb, var(--info) 28%, transparent);
+    }
+
+    .timeline-minimap-rows {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      background: color-mix(in srgb, var(--info) 30%, transparent);
+      pointer-events: none;
+    }
+
+    .timeline-minimap-window {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      border: 1px solid var(--info-strong);
+      border-radius: 2px;
+      background: color-mix(in srgb, var(--info) 10%, transparent);
+      pointer-events: none;
+    }
+  }
+
   .timeline-axis {
     position: absolute;
     left: 0;

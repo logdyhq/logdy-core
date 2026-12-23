@@ -37,6 +37,8 @@ const props = defineProps<{
     facetNames: string[]
     /** How tall the chart is, in pixels. */
     chartHeight: number
+    /** The whole buffer at the width-driven bucket count: the minimap's shape. */
+    overview: Histogram | null
 }>()
 
 const emit = defineEmits<{
@@ -48,6 +50,8 @@ const emit = defineEmits<{
     (e: "resetzoom"): void
     /** The rows on screen are off the view: bring the view to them. */
     (e: "rows"): void
+    /** A click or drag on the minimap: centre the view on that moment (ms). */
+    (e: "pan", ts: number): void
     /** A press without a drag: put the table window at that time (ms). */
     (e: "bar", ts: number): void
     /** The chart width, so the parent can ask for as many bars as fit. */
@@ -620,6 +624,101 @@ const rowsOffView = computed(() => {
 const onGroupChoice = (value: string) => {
     emit("group", value.length > 0 ? value : null)
 }
+
+// The minimap: the whole buffer under the chart, so a zoomed view has a place
+// on the map. Its window is the current view, its band the rows on screen.
+const MINIMAP_HEIGHT = 10
+const MINIMAP_WINDOW_MIN_PX = 4
+
+const minimapBars = computed(() => barHeights(props.overview?.counts ?? [], MINIMAP_HEIGHT))
+
+/** A span in the buffer's coordinates, as a box on the minimap. */
+const minimapBox = (fromTs: number, toTs: number, minPx: number) => {
+    const overview = props.overview
+    if (!overview || overview.lastTs <= overview.firstTs) {
+        return null
+    }
+
+    const span = overview.lastTs - overview.firstTs
+    const chartWidth = width.value > 0 ? width.value : 800
+    const from = Math.min(1, Math.max(0, (fromTs - overview.firstTs) / span))
+    const to = Math.min(1, Math.max(0, (toTs - overview.firstTs) / span))
+    const share = Math.max(minPx / chartWidth, to - from)
+    const left = Math.min(from, Math.max(0, 1 - share))
+
+    return { left: `${(left * 100).toFixed(3)}%`, width: `${(share * 100).toFixed(3)}%` }
+}
+
+/** The view's window on the minimap; the whole map when nothing is zoomed. */
+const minimapWindow = computed(() => {
+    const histogram = props.histogram
+    if (!histogram || !props.zoomed) {
+        return null
+    }
+
+    return minimapBox(histogram.firstTs, histogram.lastTs, MINIMAP_WINDOW_MIN_PX)
+})
+
+/** The rows on screen, wherever the view is — the band never leaves the map. */
+const minimapRows = computed(() => {
+    const visible = props.visible
+    if (!visible) {
+        return null
+    }
+
+    return minimapBox(visible.from, visible.to, 2)
+})
+
+const minimapDown = ref(false)
+
+const minimapTime = (event: { clientX: number }): number | null => {
+    const overview = props.overview
+    const box = root.value?.querySelector(".timeline-minimap")?.getBoundingClientRect()
+    if (!overview || !box || box.width === 0 || overview.lastTs <= overview.firstTs) {
+        return null
+    }
+
+    const fraction = Math.min(1, Math.max(0, (event.clientX - box.left) / box.width))
+
+    return Math.round(overview.firstTs + fraction * (overview.lastTs - overview.firstTs))
+}
+
+// The minimap is a navigator, not a second chart: pressing it takes the view
+// to the time under the pointer, dragging keeps it there.
+const onMinimapDown = (event: PointerEvent) => {
+    const ts = minimapTime(event)
+    if (ts === null) {
+        return
+    }
+
+    minimapDown.value = true
+    ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
+    emit("pan", ts)
+}
+
+const onMinimapMove = (event: PointerEvent) => {
+    if (!minimapDown.value) {
+        return
+    }
+
+    const ts = minimapTime(event)
+    if (ts !== null) {
+        emit("pan", ts)
+    }
+}
+
+const onMinimapUp = (event: PointerEvent) => {
+    if (!minimapDown.value) {
+        return
+    }
+
+    minimapDown.value = false
+    try {
+        ;(event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId)
+    } catch {
+        // the pointer is already gone
+    }
+}
 </script>
 
 <template>
@@ -636,6 +735,16 @@ const onGroupChoice = (value: string) => {
                 <span v-for="segment in segmentsOf(index)" :key="segment.value" class="timeline-segment"
                     :style="{ height: segment.height + 'px', background: segment.color }"></span>
             </div>
+        </div>
+
+        <div v-if="minimapBars.length > 0" class="timeline-minimap"
+            :title="zoomed ? 'The whole buffer: the box is the chart\'s view — click or drag to move it' : 'The whole buffer'"
+            @pointerdown.stop="onMinimapDown" @pointermove.stop="onMinimapMove" @pointerup.stop="onMinimapUp"
+            @pointercancel.stop="onMinimapUp" @click.stop>
+            <div v-for="(height, index) in minimapBars" :key="index" class="timeline-minimap-bar"
+                :style="{ height: height + 'px' }"></div>
+            <div v-if="minimapRows" class="timeline-minimap-rows" :style="minimapRows"></div>
+            <div v-if="minimapWindow" class="timeline-minimap-window" :style="minimapWindow"></div>
         </div>
 
         <div v-if="filterBox" class="timeline-filter" :style="{ left: filterBox.left + '%', width: filterBox.width + '%' }"></div>

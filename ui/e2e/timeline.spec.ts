@@ -288,7 +288,8 @@ test.describe("zooming by dragging", () => {
 
     const dragOn = async (page: import("@playwright/test").Page, from: number, to: number) => {
         const chart = (await page.locator(".timeline").boundingBox())!
-        const y = chart.y + chart.height * 0.7
+        // on the bars, clear of the minimap strip above the axis
+        const y = chart.y + chart.height * 0.4
 
         await page.mouse.move(chart.x + chart.width * from, y)
         await page.mouse.down()
@@ -420,6 +421,120 @@ test.describe("zooming by dragging", () => {
         await expect(page.locator(".timeline-filter")).toHaveCount(0)
         await expect(page.locator(".timeline-reset-zoom")).toHaveCount(0)
         await expect(page.locator(".timeline-label")).not.toContainText("zoomed")
+    })
+})
+
+test.describe("the minimap", () => {
+    const openStillDemo = async (page: import("@playwright/test").Page) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.getByRole("button", { name: "Stop" }).click()
+        await page.waitForTimeout(800)
+    }
+
+    const dragOnChart = async (page: import("@playwright/test").Page, from: number, to: number) => {
+        const chart = (await page.locator(".timeline").boundingBox())!
+        const y = chart.y + chart.height * 0.4
+
+        await page.mouse.move(chart.x + chart.width * from, y)
+        await page.mouse.down()
+        await page.mouse.move(chart.x + chart.width * to, y, { steps: 8 })
+        await page.mouse.up()
+    }
+
+    /** The window box as fractions of the minimap. */
+    const windowBox = async (page: import("@playwright/test").Page) =>
+        page.evaluate(() => {
+            const map = document.querySelector(".timeline-minimap")?.getBoundingClientRect()
+            const win = document.querySelector(".timeline-minimap-window")?.getBoundingClientRect()
+
+            if (!map || !win) {
+                return null
+            }
+
+            return {
+                left: ((win.x - map.x) / map.width) * 100,
+                width: (win.width / map.width) * 100,
+            }
+        })
+
+    test("draws the whole buffer under the chart", async ({ page }) => {
+        await openStillDemo(page)
+
+        await expect(page.locator(".timeline-minimap")).toBeVisible()
+        expect(await page.locator(".timeline-minimap-bar").count()).toBeGreaterThan(60)
+        // the rows on screen are banded on the map, wherever the view is
+        await expect(page.locator(".timeline-minimap-rows")).toBeVisible()
+        // unzoomed the view is the whole buffer: no window to draw
+        await expect(page.locator(".timeline-minimap-window")).toHaveCount(0)
+    })
+
+    test("the window marks where the view sits", async ({ page }) => {
+        await openStillDemo(page)
+
+        await dragOnChart(page, 0.2, 0.5)
+
+        // the drawn fifth-to-half is the window on the map
+        await expect.poll(async () => (await windowBox(page))?.left ?? 0).toBeGreaterThan(17)
+        await expect.poll(async () => (await windowBox(page))?.left ?? 100).toBeLessThan(23)
+
+        const win = (await windowBox(page))!
+        expect(win.left).toBeGreaterThan(17)
+        expect(win.left).toBeLessThan(23)
+        expect(win.width).toBeGreaterThan(27)
+        expect(win.width).toBeLessThan(33)
+    })
+
+    test("clicking the minimap moves the view there", async ({ page }) => {
+        await openStillDemo(page)
+
+        await dragOnChart(page, 0.2, 0.5)
+        await expect.poll(async () => (await windowBox(page))?.left ?? 0).toBeGreaterThan(10)
+        const before = (await windowBox(page))!
+
+        const map = (await page.locator(".timeline-minimap").boundingBox())!
+        await page.mouse.click(map.x + map.width * 0.8, map.y + map.height / 2)
+
+        // the view centres on the moment clicked, at the same zoom span
+        await expect.poll(async () => (await windowBox(page))?.left ?? 0).toBeGreaterThan(65)
+
+        const win = (await windowBox(page))!
+        // the window keeps its width: a pan, not a zoom
+        expect(win.width).toBeCloseTo(before.width, 0)
+        expect(win.left + win.width / 2).toBeGreaterThan(77)
+        expect(win.left + win.width / 2).toBeLessThan(83)
+    })
+
+    test("dragging the minimap pans the view along", async ({ page }) => {
+        await openStillDemo(page)
+
+        await dragOnChart(page, 0.2, 0.5)
+        await expect.poll(async () => (await windowBox(page))?.left ?? 0).toBeGreaterThan(10)
+
+        const map = (await page.locator(".timeline-minimap").boundingBox())!
+        const y = map.y + map.height / 2
+        await page.mouse.move(map.x + map.width * 0.3, y)
+        await page.mouse.down()
+        await page.mouse.move(map.x + map.width * 0.6, y, { steps: 8 })
+        await page.mouse.up()
+
+        await expect.poll(async () => {
+            const win = await windowBox(page)
+
+            return win ? win.left + win.width / 2 : 0
+        }).toBeGreaterThan(57)
+    })
+
+    test("reset zoom leaves the whole map", async ({ page }) => {
+        await openStillDemo(page)
+
+        await dragOnChart(page, 0.2, 0.5)
+        await expect(page.locator(".timeline-minimap-window")).toHaveCount(1)
+
+        await page.locator(".timeline-reset-zoom").click()
+
+        await expect(page.locator(".timeline-minimap-window")).toHaveCount(0)
+        await expect(page.locator(".timeline-minimap-rows")).toBeVisible()
     })
 })
 

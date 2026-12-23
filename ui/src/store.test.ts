@@ -462,7 +462,7 @@ describe("zooming the timeline", () => {
 
         // a view at the start of the buffer, the rows are near its end
         store.zoomTo({ from: 1700000000000, to: 1700000200000 })
-        store.revealRows({ from: 1700000800000, to: 1700000810000 })
+        store.focusView({ from: 1700000800000, to: 1700000810000 })
 
         const view = store.viewRange!
         // the zoom's span is kept, the view is centred on the rows
@@ -480,12 +480,59 @@ describe("zooming the timeline", () => {
         await store.loadPage()
 
         store.zoomTo({ from: 1700000000000, to: 1700000100000 })
-        store.revealRows({ from: 1700000200000, to: 1700000400000 })
+        store.focusView({ from: 1700000200000, to: 1700000400000 })
 
         const view = store.viewRange!
         expect(view.from).toBeLessThanOrEqual(1700000200000)
         expect(view.to).toBeGreaterThanOrEqual(1700000400000)
         expect(view.to - view.from).toBeGreaterThan(200_000)
+    })
+
+    it("keeps a whole-buffer overview while the view zooms", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700001000000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // unzoomed, the chart's own read is the overview
+        expect(store.overviewHistogram?.firstTs).toBe(1700000000000)
+        expect(store.overviewHistogram?.lastTs).toBe(1700001000000)
+
+        store.zoomTo({ from: 1700000002000, to: 1700000400000 })
+
+        // the zoom asks for its own stretch...
+        await vi.waitFor(() => {
+            const queries = (source.fetchHistogram as ReturnType<typeof vi.fn>).mock.calls.map(call => call[0] as RecordsQuery)
+            expect(queries.some(query => query.fromTs === 1700000002000)).toBe(true)
+
+            // ...and the minimap reads the whole buffer alongside it (the
+            // read is throttled, so it may trail the zoom by a moment)
+            const last = queries[queries.length - 1]
+            expect(last.fromTs).toBeUndefined()
+            expect(last.toTs).toBeUndefined()
+        }, { timeout: 4000 })
+
+        // the overview still spans the whole buffer
+        expect(store.overviewHistogram?.firstTs).toBe(1700000000000)
+        expect(store.overviewHistogram?.lastTs).toBe(1700001000000)
+    })
+
+    it("focuses a moment without changing the zoom span", async () => {
+        const { source } = fakeSource(async () => page(), {
+            firstTs: 1700000000000,
+            lastTs: 1700001000000,
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        store.zoomTo({ from: 1700000000000, to: 1700000200000 })
+        store.focusView({ from: 1700000700000, to: 1700000700000 })
+
+        const view = store.viewRange!
+        expect(view.to - view.from).toBeCloseTo(200_000, -3)
+        expect((view.from + view.to) / 2).toBeCloseTo(1700000700000, -3)
     })
 
     it("resets the zoom but keeps the timeframe filter", async () => {

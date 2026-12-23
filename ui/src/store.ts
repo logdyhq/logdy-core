@@ -175,6 +175,10 @@ export const useMainStore = defineStore("main", () => {
     const page = ref<RecordsPage | null>(null)
     // Distribution of matching records over the whole buffer, drawn by the chart.
     const histogram = ref<Histogram | null>(null)
+    // The whole buffer at the width-driven bucket count, drawn by the minimap.
+    // It stays put while the view zooms around, so the minimap keeps showing
+    // where the current view sits in the buffer.
+    const overviewHistogram = ref<Histogram | null>(null)
     // The stretch of time the chart draws, in milliseconds (null = everything).
     // Selecting a range zooms into it; zooming out keeps the selection and widens
     // the view, so the window can be moved again instead of filling the chart.
@@ -449,11 +453,12 @@ export const useMainStore = defineStore("main", () => {
     }
 
     /**
-     * Brings the rows on screen into the chart's view: pans the view to them,
-     * keeping the zoom's span when they fit in it. A spread of rows wider than
-     * the view widens the view just enough to hold it.
+     * Brings a time range (the rows on screen, or a moment on the minimap)
+     * into the chart's view: pans the view to it, keeping the zoom's span when
+     * it fits. A range wider than the view widens the view just enough to hold
+     * it.
      */
-    const revealRows = (range: { from: number, to: number }) => {
+    const focusView = (range: { from: number, to: number }) => {
         const bounds = bufferRange.value
         const view = viewRange.value
 
@@ -1084,6 +1089,54 @@ export const useMainStore = defineStore("main", () => {
     // and a slow response landing late used to overwrite a newer one.
     let histogramSeq = 0
 
+    // The minimap's read is its own: it describes the whole buffer, so it only
+    // changes when the data or the query does, not when the view zooms.
+    let overviewSeq = 0
+    let overviewAt = 0
+    let overviewTimer: ReturnType<typeof setTimeout> | undefined
+    const OVERVIEW_MIN_INTERVAL_MS = 1500
+
+    const loadOverview = async () => {
+        const source = dataSource.value
+        if (!source || viewRange.value === null) {
+            // unzoomed, the chart's own read is the overview
+            return
+        }
+
+        const now = Date.now()
+        if (now - overviewAt < OVERVIEW_MIN_INTERVAL_MS) {
+            if (overviewTimer === undefined) {
+                overviewTimer = setTimeout(() => {
+                    overviewTimer = undefined
+                    void loadOverview()
+                }, OVERVIEW_MIN_INTERVAL_MS - (now - overviewAt))
+            }
+            return
+        }
+
+        const seq = ++overviewSeq
+        overviewAt = now
+        try {
+            const next = await source.fetchHistogram({
+                query: breserQuery.value,
+                facets: selectedFacetValues(),
+                scan: 0,
+                buckets: bucketsForWidth(histogramWidth.value, 0),
+            })
+
+            if (seq !== overviewSeq) {
+                return
+            }
+            overviewHistogram.value = next
+
+            if (next.lastTs > next.firstTs) {
+                bufferRange.value = { from: next.firstTs, to: next.lastTs }
+            }
+        } catch {
+            // the minimap is orientation only: keep the last shape on a failure
+        }
+    }
+
     const loadHistogram = async () => {
         if (!dataSource.value) {
             return
@@ -1118,8 +1171,18 @@ export const useMainStore = defineStore("main", () => {
             }
             histogram.value = next
 
-            if (wholeBuffer && next.lastTs > next.firstTs) {
-                bufferRange.value = { from: next.firstTs, to: next.lastTs }
+            if (wholeBuffer) {
+                // an unzoomed read describes the whole buffer: it is the
+                // minimap's data too, and it supersedes an overview in flight
+                overviewHistogram.value = next
+                overviewAt = Date.now()
+                overviewSeq++
+
+                if (next.lastTs > next.firstTs) {
+                    bufferRange.value = { from: next.firstTs, to: next.lastTs }
+                }
+            } else {
+                void loadOverview()
             }
         } catch {
             // A bad query already shows its error in the search bar; a
@@ -1586,7 +1649,8 @@ export const useMainStore = defineStore("main", () => {
         zoomTo,
         zoomAt,
         resetZoom,
-        revealRows,
+        focusView,
+        overviewHistogram,
         zoomedIn,
         viewRange,
         bufferRange,

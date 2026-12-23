@@ -361,8 +361,13 @@ const zoomTimelineAt = (step: { anchorMs: number, factor: number }) => {
 /** The rows on screen sit outside the chart's view: bring the view to them. */
 const revealRows = () => {
   if (visibleRange.value) {
-    store.revealRows(visibleRange.value)
+    store.focusView(visibleRange.value)
   }
+}
+
+/** A click or drag on the minimap: centre the view on that moment. */
+const panTimeline = (ts: number) => {
+  store.focusView({ from: ts, to: ts })
 }
 
 watch(() => store.initSettings?.received, (newVal?: boolean) => {
@@ -843,6 +848,7 @@ const changeDemoMode = (mode: "json" | "string") => {
       :bucket-override="store.histogramBucketOverride" :zoomed="store.zoomedIn" :visible="visibleRange"
       :window-count="store.facetRecords" :group-by="store.groupBy" :facet-names="Object.keys(store.facets)"
       :chart-height="store.chartHeight" @height="store.setChartHeight"
+      :overview="store.overviewHistogram" @pan="panTimeline"
       @zoom="zoomTimeline" @zoomstep="zoomTimelineAt" @resetzoom="store.resetZoom" @rows="revealRows"
       @bar="jumpToWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" @group="store.setGroupBy" />

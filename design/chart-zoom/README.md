@@ -45,6 +45,24 @@ and the numbers wandered while you dragged.
   centred over it — the pointer stays on the bar it is explaining. Its width is
   measured after the series rows render, so the side is chosen from the real
   box. `.timeline-hover.left` flips via `translateX(-100%)`.
+
+## The minimap
+
+A 12px strip under the bars (in the gap above the axis, so the chart does not
+grow) draws the **whole buffer** at the width-driven bucket count — the
+`overviewHistogram`, read alongside the view and throttled to one read per
+1.5 s (an unzoomed chart read *is* the overview, so nothing extra is requested
+then). It answers "where am I":
+
+- unzoomed there is no window: the view is the whole map;
+- zoomed, `.timeline-minimap-window` is the current view's box (kept at least
+  4px wide), and `.timeline-minimap-rows` is the rows on screen, drawn in
+  buffer coordinates — the band never leaves the map even when the rows are
+  outside the view;
+- a press or drag on the minimap emits `pan` with the time under the pointer;
+  `store.focusView` (`revealRows` before it) centres the view on it, keeping
+  the zoom span — and for the rows' edge marker it widens the view only when
+  the rows are wider than the span.
 - The label: `N matching` (whole buffer), `zoomed · N in view` (view only),
   `N in window · M in view` (a chip timeframe; "in window" is the filtered
   count, "in view" the histogram's count in the charted view).
@@ -52,14 +70,16 @@ and the numbers wandered while you dragged.
 ## Code
 
 - `ui/src/store.ts`: `zoomTo(rangeMs)`, `zoomAt(anchorMs, factor)`,
-  `resetZoom()` (view only), `revealRows(range)` (pan/widen the view to the
-  rows on screen); `applyTimeframe` still centres the view on a timeframe and
+  `resetZoom()` (view only), `focusView(range)` (pan/widen the view to a range
+  — the rows on screen or a moment on the minimap), `overviewHistogram`;
+  `applyTimeframe` still centres the view on a timeframe and
   `clearTimeframe` returns to the whole buffer; `zoomOut` and the view history
   are gone; `scheduleHistogram` coalesces wheel reads.
 - `ui/src/components/TimelineChart.vue`: the selection band, grip, handles and
   `startMove` are gone; `filterBand`/`filterBox` draw the timeframe tint;
   `dragBox` draws the drag in progress; `onWheel` emits `zoomstep`; drags emit
-  `zoom`; `rowsOffView` drives the edge markers and emits `rows`; the step-out
+  `zoom`; `rowsOffView` drives the edge markers and emits `rows`; the minimap
+  (`minimapBars` / `minimapWindow` / `minimapRows`) emits `pan`; the step-out
   chip is removed and `Reset zoom` stays.
 - `ui/src/timeline.ts`: `hitTestSelection`, `dragUpdate`, `dragToRange`,
   `selectionToRange` removed; `viewRangeOf(selection, firstTs, lastTs)` turns a
@@ -84,4 +104,8 @@ and the numbers wandered while you dragged.
   zoom, the marker click bringing the band back, and a bar click inside the
   zoomed view drawing the highlight.
 - Unit: `store.test.ts` "revealing the rows" (pan keeps the zoom span, a wider
-  spread widens the view).
+  spread widens the view), "keeps a whole-buffer overview while the view zooms",
+  "focuses a moment without changing the zoom span".
+- E2E: `e2e/timeline.spec.ts` "the minimap" — drawn under the chart, the
+  window marks the drawn range, a click centres the view at the same span, a
+  drag pans it, Reset zoom leaves the whole map.
