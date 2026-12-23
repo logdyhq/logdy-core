@@ -71,13 +71,17 @@ var (
 )
 
 var serviceCmd = &cobra.Command{
-	Use:   "service",
+	Use:   "service [files...]",
 	Short: "Runs Logdy as a log service: detects local log sources (docker, pm2, nginx, apache, mongodb, custom files) and streams the attached ones into the web UI",
 	Long: `Runs Logdy as a long-lived log service. On startup it detects the log
 sources present on this host (docker, journald, pm2, nginx, apache, mongodb,
 kubernetes files, rsyslog, custom files and more), reports what it found —
 including sources that are present but not readable — and streams the attached
 sources into the web UI.
+
+Files or globs given as arguments are offered as the ` + "`files`" + ` source: a custom log
+location the built-ins do not know about, pickable in the Sources panel and
+loadable like any other source. A directory means every file directly inside it.
 
 Detected sources can be attached from the web UI while Logdy runs, the same
 way containers are picked with ` + "`logdy docker`" + `.
@@ -90,9 +94,11 @@ Examples:
   logdy service                          # detect everything, attach from the UI
   logdy service --auto                   # detect and attach every readable source
   logdy service --attach nginx,pm2       # attach specific sources at startup
-  logdy service --detect-only            # print the detection report and exit`,
+  logdy service --detect-only            # print the detection report and exit
+  logdy service /var/log/app.log         # also offer this file in the Sources panel
+  logdy service "/opt/logs/*.log" /srv   # a glob and a directory ("all its files")`,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return startServiceMode(cmd, os.Stdout)
+		return startServiceMode(cmd, args, os.Stdout)
 	},
 	PersistentPostRun: func(cmd *cobra.Command, args []string) {
 		// --detect-only is a report command: it must exit without a server.
@@ -106,7 +112,7 @@ Examples:
 // startServiceMode wires the source registry into the process: loads
 // descriptors, runs detection, prints the report and attaches the requested
 // sources.
-func startServiceMode(cmd *cobra.Command, out io.Writer) error {
+func startServiceMode(cmd *cobra.Command, files []string, out io.Writer) error {
 	sourcesDir, _ := cmd.Flags().GetString("sources")
 	if !cmd.Flags().Changed("sources") {
 		if env := os.Getenv("LOGDY_SOURCES"); env != "" {
@@ -122,6 +128,16 @@ func startServiceMode(cmd *cobra.Command, out io.Writer) error {
 		return err
 	}
 
+	// Files named on the command line become the `files` source: a custom
+	// location the built-ins do not cover, listed and loadable like any other.
+	filesDesc, err := sources.FilesDescriptor(files)
+	if err != nil {
+		return err
+	}
+	if filesDesc != nil {
+		reg.Register(filesDesc)
+	}
+
 	mgr := sourcesNewManager(http.Ch, reg)
 	// rows of plain tailed files reference their bytes in place; the store
 	// only holds copies of what the pipeline rewrote (ANSI, parsed content)
@@ -129,6 +145,15 @@ func startServiceMode(cmd *cobra.Command, out io.Writer) error {
 
 	detections := mgr.Detect()
 	printDetectionReport(out, detections, reg)
+
+	// The report lists matched sources only; a path given on the command line
+	// that matches no file would otherwise vanish without a word.
+	if filesDesc != nil {
+		for _, p := range sources.FilesWithoutMatches(filesDesc) {
+			utils.Logger.WithFields(logrus.Fields{"files": p}).Warn("No files matched")
+			fmt.Fprintf(out, "  ! %s matched no files\n", p)
+		}
+	}
 
 	if detectOnly {
 		return nil
@@ -220,5 +245,8 @@ func init() {
 	serviceCmd.Flags().StringSliceP("attach", "", nil, "Sources to attach at startup, comma separated (default: attach from the web UI)")
 	serviceCmd.Flags().BoolP("auto", "", false, "Attach every detected readable source at startup")
 	serviceCmd.Flags().BoolP("detect-only", "", false, "Print the detection report and exit without starting the web UI")
+	// Positional arguments are files to offer as the `files` source. Piping
+	// into Logdy keeps working as before; the args are what `logdy service`
+	// reads, so a typo in a path is reported instead of silently ignored.
 	rootCmd.AddCommand(serviceCmd)
 }

@@ -66,7 +66,16 @@ $ logdy service                       # detect everything, attach from the web U
 $ logdy service --auto                # detect and attach every readable source
 $ logdy service --attach nginx,pm2    # attach specific sources at startup
 $ logdy service --detect-only         # print the detection report and exit
+$ logdy service /var/log/app.log      # a custom location: offered as the `files` source
+$ logdy service "/opt/logs/*.log" /srv  # a glob and a directory (every file directly inside)
 ```
+
+Files, globs and directories given as arguments are offered as the **`files`**
+source — a custom log location none of the built-ins knows about. It shows up in
+the Sources panel with its sizes, and loads through the same columns wizard as
+any other source; `--attach files` loads it at startup. A directory means every
+file directly inside it (not recursive); JSON lines carry their fields, anything
+else is kept as text.
 
 The web UI has a **sources panel** (next to the containers picker) that lists
 the detection report — readable / not readable / not present, with the

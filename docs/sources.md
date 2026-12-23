@@ -9,7 +9,23 @@ logdy service                # detect and serve the sources panel
 logdy service --sources /etc/logdy/sources.d   # custom descriptors
 logdy service --attach nginx --auto            # attach at startup / open the UI auto-loaded
 logdy service --detect-only                    # print what would be detected and exit
+logdy service /var/log/app.log                 # a custom location, offered as `files`
+logdy service "/opt/logs/*.log" /srv           # a glob and a directory
 ```
+
+## Files from the command line
+
+Arguments to `logdy service` are file locations the built-ins do not know about.
+They become the `files` source: a tail source whose items are the files (and
+globs, and every file directly inside a directory argument) that exist, with
+their sizes and dates — listed in the Sources panel like any other source and
+loaded through the same wizard. Read from the beginning and followed; a line
+that parses as JSON carries its fields, anything else is kept as text. Records
+get `origin.source = files` and the file's path.
+
+A path that matches nothing leaves the source unmatched and is reported in the
+startup output (`! <path> matched no files`). Files named here replace a
+descriptor called `files` from `/etc/logdy/sources.d`.
 
 ## Detection, items and permissions
 

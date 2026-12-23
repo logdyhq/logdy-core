@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	logdyhttp "github.com/logdyhq/logdy-core/http"
 	"github.com/logdyhq/logdy-core/sources"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,7 +58,7 @@ parse:
 	}()
 
 	var out bytes.Buffer
-	require.NoError(t, startServiceMode(serviceCmd, &out))
+	require.NoError(t, startServiceMode(serviceCmd, nil, &out))
 
 	report := out.String()
 	assert.Contains(t, report, "custom")
@@ -94,7 +95,7 @@ parse:
 	}()
 
 	var out bytes.Buffer
-	require.NoError(t, startServiceMode(serviceCmd, &out))
+	require.NoError(t, startServiceMode(serviceCmd, nil, &out))
 
 	report := out.String()
 	assert.Contains(t, report, "not readable", "permission problems are reported, never silent")
@@ -102,6 +103,12 @@ parse:
 }
 
 func TestServiceAttachUnknownSourceReports(t *testing.T) {
+	// the attach path writes into the process config; a lone run of this test
+	// must not depend on another test having created it
+	previousConfig := config
+	config = &logdyhttp.Config{}
+	t.Cleanup(func() { config = previousConfig })
+
 	descDir := t.TempDir()
 	require.NoError(t, serviceCmd.Flags().Set("sources", descDir))
 	require.NoError(t, serviceCmd.Flags().Set("detect-only", "false"))
@@ -112,7 +119,7 @@ func TestServiceAttachUnknownSourceReports(t *testing.T) {
 	}()
 
 	var out bytes.Buffer
-	require.NoError(t, startServiceMode(serviceCmd, &out))
+	require.NoError(t, startServiceMode(serviceCmd, nil, &out))
 	assert.Contains(t, out.String(), "nope")
 }
 
@@ -127,4 +134,45 @@ func TestServiceDefaultLayoutValidJSON(t *testing.T) {
 	assert.True(t, strings.Contains(string(serviceDefaultLayout), `"source"`))
 	assert.True(t, strings.Contains(string(serviceDefaultLayout), `"faceted": true`))
 	assert.True(t, json.Valid(serviceDefaultLayout), "the layout must parse as JSON or the UI falls back")
+}
+
+// A file location given on the command line becomes the `files` source: the
+// built-ins do not know about it, the user does — so it must be listed, with
+// its items, like any other source.
+func TestServiceFilesArgument(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "app.log")
+	require.NoError(t, os.WriteFile(logFile, []byte(`{"level":"info","msg":"hi"}`+"\n"), 0644))
+
+	require.NoError(t, serviceCmd.Flags().Set("sources", t.TempDir()))
+	require.NoError(t, serviceCmd.Flags().Set("detect-only", "true"))
+	defer func() {
+		_ = serviceCmd.Flags().Set("detect-only", "false")
+		_ = serviceCmd.Flags().Set("sources", "/etc/logdy/sources.d")
+	}()
+
+	var out bytes.Buffer
+	require.NoError(t, startServiceMode(serviceCmd, []string{logFile}, &out))
+
+	report := out.String()
+	assert.Contains(t, report, "files")
+	assert.Contains(t, report, "Files given on the command line")
+	assert.Contains(t, report, logFile)
+}
+
+func TestServiceFilesArgumentReportsUnmatchedPath(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope.log")
+
+	require.NoError(t, serviceCmd.Flags().Set("sources", t.TempDir()))
+	require.NoError(t, serviceCmd.Flags().Set("detect-only", "true"))
+	defer func() {
+		_ = serviceCmd.Flags().Set("detect-only", "false")
+		_ = serviceCmd.Flags().Set("sources", "/etc/logdy/sources.d")
+	}()
+
+	var out bytes.Buffer
+	require.NoError(t, startServiceMode(serviceCmd, []string{missing}, &out))
+
+	assert.Contains(t, out.String(), missing+" matched no files",
+		"a path that matches nothing is reported, not silently dropped")
 }
