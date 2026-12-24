@@ -5,7 +5,7 @@ protocol, the layout/columns schema, the buffer and operations model, and the
 performance figures. The product site is [logdy.dev](https://logdy.dev); the
 README is the overview and quick start, and links here for the details.
 
-Written for **v0.22.0**. The module requires **Go 1.26** to build or to use as a
+Written for **v0.23.0**. The module requires **Go 1.26** to build or to use as a
 library.
 
 | I want to… | Read |
