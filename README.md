@@ -15,7 +15,7 @@
 </a>
 </p>
 
-### Latest version: 0.22.0 (24 December 2026) - [Release notes](https://github.com/logdyhq/logdy-core/releases/tag/v0.22.0)
+### Latest version: 0.23.0 (24 December 2026) - [Release notes](https://github.com/logdyhq/logdy-core/releases/tag/v0.23.0)
 
 Logdy is a lightweight, single-binary log viewer that works just like `grep`, `awk`, `sed`, or `jq`. Simply add it to your PATH—no installation, deployment, or compilation required. It runs entirely locally, ensuring security and privacy. [Read more](https://logdy.dev/docs/what-is-logdy).
 
