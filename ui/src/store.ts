@@ -669,6 +669,54 @@ export const useMainStore = defineStore("main", () => {
         drawer.value.row = undefined
     }
 
+    // ---------------------------------------------------------------------
+    // Deep links: the URL carries the view someone wants a person to see —
+    // the query, the time window and one record's drawer (what the API's
+    // ui-link operation builds for an agent).
+    // ---------------------------------------------------------------------
+
+    /** Reads q / from / to from the page URL into the store, before the first
+     *  load. The link's from/to are milliseconds (the read API's unit); the
+     *  datepicker holds seconds. */
+    const applyDeepLink = (): boolean => {
+        const params = new URLSearchParams(window.location.search)
+
+        const q = params.get("q")
+        if (q) {
+            breserQueryError.value = ""
+            breserQuery.value = q
+            searchbar.value = q
+        }
+
+        const from = Number(params.get("from") || 0)
+        const to = Number(params.get("to") || 0)
+        if (from > 0 || to > 0) {
+            datepicker.value = { from: Math.round(from / 1000), to: Math.round(to / 1000) }
+            viewRange.value = null
+        }
+
+        return Boolean(q || from > 0 || to > 0 || params.get("record"))
+    }
+
+    /** Opens the drawer of the record the URL names once the page holds it. */
+    const openDeepLinkRecord = async (): Promise<boolean> => {
+        const seq = Number(new URLSearchParams(window.location.search).get("record") || 0)
+        if (!seq) {
+            return false
+        }
+
+        for (let attempt = 0; attempt < 80; attempt++) {
+            const row = displayRows.value.find(row => row.msg?.seq === seq)
+            if (row) {
+                openLogDrawer(row)
+                return true
+            }
+            await new Promise(resolve => setTimeout(resolve, 50))
+        }
+
+        return false
+    }
+
     const toggleRowMark = (row: Row) => {
         row.starred = !row.starred
         if (row.starred) {
@@ -1756,6 +1804,8 @@ export const useMainStore = defineStore("main", () => {
         timeframeActive,
         clearTimeframe,
         applyTimeframe,
+        applyDeepLink,
+        openDeepLinkRecord,
         zoomTo,
         zoomAt,
         resetZoom,

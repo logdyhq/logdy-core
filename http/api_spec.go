@@ -125,6 +125,17 @@ type signaturesQuery struct {
 	Position int      `query:"position" description:"Zero-based offset into the signature list (paging)"`
 }
 
+type uiLinkQuery struct {
+	Q      string `query:"q" description:"A Breser query to prefill the search bar with"`
+	From   int64  `query:"from" description:"Window start in unix milliseconds"`
+	To     int64  `query:"to" description:"Window end in unix milliseconds"`
+	Record uint64 `query:"record" description:"The seq of a record to open in the drawer: its time becomes the window (±5 s) unless from/to are given"`
+}
+
+type uiLinkResponse struct {
+	URL string `json:"url" description:"The link to send: it opens the UI on that query, window and record"`
+}
+
 type bufferLimitsBody struct {
 	Records int64 `json:"records" description:"Record limit (0 keeps the current value)"`
 	Bytes   int64 `json:"bytes" description:"Byte limit (0 keeps the current value; clamped to the allowed range)"`
@@ -249,6 +260,18 @@ var apiOperationTable = []APIOperation{
 		Tool:        &MCPTool{Name: "records", ReadOnly: true, Idempotent: true},
 		Handler: func(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			return handleV1Records(config, clients, columnsLoaderFor(config, clients))
+		},
+	},
+	{
+		ID: "ui_link", Method: http.MethodGet, Path: "/api/v1/ui-link", Tags: []string{"read"},
+		Summary:     "A link to the UI showing this query, window and record",
+		Description: "Builds the URL a person opens to see exactly what the agent saw: the search query, the time window and, with record=<seq>, that record's drawer. The base is this server's Host (the UI is served from the same origin), the parameters are the ones the UI reads on load: q, from/to (unix ms) and record (a seq). The link does not change anything; nothing is written.",
+		Auth:        AuthRead,
+		Request:     (*uiLinkQuery)(nil),
+		Response:    uiLinkResponse{},
+		Tool:        &MCPTool{Name: "ui_link", ReadOnly: true, Idempotent: true},
+		Handler: func(config *Config, clients *ClientsStruct) http.HandlerFunc {
+			return handleV1UILink(config, clients)
 		},
 	},
 	{

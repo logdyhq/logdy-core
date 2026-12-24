@@ -416,10 +416,23 @@ const hideColumn = (col: Column) => {
 }
 
 onMounted(async () => {
+  // a link from an agent (or a colleague) opens the view on its state: the
+  // query and the window go in before the first load, the record's drawer
+  // opens once the page holds it
+  const deepLinked = store.applyDeepLink()
+  if (deepLinked && store.searchbar) {
+    // the input has its own ref: the store's value comes from typing, so the
+    // link's query has to reach it here
+    searchbar.value = store.searchbar
+  }
+
   if (store.demoMode) {
     loadDemoMode()
     loadAnalytics(true)
     await render()
+    if (deepLinked) {
+      void store.openDeepLinkRecord()
+    }
   } else {
     // from here on the table is a view over the process buffer. The read API
     // takes the UI password — the same one the docker and sources panels use —
@@ -434,6 +447,9 @@ onMounted(async () => {
     }
     store.setDataSource(new HttpDataSource(authedFetch))
     await initWs()
+    if (deepLinked) {
+      void store.openDeepLinkRecord()
+    }
   }
 
 
