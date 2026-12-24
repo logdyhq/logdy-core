@@ -63,6 +63,7 @@ func TestEveryRouteIsInTheSchema(t *testing.T) {
 	notInTheSchema := map[string]string{
 		"/ws":               "the websocket is not an HTTP operation",
 		"/api/openapi.json": "the schema itself",
+		"/mcp":              "the MCP transport (the tools mirror the schema, the endpoint is not an operation)",
 		"/":                 "the embedded UI files",
 	}
 
