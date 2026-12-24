@@ -521,6 +521,18 @@ var apiOperationTable = []APIOperation{
 	},
 }
 
+// apiHandler builds the handler for an operation with the middleware its
+// credential calls for. The router and the in-process MCP transport call the
+// same function, so a tool runs exactly the handler a request runs.
+func apiHandler(op APIOperation, config *Config, clients *ClientsStruct) http.HandlerFunc {
+	h := op.Handler(config, clients)
+	if op.Auth == AuthRead {
+		h = readApiMiddleware(config, h)
+	}
+
+	return h
+}
+
 // columnsLoaderFor resolves the layout loader the read API compiles columns
 // with: the one the clients already carry, or the config file's.
 func columnsLoaderFor(config *Config, clients *ClientsStruct) *columns.Loader {

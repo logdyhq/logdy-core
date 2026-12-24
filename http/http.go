@@ -98,11 +98,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// three come from the same list (api_spec.go).
 	registerAPI := func(register func(string, func(http.ResponseWriter, *http.Request))) {
 		for _, op := range apiOperationTable {
-			h := op.Handler(config, clients)
-			if op.Auth == AuthRead {
-				h = readApiMiddleware(config, h)
-			}
-			register(config.HttpPathPrefix+strings.TrimPrefix(op.Path, "/"), h)
+			register(config.HttpPathPrefix+strings.TrimPrefix(op.Path, "/"), apiHandler(op, config, clients))
 		}
 	}
 
@@ -112,6 +108,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	registerOutsideAPI := func(register func(string, func(http.ResponseWriter, *http.Request))) {
 		register(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
 		register(config.HttpPathPrefix+apiPathOpenAPI, handleOpenAPI(config))
+		register(config.HttpPathPrefix+"mcp", handleMCP(config, clients))
 	}
 
 	v := reflect.ValueOf(serveMux)
