@@ -47,6 +47,22 @@ type sourcesResponse struct {
 	Attachments []sources.AttachmentInfo `json:"attachments"`
 }
 
+// attachOutcome is one source's answer in a sources/attach response: a
+// failure is reported here, never as a failed request.
+type attachOutcome struct {
+	Source   string                  `json:"source"`
+	Attached *sources.AttachmentInfo `json:"attached,omitempty"`
+	Error    string                  `json:"error,omitempty"`
+}
+
+// sampleResult is one item's answer in a sources/sample response.
+type sampleResult struct {
+	Item   string                `json:"item"`
+	Lines  []string              `json:"lines"`
+	Fields []sources.FieldSample `json:"fields"`
+	Error  string                `json:"error,omitempty"`
+}
+
 // sourcesAttachRequest is the POST api/sources/attach body. Items restricts
 // a source to picked files/units; a source without an entry loads whole.
 type sourcesAttachRequest struct {
@@ -124,11 +140,6 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 			}
 		}
 
-		type attachOutcome struct {
-			Source   string                  `json:"source"`
-			Attached *sources.AttachmentInfo `json:"attached,omitempty"`
-			Error    string                  `json:"error,omitempty"`
-		}
 		outcomes := make([]attachOutcome, 0, len(req.Sources))
 		for _, name := range req.Sources {
 			var info *sources.AttachmentInfo
@@ -228,12 +239,6 @@ func handleSourcesSample(src SourcesLogs, uiPass string) func(http.ResponseWrite
 		// one sample per file: the wizard merges the fields and shows in
 		// which files each one appears. A file that cannot be read is
 		// reported, not fatal — the rest still describe their schema.
-		type sampleResult struct {
-			Item   string                `json:"item"`
-			Lines  []string              `json:"lines"`
-			Fields []sources.FieldSample `json:"fields"`
-			Error  string                `json:"error,omitempty"`
-		}
 		results := make([]sampleResult, 0, len(items))
 		for _, item := range items {
 			if !known[item] {

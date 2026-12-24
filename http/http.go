@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/logdyhq/logdy-core/columns"
 	"github.com/logdyhq/logdy-core/utils"
 
 	"github.com/sirupsen/logrus"
@@ -94,79 +93,38 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// Use the file system to serve static files
 	fs := http.FileServer(http.FS(assets))
 
-	// The read API is registered on both mux flavours. Keeping it in one helper
-	// avoids the two registration blocks drifting apart.
-	columnsLoader := clients.ColumnsLoader()
-	if columnsLoader == nil {
-		columnsLoader = columns.NewLoader(config.ConfigFilePath)
+	// Every operation in the table is registered from the table: the router,
+	// the OpenAPI document and the MCP tools cannot drift apart, because all
+	// three come from the same list (api_spec.go).
+	registerAPI := func(register func(string, func(http.ResponseWriter, *http.Request))) {
+		for _, op := range apiOperationTable {
+			h := op.Handler(config, clients)
+			if op.Auth == AuthRead {
+				h = readApiMiddleware(config, h)
+			}
+			register(config.HttpPathPrefix+strings.TrimPrefix(op.Path, "/"), h)
+		}
 	}
 
-	registerReadApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
-		register(config.HttpPathPrefix+READ_API_META, readApiMiddleware(config, handleV1Meta(config, clients, columnsLoader)))
-		register(config.HttpPathPrefix+"api/v1/scan-status", readApiMiddleware(config, handleV1ScanStatus(clients, config.Sources)))
-		register(config.HttpPathPrefix+"api/v1/buffer", handleV1Buffer(clients, config.UiPass))
-		register(config.HttpPathPrefix+"api/v1/buffer/reset", handleV1BufferReset(config, clients))
-		register(config.HttpPathPrefix+READ_API_RECORDS, readApiMiddleware(config, handleV1Records(config, clients, columnsLoader)))
-		register(config.HttpPathPrefix+READ_API_FACETS, readApiMiddleware(config, handleV1Facets(config, clients)))
-		register(config.HttpPathPrefix+READ_API_SIGNATURES, readApiMiddleware(config, handleV1Signatures(config, clients)))
-		register(config.HttpPathPrefix+READ_API_HISTOGRAM, readApiMiddleware(config, handleV1Histogram(clients)))
-	}
-
-	// The container picker API is registered in every mode but only serves a
-	// process started with `logdy docker`: without a source the handlers answer
-	// 503 with an explanation, which is friendlier than a 404 from an older UI.
-	registerDockerApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
-		register(config.HttpPathPrefix+DOCKER_API_CONTAINERS, handleDockerContainers(config.Docker, config.UiPass))
-		register(config.HttpPathPrefix+DOCKER_API_ATTACH, handleDockerAttach(config.Docker, config.UiPass))
-		register(config.HttpPathPrefix+DOCKER_API_DETACH, handleDockerDetach(config.Docker, config.UiPass))
-	}
-
-	// The native sources API is registered in every mode but only serves a
-	// process started with `logdy service`; the same 503-with-explanation
-	// convention as the docker API applies.
-	registerSourcesApi := func(register func(string, func(http.ResponseWriter, *http.Request))) {
-		register(config.HttpPathPrefix+SOURCES_API_LIST, handleSourcesList(config.Sources, config.UiPass))
-		register(config.HttpPathPrefix+SOURCES_API_ATTACH, handleSourcesAttach(config.Sources, config.UiPass))
-		register(config.HttpPathPrefix+SOURCES_API_DETACH, handleSourcesDetach(config.Sources, config.UiPass))
-		register(config.HttpPathPrefix+SOURCES_API_FIELDS, handleSourcesFields(config.Sources, config.UiPass))
-		register(config.HttpPathPrefix+"api/sources/sample", handleSourcesSample(config.Sources, config.UiPass))
+	// The websocket is not an HTTP operation (the schema does not describe
+	// it; docs/websocket.md does), and the schema itself is not an operation
+	// of the API it describes.
+	registerOutsideAPI := func(register func(string, func(http.ResponseWriter, *http.Request))) {
+		register(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
+		register(config.HttpPathPrefix+apiPathOpenAPI, handleOpenAPI(config))
 	}
 
 	v := reflect.ValueOf(serveMux)
 	if serveMux == nil || v.IsNil() {
 		utils.Logger.Debug("Using net/http")
 		http.Handle(config.HttpPathPrefix, http.StripPrefix(config.HttpPathPrefix, fs))
-		http.HandleFunc(config.HttpPathPrefix+"api/check-pass", handleCheckPass(config.UiPass))
-		http.HandleFunc(config.HttpPathPrefix+"api/status", handleStatus(config, clients))
-		http.HandleFunc(config.HttpPathPrefix+"api/client/set-status", handleClientStatus(clients))
-		http.HandleFunc(config.HttpPathPrefix+"api/client/load", handleClientLoad(clients))
-		http.HandleFunc(config.HttpPathPrefix+"api/client/peek-log", handleClientPeek(clients))
-		http.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave(config.UiPass))
-		http.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
-		http.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
-
-		registerReadApi(http.HandleFunc)
-		registerDockerApi(http.HandleFunc)
-		registerSourcesApi(http.HandleFunc)
-
-		http.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
+		registerAPI(http.HandleFunc)
+		registerOutsideAPI(http.HandleFunc)
 	} else {
 		utils.Logger.Debug("Using serveMux", serveMux)
 		serveMux.Handle(config.HttpPathPrefix, http.StripPrefix(config.HttpPathPrefix, fs))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/check-pass", handleCheckPass(config.UiPass))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/status", handleStatus(config, clients))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/set-status", handleClientStatus(clients))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/load", handleClientLoad(clients))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/client/peek-log", handleClientPeek(clients))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/config/save", handleClientSettingsSave(config.UiPass))
-		serveMux.HandleFunc(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/log/download", handleLogDownload(clients, config.UiPass))
-
-		registerReadApi(serveMux.HandleFunc)
-		registerDockerApi(serveMux.HandleFunc)
-		registerSourcesApi(serveMux.HandleFunc)
-
-		serveMux.HandleFunc(config.HttpPathPrefix+"api/log", apiKeyMiddleware(config.ApiKey, handleLog(Ch)))
+		registerAPI(serveMux.HandleFunc)
+		registerOutsideAPI(serveMux.HandleFunc)
 	}
 
 }

@@ -216,6 +216,8 @@ func startWebServer(cmd *cobra.Command) {
 func init() {
 	utils.InitLogger()
 	http.InitChannel()
+	// the OpenAPI document the server serves reports the build it came from
+	http.BuildVersion = Version
 
 	rootCmd.AddCommand(UtilsCmd)
 	UtilsCmd.AddCommand(utilsCutByStringCmd)
