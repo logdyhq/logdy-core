@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/logdyhq/logdy-core/models"
@@ -63,8 +64,11 @@ type Timestamp struct {
 }
 
 func (t *Timestamp) UnmarshalJSON(data []byte) error {
-	// Remove the quotes from the JSON string
-	s := string(data)
+	// A JSON string carries the timestamp; a bare number is milliseconds and
+	// is read as it is. Slicing the quotes off blindly panicked on a number
+	// (and on an empty or one-byte literal), which is how an agent sending
+	// {"ts": 1} took the request down instead of getting a 400.
+	s := strings.TrimSpace(string(data))
 	if s == "null" {
 		return nil
 	}
@@ -74,7 +78,12 @@ func (t *Timestamp) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 
-	s = s[1 : len(s)-1]
+	if strings.HasPrefix(s, `"`) {
+		if len(s) < 2 || !strings.HasSuffix(s, `"`) {
+			return fmt.Errorf("invalid timestamp format")
+		}
+		s = s[1 : len(s)-1]
+	}
 
 	// Try to parse as RFC 3339
 	if parsedTime, err := time.Parse(time.RFC3339, s); err == nil {

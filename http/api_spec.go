@@ -224,19 +224,6 @@ type checkPassQuery struct {
 	Password string `query:"password" description:"The password to check" required:"true"`
 }
 
-// APIOperations is the table: every HTTP operation of the server, in the order
-// the schema lists them. The router registers exactly this list (plus the
-// websocket and the static files), the OpenAPI document is rendered from it,
-// and the MCP tools are a projection of the document.
-func APIOperations() []APIOperation {
-	ops := make([]APIOperation, 0, len(apiOperationTable))
-	for _, op := range apiOperationTable {
-		ops = append(ops, op)
-	}
-
-	return ops
-}
-
 var apiOperationTable = []APIOperation{
 	{
 		ID: "meta", Method: http.MethodGet, Path: "/" + READ_API_META, Tags: []string{"read"},

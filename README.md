@@ -479,6 +479,17 @@ answer reports the outcome per source.
 programmatic readers (an agent, a script, an editor plugin): no browser, no
 `logdy-client-id`, bounded responses.
 
+The API documents itself: `GET /api/openapi.json` (or `?format=yaml`) is an
+OpenAPI 3.0.3 document of every operation — the read API, the buffer, the
+sources panel, the docker picker, the layout save, the export, the ingest, the
+bootstrap status and the UI links — with the response schemas reflected from
+the Go types the handlers encode. The same operations are MCP tools:
+`logdy mcp --url http://127.0.0.1:8080` is a stdio MCP server over a running
+instance, and `POST /mcp` serves the same tools over streamable HTTP (both take
+the API key or the UI password). An agent that found a record can hand a person
+the link to it: `GET /api/v1/ui-link?q=...&record=<seq>` opens the UI on that
+query, window and record. Details: [docs/agents.md](docs/agents.md).
+
 Authentication: with `--api-key` set, send `Authorization: Bearer <key>`. Without
 a key the API is only served when Logdy is bound to loopback (`--ui-ip
 127.0.0.1`, the default); bound anywhere else it answers `403` until you set a

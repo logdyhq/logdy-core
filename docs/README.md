@@ -5,13 +5,14 @@ protocol, the layout/columns schema, the buffer and operations model, and the
 performance figures. The product site is [logdy.dev](https://logdy.dev); the
 README is the overview and quick start, and links here for the details.
 
-Written for **v0.21.2**. The module requires **Go 1.26** to build or to use as a
+Written for **v0.22.0**. The module requires **Go 1.26** to build or to use as a
 library.
 
 | I want to… | Read |
 | --- | --- |
 | run on a host, attach files/units/containers, read fields | [sources](sources.md), [README](../README.md) |
 | call the buffer from an agent or a script | [Read API](read-api.md) |
+| hand an agent the API, the MCP tools or a UI link | [Agents](agents.md) |
 | write a live client (rows or just arrival signals) | [WebSocket](websocket.md) |
 | author a layout: columns, facets, parser, middlewares | [Layout and columns](columns.md) |
 | understand counts, selection and the chart | [Read API: facets/histogram](read-api.md), [README](../README.md#facets) |
@@ -35,6 +36,13 @@ library.
 - **`json_content`**: on the row stream it is `null` when the content is the
   JSON line itself; use `content` when `is_json` is true. `/api/v1/records`
   still exposes the parsed document as `json`.
+- **One table, three faces**: `http/api_spec.go` is the source of the router's
+  routes, of `GET /api/openapi.json` (OpenAPI 3.0.3, response schemas reflected
+  from the Go types) and of the MCP tools (`logdy mcp` over stdio, `POST /mcp`
+  over HTTP). `go test ./http` fails when a route, the schema or a tool's input
+  schema disagrees with the table; the MCP endpoint's credentials are the API's
+  (`Authorization: Bearer` or `?password=`), and a tool call runs the same
+  handler a request runs.
 - **The reaper**: 10 minutes without a data read clears the buffer; attached
   sources keep following and backfill holds it off; the metadata poll does not
   reset it.
