@@ -93,10 +93,10 @@ watch(colMenuOpen, (open) => {
 // A phone gets its own reading: the table's fixed column widths cut the lines
 // off, so a narrow window shows the raw lines wrapped, the chart gives its room
 // to them, and the filters open over the page (issue #82).
-const narrow = ref(typeof window !== "undefined" && window.innerWidth < 820)
+const narrow = ref(typeof window !== "undefined" && window.innerWidth < 640)
 const mobileFilters = ref(false)
 const onResize = () => {
-  narrow.value = window.innerWidth < 820
+  narrow.value = window.innerWidth < 640
   if (!narrow.value) {
     mobileFilters.value = false
   }
