@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { StyleValue, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Column } from "./types"
+import { Column, Row } from "./types"
 import { Layout } from "./config"
 import { columnFromField, type ColumnType } from "./rows"
 import { storageLayout } from "./storage"
@@ -50,6 +50,11 @@ const store = useMainStore()
 const table = ref<HTMLElement>()
 
 const columns = ref<Column[]>([])
+
+/** A column set to "max" takes the rest of the table: the table then stretches
+ *  to its container (it normally carries only the columns' px widths) and the
+ *  marker column keeps a fixed width so it does not swallow the slack. */
+const hasMaxWidth = computed(() => columns.value.some(col => col.width === 'max'))
 const traceResolution = ref<number>(20)
 const searchbar = ref<string>("")
 
@@ -85,8 +90,21 @@ watch(colMenuOpen, (open) => {
   }
 })
 
+// A phone gets its own reading: the table's fixed column widths cut the lines
+// off, so a narrow window shows the raw lines wrapped, the chart gives its room
+// to them, and the filters open over the page (issue #82).
+const narrow = ref(typeof window !== "undefined" && window.innerWidth < 820)
+const mobileFilters = ref(false)
+const onResize = () => {
+  narrow.value = window.innerWidth < 820
+  if (!narrow.value) {
+    mobileFilters.value = false
+  }
+}
+
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", closeColMenuOnEscape)
+  window.removeEventListener("resize", onResize)
 })
 
 watch(leftColHidden, () => {
@@ -130,8 +148,43 @@ const loadConfig = (load?: Layout) => {
   }
 }
 
+// The row's background: the record's own style, plus the tint of its
+// correlation value when the layout asks for whole lines (issue #89).
+const rowStyle = (row: Row) => {
+  const style: Record<string, string> = { ...((row.msg.style as Record<string, string>) || {}) }
+  const corr = row.msg.correlation_id
+  if (store.layout.settings.paintCorrelationRow && corr) {
+    style.backgroundColor = hashStringToRgb(corr, 40)
+  }
+  return style
+}
+
+/** The origins the user has selected in the origins facet. */
+const selectedOrigins = () => {
+  const originFacet = (store.facets as Record<string, any>)["origins"]
+  if (!originFacet) {
+    return []
+  }
+  return (originFacet.items || []).filter((i: any) => i.selected).map((i: any) => i.label as string)
+}
+
+/**
+ * The columns the window shows: the layout's visible ones, minus the columns
+ * scoped to origins (issue #92) that the current origin selection does not
+ * include. A column without `origins` shows for every origin; with no origin
+ * selected yet nothing is narrowed.
+ */
 const loadColumnsFromLayout = () => {
-  columns.value = store.layout.columns.filter(col => !col.hidden)
+  const selected = selectedOrigins()
+  columns.value = store.layout.columns.filter(col => {
+    if (col.hidden) {
+      return false
+    }
+    if (!col.origins || col.origins.length === 0 || selected.length === 0) {
+      return true
+    }
+    return col.origins.some((o: string) => selected.some((v: string) => v === o || v.startsWith(o + "|")))
+  })
 }
 
 // Every layout change goes to the process as well as to localStorage: the
@@ -354,6 +407,22 @@ const updateSearchbar = () => {
   store.searchbar = searchbar.value
 }
 
+// jump between marked lines (n / p): the table scrolls to the marked row and
+// the drawer opens on it; the marks live in the loaded window
+globalEventBus.on('jump-marked', (direction: number) => {
+  const row = store.jumpToMarked(direction === -1 ? -1 : 1)
+  if (!row) {
+    return
+  }
+  const idx = store.displayRows.indexOf(row)
+  if (idx >= 0 && table.value) {
+    table.value.scrollTop = Math.max(0, (idx - 3) * ROW_HEIGHT)
+  }
+  store.openLogDrawer(row)
+})
+
+globalEventBus.on('layout-changed', () => persistLayout())
+
 globalEventBus.on('searchbar-update', (value: string) => {
   store.searchbar = value
   searchbar.value = value
@@ -416,6 +485,8 @@ const hideColumn = (col: Column) => {
 }
 
 onMounted(async () => {
+  window.addEventListener("resize", onResize)
+
   // a link from an agent (or a colleague) opens the view on its state: the
   // query and the window go in before the first load, the record's drawer
   // opens once the page holds it
@@ -537,9 +608,12 @@ onMounted(async () => {
   })
   watch(() => store.facetSelectionSignature, () => {
     store.resetWindow()
+    // the origin selection is what a per-origin column (issue #92) is shown by
+    loadColumnsFromLayout()
     void store.loadPage()
     void store.loadFacets(true)
   })
+  globalEventBus.on('reload-columns', () => loadColumnsFromLayout())
 })
 
 const postAuth = async () => {
@@ -850,7 +924,7 @@ const changeDemoMode = (mode: "json" | "string") => {
   <DemoBar v-if="store.demoMode && !store.embedMode" @start="store.demoStatus = 'started'"
     @stop="store.demoStatus = 'stopped'" @mode="changeDemoMode" @add="addDemoData(100)" />
   <div class="shell"
-    :class="{ 'demo': store.demoMode && !store.embedMode, embed: store.embedMode, 'update': useNotificationBarStore().display }">
+    :class="{ 'demo': store.demoMode && !store.embedMode, embed: store.embedMode, 'update': useNotificationBarStore().display, 'mobile': narrow }">
     <div class="top-bar">
       <div class="left">
         <div class="logo">
@@ -866,6 +940,9 @@ const changeDemoMode = (mode: "json" | "string") => {
         </div>
       </div>
       <div class="right">
+        <button v-if="narrow" class="btn mobile-filters" @click="mobileFilters = !mobileFilters" title="Filters">
+          Filters
+        </button>
         <input type="text" class="searchbar" id="searchbar-query" v-model="searchbar" @keyup.enter="updateSearchbar"
           placeholder="Type query, then hit 'Enter' (Breser syntax)" />
         <!-- <button class="btn clear" @click="updateSearchbar" style="display: flex;align-items: center;">
@@ -903,7 +980,7 @@ const changeDemoMode = (mode: "json" | "string") => {
       @zoom="zoomTimeline" @zoomstep="zoomTimelineAt" @resetzoom="store.resetZoom" @rows="revealRows"
       @bar="jumpToWindow"
       @width="store.setHistogramWidth" @buckets="store.setHistogramBucketOverride" @group="store.setGroupBy" />
-    <div class="layout" @mouseup="endDragging">
+    <div class="layout" :class="{ 'filters-open': mobileFilters }" @mouseup="endDragging">
       <div style="position: relative">
         <div class="left-col" :style="{ width: store.layout.settings.leftColWidth + 'px' }"
           :class="{ empty: leftColHidden }">
@@ -992,6 +1069,10 @@ const changeDemoMode = (mode: "json" | "string") => {
         <div class="mid-col" :class="{ freeze: leftColHidden }" @mousedown="startDragging"></div>
       </div>
       <div class="right-col" ref="table">
+        <div v-if="store.contextSeq !== null" class="context-banner">
+          Showing the context around record #{{ store.contextSeq }} — the filters are lifted
+          <button class="btn" @click="store.clearContext()">Back to the filter</button>
+        </div>
         <div v-if="columns.length === 0" style="text-align: center; padding-top:100px; font-size: 20px;">
 
           <div v-if="useMainStore().status == 'not connected'" style="margin: 10px; padding: 5px;">Status: <strong>Not
@@ -1009,10 +1090,11 @@ const changeDemoMode = (mode: "json" | "string") => {
             <template v-else>Sticked</template>
           </div>
           <table class="table" cellspacing="0" cellpadding="0" :data-rows="store.displayRows.length"
-            :data-window="`${rowWindow.start}-${rowWindow.end}`">
+            :data-window="`${rowWindow.start}-${rowWindow.end}`"
+            :style="hasMaxWidth ? { width: '100%' } : undefined">
             <tr>
-              <th></th>
-              <th v-for="col in columns" :style="{ width: col.width + 'px', cursor: 'auto' }" class="column-name"
+              <th :style="hasMaxWidth ? { width: '24px' } : undefined"></th>
+              <th v-for="col in columns" :style="{ width: col.width === 'max' ? 'auto' : col.width + 'px', cursor: 'auto' }" class="column-name"
                 :data-col-id="col.id"
                 @contextmenu.prevent="useContextMenuStore().show($event, { type: 'column_header', name: col.name })">
                 <span style="cursor: auto;">{{ col.name }}</span>
@@ -1033,7 +1115,9 @@ const changeDemoMode = (mode: "json" | "string") => {
             </tr>
             <tr class="row" :class="{ opened: row.opened, open: row.open }"
               v-for="row in store.displayRows.slice(rowWindow.start, rowWindow.end)"
-              @click="store.openLogDrawer(row)" :style="(row.msg.style as StyleValue || {})">
+              @click="store.openLogDrawer(row)"
+              @contextmenu.prevent="useContextMenuStore().show($event, { type: 'row', seq: row.msg.seq || 0, correlationId: row.msg.correlation_id })"
+              :style="rowStyle(row)">
               <td>
                 <span class="mark" :class="{ active: row.starred }" @click.stop="store.toggleRowMark(row)">
                   ⬤
@@ -1043,11 +1127,11 @@ const changeDemoMode = (mode: "json" | "string") => {
                   backgroundColor: (store.layout.settings.paintCorrelationIdCell && store.layout.settings.correlationIdField == c.name) ? hashStringToRgb(row.cells[k2].text||'', 40): ''
                 } as StyleValue)"
                 :class="{ 'cell-error': row.cells[k2].error }">
-                <div v-if="row.cells[k2].allowHtmlInText" :style="{ width: columns[k2].width + 'px' }"
+                <div v-if="row.cells[k2].allowHtmlInText" :style="{ width: columns[k2].width === 'max' ? '100%' : columns[k2].width + 'px' }"
                   v-html="row.cells[k2].text !== undefined ? row.cells[k2].text : row.cells[k2].error || '&nbsp;'"
                   @contextmenu.prevent="useContextMenuStore().show($event, { type: 'cell', value: row.cells[k2].text, columnId: c.id, error: row.cells[k2].error })">
                 </div>
-                <div v-else :style="{ width: columns[k2].width + 'px' }"
+                <div v-else :style="{ width: columns[k2].width === 'max' ? '100%' : columns[k2].width + 'px' }"
                   @contextmenu.prevent="useContextMenuStore().show($event, { type: 'cell', value: row.cells[k2].text, columnId: c.id, error: row.cells[k2].error })">
                   {{ row.cells[k2].text !== undefined ? row.cells[k2].text : row.cells[k2].error || "&nbsp;" }}
                 </div>
@@ -1072,6 +1156,13 @@ const changeDemoMode = (mode: "json" | "string") => {
           </table>
 
         </template>
+        <!-- the narrow window's reading: the raw line, wrapped, one per record -->
+        <div v-if="narrow" class="raw-list">
+          <div class="raw-row" v-for="row in store.displayRows" :key="row.id" @click="store.openLogDrawer(row)">
+            <span class="mark" :class="{ active: row.starred }" @click.stop="store.toggleRowMark(row)"></span>
+            <pre class="raw-text">{{ row.msg.content || '' }}</pre>
+          </div>
+        </div>
       </div>
       <div class="drawer-col">
         <Drawer :row="store.drawer.row" :layout="(store.layout as Layout)" @close="store.closeLogDrawer"

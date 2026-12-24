@@ -466,3 +466,64 @@ func TestTailEmitsSourceRefs(t *testing.T) {
 		assert.Equal(t, e.line, string(raw[ref.Off:ref.Off+int64(ref.Len)]), "the ref reads the line back")
 	}
 }
+
+// TailLines starts an existing file at its last N lines: the whole read is not
+// needed for a big rotated log, and the new lines still follow.
+func TestTailFilesStartsAtTheLastLines(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.log")
+	require.NoError(t, os.WriteFile(path, []byte("l1\nl2\nl3\nl4\nl5\n"), 0o644))
+
+	rec := &tailRecorder{}
+	startTailer(t, []string{path}, TailOptions{TailLines: 3, Poll: tailTestPoll}, rec.emit)
+
+	tailExpect(t, rec, []tailCapture{
+		{path: path, line: "l3"},
+		{path: path, line: "l4"},
+		{path: path, line: "l5"},
+	})
+
+	tailAppend(t, path, "l6\n")
+	tailExpect(t, rec, []tailCapture{
+		{path: path, line: "l3"},
+		{path: path, line: "l4"},
+		{path: path, line: "l5"},
+		{path: path, line: "l6"},
+	})
+}
+
+// tailLinesOffset: the trailing newline ends the last line (it is not a
+// separator before it), a file of N lines or fewer starts at 0, and a file
+// with no trailing newline still counts its last line.
+func TestTailLinesOffset(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		n       int64
+		want    string
+	}{
+		{"last three of five", "l1\nl2\nl3\nl4\nl5\n", 3, "l3\nl4\nl5\n"},
+		{"last line", "a\nb\nc\n", 1, "c\n"},
+		{"whole file when fewer lines", "a\nb\n", 5, "a\nb\n"},
+		{"no trailing newline", "a\nb\nc", 1, "c"},
+		{"no trailing newline, two", "a\nb\nc", 2, "b\nc"},
+		{"empty file", "", 2, ""},
+		{"n zero", "a\nb\n", 0, "a\nb\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "_"))
+			require.NoError(t, os.WriteFile(path, []byte(tc.content), 0o644))
+			f, err := os.Open(path)
+			require.NoError(t, err)
+			defer f.Close()
+			info, err := f.Stat()
+			require.NoError(t, err)
+
+			off := tailLinesOffset(f, info.Size(), tc.n)
+			assert.Equal(t, tc.want, tc.content[off:])
+		})
+	}
+}

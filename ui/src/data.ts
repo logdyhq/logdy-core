@@ -95,6 +95,11 @@ export type RecordsQuery = {
     beforeSeq?: number
     /** Page forwards: the window starts after this sequence number. */
     afterSeq?: number
+    /** Centre the window on this sequence number (the context of one record). */
+    aroundSeq?: number
+    /** Records before/after aroundSeq (the server defaults to 5/5). */
+    before?: number
+    after?: number
     /** Newest first when true. */
     descending?: boolean
     /** How many bars the histogram is divided into. */
@@ -217,7 +222,15 @@ export class HttpDataSource implements DataSource {
         for (const [name, value] of toSelection(query.facets)) {
             params.append("facet", `${name}:${value}`)
         }
-        if (query.beforeSeq !== undefined && query.beforeSeq > 0) {
+        if (query.aroundSeq !== undefined && query.aroundSeq > 0) {
+            params.set("around_seq", String(query.aroundSeq))
+            if (query.before !== undefined) {
+                params.set("before", String(query.before))
+            }
+            if (query.after !== undefined) {
+                params.set("after", String(query.after))
+            }
+        } else if (query.beforeSeq !== undefined && query.beforeSeq > 0) {
             params.set("before_seq", String(query.beforeSeq))
         } else if (query.afterSeq !== undefined && query.afterSeq > 0) {
             params.set("after_seq", String(query.afterSeq))

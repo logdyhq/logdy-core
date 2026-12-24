@@ -90,6 +90,11 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 
 	normalizeHttpPathPrefix(config)
 
+	// --cors-origin: the origins, besides the page's own, whose browser
+	// requests are admitted and answered with CORS headers. Empty keeps the
+	// API same-origin only.
+	setCORSOrigins(config.AllowedOrigins)
+
 	// Use the file system to serve static files
 	fs := http.FileServer(http.FS(assets))
 
@@ -98,7 +103,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// three come from the same list (api_spec.go).
 	registerAPI := func(register func(string, func(http.ResponseWriter, *http.Request))) {
 		for _, op := range apiOperationTable {
-			register(config.HttpPathPrefix+strings.TrimPrefix(op.Path, "/"), apiHandler(op, config, clients))
+			register(config.HttpPathPrefix+strings.TrimPrefix(op.Path, "/"), corsMiddleware(apiHandler(op, config, clients)))
 		}
 	}
 
@@ -106,9 +111,9 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// it; docs/websocket.md does), and the schema itself is not an operation
 	// of the API it describes.
 	registerOutsideAPI := func(register func(string, func(http.ResponseWriter, *http.Request))) {
-		register(config.HttpPathPrefix+"ws", handleWs(config.UiPass, clients))
-		register(config.HttpPathPrefix+apiPathOpenAPI, handleOpenAPI(config))
-		register(config.HttpPathPrefix+"mcp", handleMCP(config, clients))
+		register(config.HttpPathPrefix+"ws", corsMiddleware(handleWs(config.UiPass, clients)))
+		register(config.HttpPathPrefix+apiPathOpenAPI, corsMiddleware(handleOpenAPI(config)))
+		register(config.HttpPathPrefix+"mcp", corsMiddleware(handleMCP(config, clients)))
 	}
 
 	v := reflect.ValueOf(serveMux)
@@ -216,6 +221,11 @@ type Config struct {
 	// Pprof exposes the debug endpoints on 127.0.0.1:6060; opt-in, because a
 	// heap or goroutine dump can contain log contents and secrets.
 	Pprof bool
+
+	// AllowedOrigins is --cors-origin: scheme://host[:port] origins whose
+	// browser pages may call the API and the WebSocket (a frontend served
+	// from another origin). Empty keeps the same-origin-only default.
+	AllowedOrigins []string
 
 	ServerPort string
 	ServerIp   string

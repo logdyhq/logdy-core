@@ -435,7 +435,7 @@ describe("SourcesPicker", () => {
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] }, false, true)
+            { nginx: ["/var/log/nginx/shop.access.log"] }, false, true, 0)
     })
 
     it("posts a whole source without an items entry", async () => {
@@ -449,7 +449,7 @@ describe("SourcesPicker", () => {
         await rowCheckbox(wrapper, "otlp").trigger("change")
         await loadThroughWizard(wrapper)
 
-        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, false, true)
+        expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["otlp"], undefined, false, true, 0)
     })
 
     it("attaches the selected sources and starts receiving", async () => {
@@ -467,7 +467,7 @@ describe("SourcesPicker", () => {
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/shop.access.log"] }, false, true)
+            { nginx: ["/var/log/nginx/shop.access.log"] }, false, true, 0)
         expect(mainStore.changeReceiveStatus).toHaveBeenCalledWith("following")
         expect(wrapper.text()).toContain("Loading 1 item(s) into the buffer")
         expect(wrapper.text()).toContain("reading, 12 lines")
@@ -1173,7 +1173,7 @@ describe("editing the current load's columns", () => {
         expect((wrapper.emitted()["replace-columns"] as any[])[0][0].raw).toBe(true)
         // columns apply at ingest: applying them reloads the pick from scratch
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["nginx"],
-            { nginx: ["/var/log/nginx/access.log"] }, false, true)
+            { nginx: ["/var/log/nginx/access.log"] }, false, true, 0)
         mainStore.layout = undefined
     })
 
@@ -1259,7 +1259,7 @@ describe("load modes and label states", () => {
         await loadThroughWizard(wrapper)
 
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["pm2"],
-            { pm2: ["/a.log"] }, false, true)
+            { pm2: ["/a.log"] }, false, true, 0)
 
         // tick it and the same load follows new lines
         api.client.sourcesAttach.mockClear()
@@ -1267,7 +1267,7 @@ describe("load modes and label states", () => {
         await rowCheckbox(wrapper, "pm2").setValue(true)
         await loadThroughWizard(wrapper)
         expect(api.client.sourcesAttach).toHaveBeenCalledWith("secret", ["pm2"],
-            { pm2: ["/a.log"] }, true, true)
+            { pm2: ["/a.log"] }, true, true, 0)
     })
 
     it("defaults the buffer size to a million records", async () => {

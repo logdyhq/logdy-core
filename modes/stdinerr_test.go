@@ -86,3 +86,17 @@ func TestStartCmdPipeFailures(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// A command's output line is not limited to the 64 KB token a bufio.Scanner
+// allows: a long JSON line is one line, and the lines after it still arrive.
+func TestReadOutputReadsALongLine(t *testing.T) {
+	ch := make(chan Message, 8)
+	long := strings.Repeat("x", 256*1024)
+
+	readOutput(strings.NewReader(long+"\nafter\n"), ch, MessageTypeStdout)
+
+	first := <-ch
+	assert.Equal(t, long, first.Content, "the long line arrives whole")
+	second := <-ch
+	assert.Equal(t, "after", second.Content, "the reader keeps going after it")
+}

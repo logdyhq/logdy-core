@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"strings"
 
 	"github.com/logdyhq/logdy-core/models"
 	"github.com/logdyhq/logdy-core/utils"
@@ -57,6 +58,26 @@ func ConsumeStdin(ch chan models.Message) {
 		}
 
 		ProduceMessageString(ch, string(input), models.MessageTypeStdout, nil)
+	}
+}
+
+// ReadLines calls fn for every line of r, of any length. A bufio.Scanner's
+// 64 KB token limit stopped the socket and command-output readers at a long log
+// line: the line — and everything after it — never reached the buffer. ReadString
+// has no such limit, so a 256 KB JSON line is one line.
+func ReadLines(r io.Reader, fn func(line string)) error {
+	reader := bufio.NewReaderSize(r, 64*1024)
+	for {
+		line, err := reader.ReadString('\n')
+		if len(line) > 0 {
+			fn(strings.TrimSuffix(strings.TrimSuffix(line, "\n"), "\r"))
+		}
+		if err != nil {
+			if err == io.EOF {
+				return nil
+			}
+			return err
+		}
 	}
 }
 

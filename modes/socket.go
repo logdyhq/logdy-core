@@ -1,7 +1,6 @@
 package modes
 
 import (
-	"bufio"
 	"net"
 	"os"
 
@@ -13,13 +12,11 @@ import (
 func handleConnection(conn net.Conn, ch chan models.Message, port string) {
 	defer conn.Close()
 
-	// Create a new bufio.Scanner to read lines from the connection
-	scanner := bufio.NewScanner(conn)
-
-	// Read lines from the connection and write them to the channel
-	for scanner.Scan() {
-		ProduceMessageString(ch, scanner.Text(), models.MessageTypeStdout, &models.MessageOrigin{Port: port, File: ""})
-	}
+	// Read lines from the connection and write them to the channel. A
+	// bufio.Scanner stops at 64 KB per line; ReadLines has no limit.
+	_ = ReadLines(conn, func(line string) {
+		ProduceMessageString(ch, line, models.MessageTypeStdout, &models.MessageOrigin{Port: port, File: ""})
+	})
 }
 
 func StartSocketServers(ch chan models.Message, ip string, ports []string) {

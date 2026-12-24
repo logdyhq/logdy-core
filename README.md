@@ -374,6 +374,7 @@ Flags:
       --bulk-window int               A time window during which log messages are gathered and send in a bulk to a client. Decreasing this window will improve the 'real-time' feeling of messages presented on the screen but could decrease UI performance (default 100)
       --buffer-size string            Max amount of memory used by the message buffer, in bytes or with a K/M/G suffix (env: LOGDY_BUFFER_SIZE) (default "32M")
       --config string                 Path to a file where a config (json) for the UI is located (env: LOGDY_CONFIG)
+      --cors-origin string            Comma-separated origins (scheme://host[:port]) whose browser pages may call the API and the WebSocket, e.g. https://app.example (env: LOGDY_CORS_ORIGIN)
       --disable-ansi-code-stripping   Use this flag to disable Logdy from stripping ANSI sequence codes
   -t, --fallthrough                   Will fallthrough all of the stdin received to the terminal as is (will display incoming messages)
   -h, --help                          help for logdy
@@ -722,6 +723,9 @@ produced for a signal client.
 `POST api/client/set-status?status=following|stopped&from_cursor=1` (the UI's
 pause/resume). The socket uses the same-origin check: a page on another origin
 cannot open it, while a non-browser client (no `Origin` header) still can.
+`--cors-origin` names origins that are admitted explicitly (a frontend served
+from another port or host): the API answers their browser requests with CORS
+headers and the socket accepts them; every other origin stays refused.
 
 ## Testing
 

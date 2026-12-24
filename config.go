@@ -4,6 +4,7 @@ import (
 	"os"
 	"runtime/debug"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/logdyhq/logdy-core/http"
@@ -224,6 +225,13 @@ func parseConfig(cmd *cobra.Command) {
 	config.AppendToFile = getStringCfgVal("append-to-file", prefix+"APPEND_TO_FILE", cmd)
 	config.AppendToFileRotateMaxSize = getStringCfgVal("rotate-file-size", prefix+"ROTATE_FILE_SIZE", cmd)
 	config.ApiKey = getStringCfgVal("api-key", prefix+"API_KEY", cmd)
+	if origins := getStringCfgVal("cors-origin", prefix+"CORS_ORIGIN", cmd); origins != "" {
+		for _, origin := range strings.Split(origins, ",") {
+			if origin = strings.TrimSpace(origin); origin != "" {
+				config.AllowedOrigins = append(config.AllowedOrigins, origin)
+			}
+		}
+	}
 	config.HttpPathPrefix = getStringCfgVal("ui-path", prefix+"UI_PATH", cmd)
 
 	config.BulkWindowMs = getIntCfgVal("bulk-window", cmd)

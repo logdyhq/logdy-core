@@ -1,7 +1,6 @@
 package modes
 
 import (
-	"bufio"
 	"io"
 	"os/exec"
 
@@ -10,10 +9,10 @@ import (
 )
 
 func readOutput(reader io.Reader, outputCh chan models.Message, messageType models.LogType) {
-	scanner := bufio.NewScanner(reader)
-	for scanner.Scan() {
-		ProduceMessageString(outputCh, scanner.Text(), messageType, nil)
-	}
+	// ReadLines, not a scanner: a command's long log line is one line.
+	_ = ReadLines(reader, func(line string) {
+		ProduceMessageString(outputCh, line, messageType, nil)
+	})
 }
 
 func StartCmd(ch chan models.Message, cmdStr string, args []string) {

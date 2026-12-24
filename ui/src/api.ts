@@ -125,12 +125,18 @@ class httpClient {
 
     // A source with an item list attaches restricted to those items (files,
     // units); a source without an entry in `items` attaches whole.
-    async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>, follow = true, reset = false) {
+    async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>, follow = true, reset = false, tailLines = 0) {
         if (isDemoMode()) {
             return demoSources.attach(sources, items, follow, reset)
         }
         return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`,
-            { sources, follow, ...(reset ? { reset: true } : {}), ...(items && Object.keys(items).length > 0 ? { items } : {}) })
+            {
+                sources, follow,
+                ...(reset ? { reset: true } : {}),
+                ...(items && Object.keys(items).length > 0 ? { items } : {}),
+                // the last N lines of each existing file: 0 is the whole file
+                ...(tailLines > 0 ? { tail_lines: tailLines } : {}),
+            })
     }
 
     // The wizard's raw material: random lines from across a picked file plus

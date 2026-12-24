@@ -740,6 +740,57 @@ export const useMainStore = defineStore("main", () => {
         filterCorrelatedId(row.correlation_id)
     }
 
+    // The context of one record: the unfiltered records around its seq. Lifting
+    // the filters while the line stays centred is what a search can't do alone
+    // (issue #88). The user's query, window and facets are kept and come back
+    // when the context is cleared.
+    const CONTEXT_BEFORE = 10
+    const CONTEXT_AFTER = 10
+    const contextSeq = ref<number | null>(null)
+
+    const showContext = (seq: number) => {
+        if (!seq) {
+            return
+        }
+        contextSeq.value = seq
+        void loadPage()
+    }
+
+    const clearContext = () => {
+        if (contextSeq.value === null) {
+            return
+        }
+        contextSeq.value = null
+        void loadPage()
+    }
+
+    // Jump to next/previous marked line (issue #88): the marks live in the
+    // loaded window, so the jump walks it and the table scrolls to the row.
+    const markedCursor = ref(-1)
+    const jumpToMarked = (direction: 1 | -1): Row | null => {
+        const rows = displayRows.value
+        const marked: number[] = []
+        rows.forEach((row, i) => { if (row.starred) marked.push(i) })
+        if (marked.length === 0) {
+            return null
+        }
+        let from = markedCursor.value
+        if (drawer.value.row) {
+            const open = rows.findIndex(r => r.id === drawer.value.row!.id)
+            if (open >= 0) {
+                from = open
+            }
+        }
+        let target: number
+        if (direction === 1) {
+            target = marked.find(i => i > from) ?? marked[0]
+        } else {
+            target = [...marked].reverse().find(i => i < from) ?? marked[marked.length - 1]
+        }
+        markedCursor.value = target
+        return rows[target]
+    }
+
     const filterCorrelatedId = (id: string) => {
         correlationFilter.value = id
         refeshFilterCorrelated()
@@ -1058,6 +1109,18 @@ export const useMainStore = defineStore("main", () => {
             timeTo: readTimeTo(),
         }
 
+        if (contextSeq.value !== null) {
+            // the context read ignores the query, the facets and the window:
+            // the records around the record are the point
+            query.query = ""
+            query.facets = {}
+            query.timeFrom = undefined
+            query.timeTo = undefined
+            query.aroundSeq = contextSeq.value
+            query.before = CONTEXT_BEFORE
+            query.after = CONTEXT_AFTER
+        }
+
         // Matching outside the column data must see every record: a query is
         // a full scan, and its progress is shown while it walks. A facet
         // selection reads the index, so it is a full scan too — a scan budget
@@ -1067,8 +1130,16 @@ export const useMainStore = defineStore("main", () => {
         if (effectiveQuery.value || hasFacetSelection) {
             query.fullScan = true
         }
+        if (contextSeq.value !== null) {
+            query.fullScan = false
+        }
         if (effectiveQuery.value) {
             startScanPolling()
+        }
+
+        if (contextSeq.value !== null && mode !== "replace") {
+            // the context window is centred on its record: it does not page
+            return null
         }
 
         if (mode === "older") {
@@ -1730,6 +1801,10 @@ export const useMainStore = defineStore("main", () => {
         filterCorrelatedId,
         correlationFilter,
         resetCorrelationFilter,
+        contextSeq,
+        showContext,
+        clearContext,
+        jumpToMarked,
         tracesRows,
         refeshFilterCorrelated,
 

@@ -79,8 +79,11 @@ type run struct {
 	// there (the source limits cap it) — "the files I select" means their
 	// lines, not just their future ones.
 	fullRead bool
-	started  time.Time
-	lines    atomic.Uint64
+	// tailLines, when set, starts the existing files at the last N lines
+	// instead of the first byte or EOF.
+	tailLines int64
+	started   time.Time
+	lines     atomic.Uint64
 	// totalLines is the counted size of the loaded files, filled in beside
 	// the reader so the panel can say how much of a file has been loaded.
 	totalLines atomic.Uint64
@@ -338,11 +341,30 @@ func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
 	return m.AttachItems(source, nil, true)
 }
 
+// AttachOptions are the per-attach choices the UI and the API offer.
+type AttachOptions struct {
+	// Follow keeps reading new lines after the load (false: a snapshot).
+	Follow bool
+	// TailLines loads only the last N lines of each existing file (0 = the
+	// whole file, the descriptor's and the pick's default).
+	TailLines int64
+}
+
 // AttachItems starts reading a source restricted to the given item ids
 // (as listed by Items); an empty list loads the whole source. Resolution runs
 // once, at attach time — config introspection forks processes and must never
 // sit in a hot loop.
 func (m *Manager) AttachItems(source string, ids []string, follow bool) (*AttachmentInfo, error) {
+	return m.AttachWithOptions(source, ids, AttachOptions{Follow: follow})
+}
+
+// AttachWithOptions is AttachItems with the per-attach choices.
+func (m *Manager) AttachWithOptions(source string, ids []string, opts AttachOptions) (*AttachmentInfo, error) {
+	if opts.TailLines < 0 {
+		return nil, fmt.Errorf("tail_lines must not be negative")
+	}
+
+	follow := opts.Follow
 	d, ok := m.reg.Get(source)
 	if !ok {
 		return nil, fmt.Errorf("unknown source %q", source)
@@ -424,14 +446,15 @@ func (m *Manager) AttachItems(source string, ids []string, follow bool) (*Attach
 
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{
-		desc:     d,
-		cancel:   cancel,
-		paths:    paths,
-		units:    units,
-		items:    ids,
-		fullRead: d.Read.FullRead || len(ids) > 0 || !follow,
-		follow:   follow,
-		started:  time.Now(),
+		desc:      d,
+		cancel:    cancel,
+		paths:     paths,
+		units:     units,
+		items:     ids,
+		fullRead:  opts.TailLines == 0 && (d.Read.FullRead || len(ids) > 0 || !follow),
+		tailLines: opts.TailLines,
+		follow:    follow,
+		started:   time.Now(),
 	}
 
 	parser, perr := ParseWith(d.Parse)
@@ -680,7 +703,7 @@ func (r *run) handleLine(m *Manager, ev lineEvent) {
 
 // tailLoop follows the source's files with the hardened tailer.
 func (r *run) tailLoop(ctx context.Context, m *Manager) {
-	opts := TailOptions{FullRead: r.fullRead, NoFollow: !r.follow, Pins: m.Sources}
+	opts := TailOptions{FullRead: r.fullRead, TailLines: r.tailLines, NoFollow: !r.follow, Pins: m.Sources}
 	// the ingestion log: report each file as its initial read drains
 	reporter := time.NewTicker(500 * time.Millisecond)
 	go func() {

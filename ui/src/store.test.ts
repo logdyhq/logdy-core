@@ -1116,3 +1116,77 @@ describe("row marks", () => {
         expect(store.groupBy).toBe("origins")
     })
 })
+
+describe("the context of one record (issue #88)", () => {
+    it("reads around the seq with the query and the window lifted", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+
+        store.searchbar = 'level == "error"'
+        await nextTick()
+        store.datepicker = { from: 100, to: 200 }
+        await store.loadPage()
+
+        store.showContext(2)
+        await nextTick()
+        await new Promise(resolve => setTimeout(resolve, 0))
+
+        const last = calls[calls.length - 1]
+        expect(last.aroundSeq).toBe(2)
+        expect(last.before).toBeGreaterThan(0)
+        expect(last.after).toBeGreaterThan(0)
+        expect(last.query).toBe("")
+        expect(last.timeFrom).toBeUndefined()
+        expect(last.fullScan).toBe(false)
+        expect(store.contextSeq).toBe(2)
+
+        // the user's own query and window are still there to go back to
+        expect(store.searchbar).toBe('level == "error"')
+        expect(store.datepicker.from).toBe(100)
+
+        store.clearContext()
+        await nextTick()
+        await new Promise(resolve => setTimeout(resolve, 0))
+        expect(store.contextSeq).toBeNull()
+        const back = calls[calls.length - 1]
+        expect(back.aroundSeq).toBeUndefined()
+        expect(back.query).toBe('level == "error"')
+    })
+
+    it("does not page the context window", async () => {
+        const { source, calls } = fakeSource(async () => page())
+        store.setDataSource(source)
+        store.showContext(2)
+        await nextTick()
+        await new Promise(resolve => setTimeout(resolve, 0))
+        const before = calls.length
+        expect(await store.loadOlder()).toBeNull()
+        expect(calls.length).toBe(before)
+    })
+})
+
+describe("jumping between marked lines (issue #88)", () => {
+    it("walks the marked rows and wraps around", async () => {
+        const { source } = fakeSource(async () => page({
+            items: [message(3), message(2), message(1)],
+        }))
+        store.setDataSource(source)
+        await store.loadPage()
+
+        // mark the middle and the last row of the window
+        store.displayRows[1].starred = true
+        store.displayRows[2].starred = true
+
+        expect(store.jumpToMarked(1)?.msg.seq).toBe(2)
+        expect(store.jumpToMarked(1)?.msg.seq).toBe(1)
+        expect(store.jumpToMarked(1)?.msg.seq).toBe(2)
+        expect(store.jumpToMarked(-1)?.msg.seq).toBe(1)
+    })
+
+    it("returns nothing when no row is marked", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+        expect(store.jumpToMarked(1)).toBeNull()
+    })
+})

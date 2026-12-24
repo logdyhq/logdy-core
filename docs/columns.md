@@ -49,6 +49,27 @@ not the query envelope). `type` is one of:
 - A column with `from` never runs JavaScript. `handlerTsCode` is the escape
   hatch (below). `hidden: true` keeps the column computed (and its facet) but
   out of the table.
+- `width: "max"` lets the column take the width the others leave (a number is
+  the width in pixels, the default 150); the table then stretches to its
+  container.
+- `origins: ["origin_source_nginx", "origin_source_files|access.log"]` scopes
+  a column to origins: it is shown only while the origins facet has one of
+  those values selected, so different files can have different columns in one
+  window. A column without `origins` shows for every origin; with no origin
+  selected nothing is narrowed. The origins facet values are
+  `origin_source_<source>` (with `|<file base>` for file sources),
+  `origin_container_<name>`, `origin_file_<path>`, `origin_port_<port>` and
+  `origin_na`.
+
+## Settings worth knowing
+
+- `settings.correlationIdField` names the column that is the correlation key;
+  `settings.paintCorrelationIdCell` tints that cell and
+  `settings.paintCorrelationRow` tints the whole row with the key's colour
+  (the row's context menu toggles it).
+- The UI's row context menu has **Show context** — the records around that
+  seq, unfiltered (`GET /api/v1/records?around_seq=<seq>&before=10&after=10`) —
+  and `n` / `p` jump to the next / previous marked row.
 
 ## JavaScript columns and the parser
 

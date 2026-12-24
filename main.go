@@ -228,6 +228,7 @@ func init() {
 	rootCmd.PersistentFlags().StringP("ui-ip", "", "127.0.0.1", "Bind Web UI server to a specific IP address (env: LOGDY_UI_IP)")
 	rootCmd.PersistentFlags().StringP("ui-path", "", "", "Serve the Web UI under a subpath, for example /logdy (env: LOGDY_UI_PATH)")
 	rootCmd.PersistentFlags().StringP("ui-pass", "", "", "Password that will be used to authenticate in the UI (env: LOGDY_UI_PASS)")
+	rootCmd.PersistentFlags().StringP("cors-origin", "", "", "Comma-separated origins (scheme://host[:port]) whose browser pages may call the API and the WebSocket, e.g. https://app.example (env: LOGDY_CORS_ORIGIN)")
 	rootCmd.PersistentFlags().StringP("ui-title", "", "", "Title of the Web UI, shown in the browser tab (env: LOGDY_UI_TITLE)")
 	rootCmd.PersistentFlags().StringP("config", "", "", "Path to a file where a config (json) for the UI is located (env: LOGDY_CONFIG)")
 	rootCmd.PersistentFlags().StringP("append-to-file", "", "", "Path to a file where message logs will be appended, the file will be created if it doesn't exist (env: LOGDY_APPEND_TO_FILE)")

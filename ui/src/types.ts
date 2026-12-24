@@ -9,6 +9,8 @@ export type Settings = {
     middlewares: Middleware[],
     correlationIdField?: string,
     paintCorrelationIdCell?: boolean,
+    /** Paint the whole row, not just the correlation cell (issue #89). */
+    paintCorrelationRow?: boolean,
 }
 
 export type Message = {
@@ -212,7 +214,8 @@ export type Column = {
     id: string
     name: string,
     idx?: number,
-    width?: number
+    /** Column width in px, or "max": fill the width the other columns leave. */
+    width?: number | "max"
     hidden?: boolean
     handler?: CellHandlerFn,
     /** Declarative extraction: a dotted path into the record's JSON. */
@@ -222,7 +225,13 @@ export type Column = {
     /** Go layout for timestamp columns whose shape detection cannot guess. */
     dateFormat?: string,
 handlerTsCode?: string,
-    faceted?: boolean
+    faceted?: boolean,
+    /**
+     * The origins (labels of the origins facet, e.g. "origin_source_nginx" or
+     * "origin_source_files|access.log") this column belongs to. A column with
+     * origins shows only while one of them is selected; without it, always.
+     */
+    origins?: string[],
 }
 
 export type MessageMetadata = {

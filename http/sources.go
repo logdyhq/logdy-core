@@ -16,6 +16,7 @@ type SourcesLogs interface {
 	Detect() []sources.Detection
 	Attach(source string) (*sources.AttachmentInfo, error)
 	AttachItems(source string, ids []string, follow bool) (*sources.AttachmentInfo, error)
+	AttachWithOptions(source string, ids []string, opts sources.AttachOptions) (*sources.AttachmentInfo, error)
 	Detach(source string) bool
 	Attachments() []sources.AttachmentInfo
 	// FieldStats is the field inventory of a source (or one of its items):
@@ -74,6 +75,9 @@ type sourcesAttachRequest struct {
 	// Reset makes this load start from scratch: everything attached is
 	// detached and the buffer is cleared before the pick is attached.
 	Reset bool `json:"reset,omitempty"`
+	// TailLines loads only the last N lines of each existing file (0 = the
+	// whole file): a big rotated log can be loaded from its recent end.
+	TailLines int64 `json:"tail_lines,omitempty" description:"Load the last N lines of each existing file (0 = the whole file)"`
 }
 
 // sourcesDetachRequest is the POST api/sources/detach body.
@@ -145,12 +149,15 @@ func handleSourcesAttach(src SourcesLogs, uiPass string) func(http.ResponseWrite
 			var info *sources.AttachmentInfo
 			var err error
 			follow := req.Follow == nil || *req.Follow
-			if ids := req.Items[name]; len(ids) > 0 {
+			opts := sources.AttachOptions{Follow: follow, TailLines: req.TailLines}
+			if req.TailLines > 0 || !follow {
+				// the tail or a snapshot is an explicit attach choice: the
+				// whole-source shortcut (Attach) would drop it
+				info, err = src.AttachWithOptions(name, req.Items[name], opts)
+			} else if ids := req.Items[name]; len(ids) > 0 {
 				info, err = src.AttachItems(name, ids, follow)
-			} else if follow {
-				info, err = src.Attach(name)
 			} else {
-				info, err = src.AttachItems(name, nil, follow)
+				info, err = src.Attach(name)
 			}
 			out := attachOutcome{Source: name, Attached: info}
 			if err != nil {

@@ -106,10 +106,11 @@ func handleWs(uiPass string, clients *ClientsStruct) func(w http.ResponseWriter,
 		EnableCompression: true,
 		ReadBufferSize:    1024,
 		WriteBufferSize:   1024,
-		// No CheckOrigin override: gorilla's default requires the browser's
-		// Origin to match the request host, which is what stops a page on
-		// another site from hijacking this websocket (the rows of every log
-		// are the prize). Non-browser clients send no Origin and are allowed.
+		// The browser's Origin must match the request host — what stops a
+		// page on another site from hijacking this websocket (the rows of
+		// every log are the prize). --cors-origin names origins that are
+		// admitted as well. Non-browser clients send no Origin and are allowed.
+		CheckOrigin: sameOriginRequest,
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 

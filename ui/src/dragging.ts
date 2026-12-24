@@ -21,7 +21,7 @@ export const startColumnDragging = (colId: string) => {
     // column jump narrower while the edge was being dragged right.
     const store = useMainStore()
     const col = store.layout.getColumn(colId)
-    if (col && !col.width) {
+    if (col && (!col.width || col.width === 'max')) {
         const th = document.querySelector(`th.column-name[data-col-id="${colId}"]`) as HTMLElement | null
         if (th) {
             const style = getComputedStyle(th)
@@ -56,8 +56,12 @@ export const endDragging = () => {
 
 export const handleColumnDragging = (colId: string, e: MouseEvent) => {
     let col = useMainStore().layout.getColumn(colId)
-    if (!col.width) {
-        col.width = 150
+    if (!col.width || col.width === 'max') {
+        // a "max" column is drawn at the width the table gave it: drag from
+        // there rather than jump to 150
+        const th = document.querySelector(`th.column-name[data-col-id="${colId}"]`) as HTMLElement | null
+        const drawn = th ? th.getBoundingClientRect().width : 0
+        col.width = drawn > 40 ? Math.round(drawn) : 150
     }
     col.width += e.movementX
     if (col.width <= 40) {

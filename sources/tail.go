@@ -24,6 +24,10 @@ type TailOptions struct {
 	// first byte instead of following them from EOF. Files discovered on later
 	// poll ticks are always read from offset 0: their content is new.
 	FullRead bool
+	// TailLines starts the existing files at the beginning of their last N
+	// lines instead of the first byte (0 = the whole file, with FullRead). A
+	// big rotated log can be loaded from the recent end only.
+	TailLines int64
 	// Poll is the stat/expansion interval. Zero means 300ms.
 	Poll time.Duration
 	// NoFollow reads what the files already hold and returns instead of
@@ -352,6 +356,56 @@ func (t *tailer) checkPath(st *tailFile) {
 	st.markStale()
 }
 
+// tailLinesOffset is the byte offset at which the file's last n lines start
+// (0 when the file holds no more than n lines). It walks backwards from the
+// end a chunk at a time counting newlines: the trailing newline of the last
+// line is the terminator of that line, not a separator before it, so it is not
+// counted. A file with no trailing newline ends mid-line and the last line is
+// still counted.
+func tailLinesOffset(f *os.File, size int64, n int64) int64 {
+	if n <= 0 || size <= 0 {
+		return 0
+	}
+
+	const chunk = 32 * 1024
+	buf := make([]byte, chunk)
+	pos := size
+
+	// skip the final newline: it ends the last line rather than starting one
+	var one [1]byte
+	if _, err := f.ReadAt(one[:], pos-1); err == nil && one[0] == '\n' {
+		pos--
+	}
+
+	remaining := n
+	for pos > 0 {
+		start := pos - chunk
+		if start < 0 {
+			start = 0
+		}
+		read, err := f.ReadAt(buf[:pos-start], start)
+		if read == 0 {
+			break
+		}
+		for i := read - 1; i >= 0; i-- {
+			if buf[i] != '\n' {
+				continue
+			}
+			remaining--
+			if remaining == 0 {
+				return start + int64(i) + 1
+			}
+		}
+		pos = start
+		if err != nil && err != io.EOF {
+			utils.Logger.WithFields(logrus.Fields{"error": err.Error()}).Warn("Tail: reading backwards failed")
+			break
+		}
+	}
+
+	return 0
+}
+
 // expand discovers files to follow. Every entry in t.paths is either a literal
 // path or a glob pattern, and both are re-evaluated on every poll tick so that
 // files created while the tailer runs are picked up. initial marks the very
@@ -403,18 +457,36 @@ func (t *tailer) track(path string, initial bool) {
 	}
 	st.pin()
 
-	if initial && !t.opts.FullRead {
-		// The file already existed when the tailer started: follow it from EOF,
-		// only new content is interesting. FullRead leaves the offset at 0.
-		off, err := f.Seek(0, io.SeekEnd)
-		if err != nil {
-			utils.Logger.WithFields(logrus.Fields{
-				"path":  clean,
-				"error": err.Error(),
-			}).Error("Tail: seeking to end of file failed")
-			off = info.Size()
+	if initial {
+		switch {
+		case t.opts.TailLines > 0:
+			// The last N lines only: the offset of the first of them (0 when
+			// the file holds no more than N), and the descriptor reads from
+			// there.
+			st.offset = tailLinesOffset(f, info.Size(), t.opts.TailLines)
+			if _, err := f.Seek(st.offset, io.SeekStart); err != nil {
+				utils.Logger.WithFields(logrus.Fields{
+					"path":  clean,
+					"error": err.Error(),
+				}).Error("Tail: seeking to the last lines failed")
+				st.offset = info.Size()
+				_, _ = f.Seek(st.offset, io.SeekStart)
+			}
+		case t.opts.FullRead:
+			// FullRead leaves the offset at 0: the whole file.
+		default:
+			// The file already existed when the tailer started: follow it from
+			// EOF, only new content is interesting.
+			off, err := f.Seek(0, io.SeekEnd)
+			if err != nil {
+				utils.Logger.WithFields(logrus.Fields{
+					"path":  clean,
+					"error": err.Error(),
+				}).Error("Tail: seeking to end of file failed")
+				off = info.Size()
+			}
+			st.offset = off
 		}
-		st.offset = off
 	}
 	// Files discovered on later poll ticks keep offset 0 and are read from the
 	// start: their content is new.

@@ -76,7 +76,9 @@ labels (the origin fields; `origin.source` shows in the Origins facet).
   - `sources` is required; `items` restricts the pick to items the source's
     **detection lists** (an arbitrary path is refused — a pick cannot read a
     file the source did not offer); `follow:false` loads a snapshot;
-    `reset:true` detaches everything and clears the buffer first.
+    `reset:true` detaches everything and clears the buffer first;
+    `tail_lines: N` loads only the last N lines of each existing file (0 is
+    the whole file) — a big rotated log can be loaded from its recent end.
   - Unknown sources, already-attached sources and bad items are reported per
     source/item in `results[]` — one failure does not fail the request.
 - `POST api/sources/detach {"source":"myapp"}` → `{detached, removed, attachments}`;

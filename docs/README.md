@@ -43,6 +43,13 @@ library.
   schema disagrees with the table; the MCP endpoint's credentials are the API's
   (`Authorization: Bearer` or `?password=`), and a tool call runs the same
   handler a request runs.
+- **Origins and CORS**: the same-origin rule guards the WebSocket and the
+  mutating endpoints; `--cors-origin a,b` (scheme://host[:port]) admits those
+  origins explicitly on the API (CORS headers, preflight) and the socket.
+  Empty by default. A record's origin label is the origins facet's value;
+  a column's `origins` scopes it to that selection.
+- **Tail loads**: `POST api/sources/attach` takes `tail_lines: N` — the last N
+  lines of each existing file instead of the whole file (0 = whole).
 - **The reaper**: 10 minutes without a data read clears the buffer; attached
   sources keep following and backfill holds it off; the metadata poll does not
   reset it.

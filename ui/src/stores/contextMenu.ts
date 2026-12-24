@@ -1,4 +1,5 @@
-import { defineStore } from "pinia";
+import { defineStore } from "pinia"
+import { globalEventBus } from "../event_bus";
 import { ref } from "vue";
 import { useMainStore } from "../store";
 
@@ -15,7 +16,8 @@ interface ActionCell {
     type: "cell", value?: string, columnId: string, error?: string
 }
 
-type ActionTypes = ActionColumnHeader | ActionCell
+type ActionRow = { type: "row", seq: number, correlationId?: string }
+type ActionTypes = ActionColumnHeader | ActionCell | ActionRow
 
 
 export const useContextMenuStore = defineStore("context_menu", () => {
@@ -27,6 +29,36 @@ export const useContextMenuStore = defineStore("context_menu", () => {
 
         let layout = useMainStore().layout
         switch (type.type) {
+            case "row": {
+                if (type.seq) {
+                    actions.value?.push({
+                        label: "Show context",
+                        fn: () => {
+                            useMainStore().showContext(type.seq)
+                            hide()
+                        }
+                    })
+                }
+                if (type.correlationId) {
+                    actions.value?.push({
+                        label: "Display correlated lines",
+                        fn: () => {
+                            useMainStore().filterCorrelatedId(type.correlationId!)
+                            hide()
+                        }
+                    })
+                    const on = !!layout.settings.paintCorrelationRow
+                    actions.value?.push({
+                        label: on ? "Stop painting the whole lines" : "Paint the whole lines by correlation",
+                        fn: () => {
+                            layout.settings.paintCorrelationRow = !on
+                            globalEventBus.emit('layout-changed')
+                            hide()
+                        }
+                    })
+                }
+                break
+            }
             case "cell":
                 const column = layout.getColumn(type.columnId)
                 if (column?.faceted && !type.error) {
@@ -96,7 +128,32 @@ export const useContextMenuStore = defineStore("context_menu", () => {
                     }
                 })
                 break
-            case "column_header":
+            case "column_header": {
+                const named = layout.columns.find(c => c.name === type.name)
+                const origins = ((useMainStore().facets as Record<string, any>)["origins"]?.items || [])
+                    .filter((i: any) => i.selected).map((i: any) => i.label as string)
+                if (named && origins.length > 0) {
+                    actions.value?.push({
+                        label: `Show this column only for ${origins.join(", ")}`,
+                        fn: () => {
+                            named.origins = origins
+                            globalEventBus.emit('reload-columns')
+                            globalEventBus.emit('layout-changed')
+                            hide()
+                        }
+                    })
+                }
+                if (named && named.origins && named.origins.length > 0) {
+                    actions.value?.push({
+                        label: "Show this column for all origins",
+                        fn: () => {
+                            delete named.origins
+                            globalEventBus.emit('reload-columns')
+                            globalEventBus.emit('layout-changed')
+                            hide()
+                        }
+                    })
+                }
                 actions.value?.push({
                     label: "Copy column name",
                     fn: () => {
@@ -113,6 +170,7 @@ export const useContextMenuStore = defineStore("context_menu", () => {
                     disabled: () => !useMainStore().isFacetActive(type.name)
                 })
                 break
+            }
         }
 
         display.value = true

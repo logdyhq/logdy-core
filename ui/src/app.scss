@@ -397,6 +397,21 @@
         }
       }
   
+      .context-banner {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 6px 12px;
+        font-size: 12px;
+        background: var(--hl-bg2);
+        border-bottom: 1px solid var(--line-soft);
+
+        .btn {
+          padding: 2px 8px;
+          font-size: 12px;
+        }
+      }
+
       .table {
         font-family: 'Roboto Mono', ui-monospace, Menlo, monospace;
         font-size: 11.5px;
@@ -1555,4 +1570,139 @@
   .timeline-legend-more {
     opacity: .7;
   }
+}
+
+// A phone (issue #82): the table's fixed column widths cut the lines off, so
+// the page shows the raw lines wrapped instead, the chart gives its room to
+// them, the filters open over the page and the drawer is a full-screen sheet.
+$mobile-breakpoint: 820px;
+
+.shell.mobile {
+  .top-bar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 6px 8px;
+
+    .left {
+      display: none;
+    }
+
+    .right {
+      flex: 1 1 100%;
+      order: 3;
+    }
+
+    .end {
+      flex: 1 1 100%;
+      order: 2;
+      overflow-x: auto;
+    }
+
+    .mobile-filters {
+      flex: 0 0 auto;
+    }
+  }
+
+  > .timeline {
+    display: none !important;
+  }
+
+  .layout {
+    position: relative;
+
+    .left-col {
+      display: none !important;
+    }
+
+    .mid-col {
+      display: none !important;
+    }
+
+    .right-col {
+      padding-left: 0;
+      overflow-x: auto;
+    }
+
+    &.filters-open .left-col {
+      display: block !important;
+      position: fixed;
+      top: 0;
+      bottom: 0;
+      left: 0;
+      width: 85vw !important;
+      max-width: 340px;
+      z-index: 200;
+      background: var(--panel);
+      padding-top: 40px;
+      box-shadow: 0 0 40px rgba(0, 0, 0, .5);
+    }
+
+    .drawer-col .drawer {
+      position: fixed !important;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      width: 100% !important;
+      z-index: 300;
+      overflow-y: auto;
+    }
+
+    table.table {
+      display: none !important;
+    }
+  }
+}
+
+// The raw reading of a record (the mobile list; hidden on a wide window).
+.raw-list {
+  display: none;
+
+  .raw-row {
+    display: flex;
+    gap: 8px;
+    align-items: flex-start;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+
+    .mark {
+      flex: 0 0 auto;
+      display: block;
+      width: 10px;
+      height: 18px;
+      cursor: pointer;
+
+      &::before {
+        content: "";
+        display: block;
+        margin: 6px auto 0;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--hl-bg2);
+        opacity: .35;
+      }
+
+      &.active::before {
+        opacity: 1;
+        background: var(--hl);
+      }
+    }
+
+    .raw-text {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: 'Roboto Mono', ui-monospace, Menlo, monospace;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: var(--text-secondary);
+    }
+  }
+}
+
+.shell.mobile .raw-list {
+  display: block;
+  padding: 4px 8px;
 }

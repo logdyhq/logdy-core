@@ -175,6 +175,12 @@ onBeforeUnmount(() => {
                     :disabled="!row.msg.correlation_id && !layout?.settings.correlationIdField">
                     Display correlated lines
                 </button>
+                <button @click="useMainStore().showContext(row.msg.seq || 0)"
+                    :disabled="!row.msg.seq"
+                    v-tooltip="'Show the records around this one, with the filters lifted'"
+                    style="margin-left: 5px">
+                    Show context
+                </button>
                 <button @click="useMainStore().resetCorrelationFilter()" v-if="useMainStore().correlationFilter"
                     style="margin-left: 5px">
                     Reset correlation filter

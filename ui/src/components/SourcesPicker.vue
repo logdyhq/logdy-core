@@ -1205,6 +1205,10 @@ const refresh = async () => {
         detections.value.some(d => d.source === source && attachableWhole(d)) && !isReading(source))
 }
 
+// The last N lines of each existing file (0 = the whole file). A big rotated
+// log can be loaded from its recent end instead of from the first byte.
+const tailLines = ref<number>(0)
+
 const attach = async (sources: string[], items?: Record<string, string[]>, reset = false, follow = followNew.value) => {
     if (sources.length === 0) {
         return
@@ -1215,7 +1219,7 @@ const attach = async (sources: string[], items?: Record<string, string[]>, reset
     notice.value = ""
     attachErrors.value = {}
 
-    const res = await client.sourcesAttach(store.getPassword(), sources, items, follow, reset)
+    const res = await client.sourcesAttach(store.getPassword(), sources, items, follow, reset, tailLines.value)
 
     attaching.value = false
 
@@ -1701,6 +1705,11 @@ onMounted(async () => {
                     v-if="!wizardOpen"
                     v-tooltip="'Check to keep following new lines — unchecked loads the files once and stops (a snapshot)'">
                     <input type="checkbox" v-model="followNew" /> keep following
+                </label>
+                <label class="follow-toggle tail-lines"
+                    v-if="!wizardOpen"
+                    v-tooltip="'Load only the last N lines of each existing file — leave empty (0) for the whole file. New lines still follow when keep following is checked.'">
+                    last <input type="number" min="0" v-model.number="tailLines" style="width: 70px" /> lines
                 </label>
                 <button v-if="!wizardOpen" class="ls-load" @click="attachSelected"
                     :disabled="selectionCount === 0 || attaching">

@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -198,4 +199,25 @@ func TestSocketServerHelperProcess(t *testing.T) {
 	ch := make(chan Message, 1)
 	StartSocketServers(ch, "127.0.0.1", []string{os.Getenv("LOGDY_HELPER_PORT")})
 	time.Sleep(2 * time.Second)
+}
+
+// A socket line is not limited to the 64 KB token a bufio.Scanner allows: a
+// long log line arrives whole and the next line still follows it.
+func TestHandleConnectionReadsALongLine(t *testing.T) {
+	ch := make(chan Message, 8)
+	long := strings.Repeat("y", 256*1024)
+
+	server, client := net.Pipe()
+	defer client.Close()
+
+	go handleConnection(server, ch, "8475")
+
+	_, err := client.Write([]byte(long + "\nafter\n"))
+	require.NoError(t, err)
+	require.NoError(t, client.Close())
+
+	first := <-ch
+	assert.Equal(t, long, first.Content, "the long line arrives whole")
+	second := <-ch
+	assert.Equal(t, "after", second.Content, "the connection keeps reading after it")
 }

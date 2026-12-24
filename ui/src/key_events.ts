@@ -1,3 +1,4 @@
+import { globalEventBus } from "./event_bus";
 import { useMainStore } from "./store";
 
 export const initKeyEventListeners = () => {
@@ -26,6 +27,13 @@ export const initKeyEventListeners = () => {
         store.openLogDrawer(store.drawer.row, 1)
         return
       }
+    }
+    // n / p: jump to the next / previous marked line, unfiltered context
+    if (!store.modalShow
+      && (event.code === 'KeyN' || event.code === 'KeyP')) {
+      event.preventDefault()
+      globalEventBus.emit('jump-marked', event.code === 'KeyN' ? 1 : -1)
+      return
     }
     if (!store.modalShow
       && event.code === 'Space') {

@@ -19,13 +19,14 @@ import (
 
 // fakeSources is a SourcesLogs test double.
 type fakeSources struct {
-	detections   []sources.Detection
-	attached     map[string]*sources.AttachmentInfo
-	attachErr    map[string]string
-	attachCalls  []string
-	followCalls  []bool
-	detachCalls  []string
-	loadProgress sources.LoadProgress
+	tailLineCalls []int64
+	detections    []sources.Detection
+	attached      map[string]*sources.AttachmentInfo
+	attachErr     map[string]string
+	attachCalls   []string
+	followCalls   []bool
+	detachCalls   []string
+	loadProgress  sources.LoadProgress
 }
 
 func newFakeSources() *fakeSources {
@@ -53,6 +54,18 @@ func (f *fakeSources) FieldStats(source, item string) sources.FieldStats {
 			{Path: "context.operationName", Count: 1, Kind: "text", Samples: []string{"updateOne"}, Distinct: 1},
 		},
 	}
+}
+
+func (f *fakeSources) AttachWithOptions(source string, ids []string, opts sources.AttachOptions) (*sources.AttachmentInfo, error) {
+	f.attachCalls = append(f.attachCalls, source+":"+strings.Join(ids, ","))
+	f.tailLineCalls = append(f.tailLineCalls, opts.TailLines)
+	f.followCalls = append(f.followCalls, opts.Follow)
+	if msg, ok := f.attachErr[source]; ok {
+		return nil, errorsNew(msg)
+	}
+	info := &sources.AttachmentInfo{Source: source, Items: ids}
+	f.attached[source] = info
+	return info, nil
 }
 
 func (f *fakeSources) AttachItems(source string, ids []string, follow bool) (*sources.AttachmentInfo, error) {
@@ -520,4 +533,25 @@ func TestSourcesDetachPurgesTheSourcesRows(t *testing.T) {
 	assert.True(t, out.Detached)
 	assert.Equal(t, 3, out.Removed)
 	assert.Equal(t, 3, f.clients.Window().Count, "the source's lines left the buffer")
+}
+
+// tail_lines rides the attach body to the source manager: the load starts at
+// the last N lines of each existing file (issue #93).
+func TestSourcesAttachTailLines(t *testing.T) {
+	fake := newFakeSources()
+
+	rec := httptest.NewRecorder()
+	body := strings.NewReader(`{"sources":["nginx"],"tail_lines":3}`)
+	handleSourcesAttach(fake, "")(rec, httptest.NewRequest(http.MethodPost, "/api/sources/attach", body))
+	require.Equal(t, http.StatusOK, rec.Code)
+
+	require.Len(t, fake.tailLineCalls, 1)
+	assert.Equal(t, int64(3), fake.tailLineCalls[0])
+
+	// a plain attach keeps meaning "the whole file"
+	fake = newFakeSources()
+	rec = httptest.NewRecorder()
+	handleSourcesAttach(fake, "")(rec, httptest.NewRequest(http.MethodPost, "/api/sources/attach", strings.NewReader(`{"sources":["nginx"]}`)))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Empty(t, fake.tailLineCalls, "no tail_lines: the whole-source attach path")
 }

@@ -49,6 +49,12 @@ export function defineEventBus<T extends EventDefinition>(_: T = {} as T) {
 // Usage example: create a typed event bus
 export type GlobalEvents = {
     'searchbar-update': [value: string]
+    /** Jump to the next (1) or previous (-1) marked row (issue #88). */
+    'jump-marked': [direction: number]
+    /** A layout setting changed in a component: save it to the process. */
+    'layout-changed': []
+    /** A column's origin scope changed: recompute the visible columns. */
+    'reload-columns': []
 }
 
 // Create a global instance

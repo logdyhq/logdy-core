@@ -7,9 +7,10 @@ UI and external row consumers; there is no other streaming endpoint.
 
 - `?password=<ui password>` is required when the process runs with `--ui-pass`.
   A missing or wrong password is refused with `403` **before** the upgrade.
-- The origin check is gorilla's same-origin default: a browser page on another
-  origin gets `403` on the upgrade. Non-browser clients (no `Origin` header)
-  connect normally.
+- The origin check is the same-origin rule: a browser page on another origin
+  gets `403` on the upgrade. Non-browser clients (no `Origin` header) connect
+  normally, and `--cors-origin` adds origins that are admitted explicitly
+  (the API answers those with CORS headers too).
 - The connection has a 1 MiB read limit. The server does not require the client
   to send anything; control frames (ping/pong/close) are handled.
 - The API key (`--api-key`) is **not** accepted on this endpoint — only the UI

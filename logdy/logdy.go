@@ -17,6 +17,10 @@ type Config struct {
 	// The passphrase to access the UI
 	UiPass string
 
+	// Origins, besides the page's own, whose browser pages may call the API
+	// and the WebSocket (--cors-origin). Empty keeps same-origin only.
+	CorsOrigins []string
+
 	// A path to the config to be loaded in the UI
 	ConfigFilePath string
 
@@ -104,6 +108,7 @@ func translateToConfig(c *Config) http.Config {
 		LogLevel:          c.LogLevel,
 		LogInterceptor:    c.LogInterceptor,
 		ApiKey:            c.ApiKey,
+		AllowedOrigins:    c.CorsOrigins,
 	}
 }
 

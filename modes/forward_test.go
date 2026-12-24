@@ -2,6 +2,7 @@ package modes
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -344,4 +345,20 @@ func TestConsumeStdinStopsOnReadErrors(t *testing.T) {
 	ch := make(chan Message, 1)
 
 	assert.NotPanics(t, func() { ConsumeStdin(ch) })
+}
+
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) { return 0, errors.New("read failed") }
+
+// A read that fails is reported rather than silently ending the stream.
+func TestReadLinesReturnsAReadError(t *testing.T) {
+	err := ReadLines(failingReader{}, func(string) {})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "read failed")
+
+	// an empty stream is fine: the last line need not end in a newline
+	var lines []string
+	require.NoError(t, ReadLines(strings.NewReader("a"), func(line string) { lines = append(lines, line) }))
+	assert.Equal(t, []string{"a"}, lines)
 }

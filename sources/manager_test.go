@@ -960,3 +960,36 @@ func covBRun(d *Descriptor, parser LineParser) *run {
 	}
 	return r
 }
+
+// A tail-lines attach loads the last N lines of the existing files and keeps
+// following from there (issue #93).
+func TestManagerAttachTailLines(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "app.log")
+	require.NoError(t, os.WriteFile(logFile, []byte("l1\nl2\nl3\nl4\nl5\n"), 0644))
+
+	d, err := ParseDescriptor([]byte(`
+source: tailed
+detect: [{dir: ` + dir + `}]
+resolve:
+  - files: "` + filepath.Join(dir, "*.log") + `"
+read: {type: tail, full_read: true}
+parse: {type: plain}
+`))
+	require.NoError(t, err)
+
+	ch := make(chan models.Message, 8)
+	mgr := NewManager(ch, covBRegistry(d))
+	defer mgr.Close()
+
+	if _, err := mgr.AttachWithOptions("tailed", nil, AttachOptions{Follow: false, TailLines: -1}); err == nil {
+		t.Fatal("a negative tail_lines must be refused")
+	}
+
+	_, err = mgr.AttachWithOptions("tailed", nil, AttachOptions{Follow: false, TailLines: 2})
+	require.NoError(t, err)
+
+	msgs := collectMessages(t, ch, 2)
+	assert.Equal(t, "l4", msgs[0].Content)
+	assert.Equal(t, "l5", msgs[1].Content)
+}
