@@ -4,6 +4,13 @@ The `/api/v1/*` endpoints are the bounded read side of the buffer: what the
 browser UI, an agent or a script use to answer a question without copying the
 whole window.
 
+The machine-readable contract is the server's own OpenAPI document:
+`GET /api/openapi.json` (`?format=yaml`) describes every operation — this read
+API, the buffer, the sources, the docker picker, the layout, the export, the
+ingest and `GET /api/v1/ui-link` — with the same parameters, limits and auth
+described here. The same operations are MCP tools (`logdy mcp` over stdio,
+`POST /mcp` over HTTP). See [agents](agents.md).
+
 ## Authentication
 
 | Configuration | Request | Result |
