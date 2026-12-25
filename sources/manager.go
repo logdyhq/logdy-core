@@ -69,7 +69,10 @@ type Manager struct {
 type run struct {
 	desc   *Descriptor
 	cancel context.CancelFunc
-	paths  []string
+	// pathsMu guards paths: the push listener fills it in after start, while
+	// info() reads it from API calls.
+	pathsMu sync.RWMutex
+	paths   []string
 	// units restricts a journal read to the picked systemd units ("" = all)
 	units []string
 	// items are the loaded item ids; empty means the whole source
@@ -578,11 +581,14 @@ func (m *Manager) Close() {
 }
 
 func (r *run) info() AttachmentInfo {
+	r.pathsMu.RLock()
+	paths := r.paths
+	r.pathsMu.RUnlock()
 	return AttachmentInfo{
 		Source:      r.desc.Source,
 		Description: r.desc.Description,
 		ReadType:    string(r.desc.Read.Type),
-		Paths:       r.paths,
+		Paths:       paths,
 		Items:       r.items,
 		StartedAt:   r.started,
 		Lines:       r.lines.Load(),
@@ -789,7 +795,9 @@ func (r *run) pushLoop(ctx context.Context, m *Manager) {
 		m.Detach(r.desc.Source)
 		return
 	}
+	r.pathsMu.Lock()
 	r.paths = []string{r.desc.Read.Push + " " + bound}
+	r.pathsMu.Unlock()
 	<-ctx.Done()
 }
 
