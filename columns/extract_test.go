@@ -73,6 +73,28 @@ func TestExtractTimestampLayouts(t *testing.T) {
 	spec, err = compileExtract("when", "timestamp", "")
 	require.NoError(t, err)
 	assert.NotEmpty(t, spec.cell(msg).Error)
+
+	// "auto" means auto-detection, the same as leaving dateFormat out — the
+	// docs called it the default, and configs written from them use it
+	msg = msgWithJSON(t, `{"when": "2026-12-11T20:42:05.311Z"}`)
+	for _, auto := range []string{"auto", "AUTO", " auto "} {
+		spec, err = compileExtract("when", "timestamp", auto)
+		require.NoError(t, err)
+		assert.Equal(t, "2026-12-11 20:42:05", spec.cell(msg).Text, auto)
+	}
+
+	// a numeric offset without a colon is not RFC 3339, so no auto layout
+	// matches it: the shape has to be pinned with a layout. The rendered cell
+	// is seconds, in the value's own offset.
+	msg = msgWithJSON(t, `{"when": "2026-10-22T00:12:48.939+0200"}`)
+	spec, err = compileExtract("when", "timestamp", "")
+	require.NoError(t, err)
+	assert.NotEmpty(t, spec.cell(msg).Error)
+	spec, err = compileExtract("when", "timestamp", "2006-01-02T15:04:05.999-0700")
+	require.NoError(t, err)
+	cell := spec.cell(msg)
+	require.Empty(t, cell.Error)
+	assert.Equal(t, "2026-10-22 00:12:48", cell.Text)
 }
 
 func TestCompileExtractRejectsNonsense(t *testing.T) {

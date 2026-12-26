@@ -154,7 +154,7 @@ func TestRenderEvalFastValues(t *testing.T) {
 		{"bool from array", "bool", jsonparser.Array, `[1]`, "", "", false},
 
 		{"timestamp from string", "timestamp", jsonparser.String, "2026-12-11T20:42:05.311Z", "2026-12-11 20:42:05", "", true},
-		{"timestamp rejects text", "timestamp", jsonparser.String, "nonsense", "", `unrecognised date "nonsense"`, true},
+		{"timestamp rejects text", "timestamp", jsonparser.String, "nonsense", "", `unrecognised date "nonsense" (set the column's dateFormat to a Go layout, such as 2006-01-02T15:04:05.999-0700)`, true},
 		{"timestamp from invalid escape", "timestamp", jsonparser.String, `bad\q`, "", "", false},
 		{"timestamp from seconds", "timestamp", jsonparser.Number, "1765725870", unixText, "", true},
 		{"timestamp from bad number", "timestamp", jsonparser.Number, "1e999", "", "", false},

@@ -133,10 +133,20 @@ func TestLogdyE2E_Socket(t *testing.T) {
 		}
 	}
 
-	// Verify we received messages from all ports
-	assert.Equal(t, 3, len(msgReceived), "Expected 3 messages, got %d", len(msgReceived))
-	for i, port := range ports {
+	// Verify we received a message from every port. The sends are concurrent,
+	// so the receive order follows whichever socket the process read first —
+	// it is not the order of the ports slice (this assertion used to compare
+	// msgReceived[i] with ports[i] and flaked whenever two arrivals swapped).
+	assert.Equal(t, len(ports), len(msgReceived), "Expected %d messages, got %d", len(ports), len(msgReceived))
+	for _, port := range ports {
 		expectedMsg := fmt.Sprintf("test message on port %s", port)
-		assert.Contains(t, msgReceived[i], expectedMsg)
+		found := false
+		for _, msg := range msgReceived {
+			if strings.Contains(msg, expectedMsg) {
+				found = true
+				break
+			}
+		}
+		assert.True(t, found, "no message for %s in %v", port, msgReceived)
 	}
 }

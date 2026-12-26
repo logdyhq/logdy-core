@@ -38,6 +38,15 @@ func compileExtract(from, kind, dateFormat string) (*extractSpec, error) {
 		return nil, fmt.Errorf("unknown type %q (want string, number, bool or timestamp)", kind)
 	}
 
+	// "auto" is what the docs used to call the default: the same as leaving
+	// dateFormat out, which is the only thing auto-detection keys on. A
+	// layout of the literal word "auto" would fail on every value, so configs
+	// written from those docs keep working instead.
+	dateFormat = strings.TrimSpace(dateFormat)
+	if strings.EqualFold(dateFormat, "auto") {
+		dateFormat = ""
+	}
+
 	return &extractSpec{
 		segments:   strings.Split(from, "."),
 		kind:       kind,
@@ -201,14 +210,15 @@ func (e *extractSpec) parseTime(value any) (time.Time, error) {
 				return parsed, nil
 			}
 		}
-		return time.Time{}, fmt.Errorf("unrecognised date %q", text)
+		return time.Time{}, fmt.Errorf("unrecognised date %q (set the column's dateFormat to a Go layout, such as 2006-01-02T15:04:05.999-0700)", text)
 	default:
 		return time.Time{}, fmt.Errorf("not a date: %v", value)
 	}
 }
 
-// autoTimeLayouts are the shapes "date_format: auto" recognises, newest
-// first. RFC3339 covers most JSON logging; the rest are common legacy forms.
+// autoTimeLayouts are the shapes the default (no dateFormat, or "auto")
+// recognises, newest first. RFC3339 covers most JSON logging; the rest are
+// common legacy forms.
 var autoTimeLayouts = []string{
 	time.RFC3339Nano,
 	time.RFC3339,

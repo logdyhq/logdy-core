@@ -20,7 +20,7 @@ changes. A layout that does not compile is reported as `columns_error` on
   "columns": [
     {"id": "level", "name": "Level", "from": "level", "type": "string", "faceted": true},
     {"id": "ms", "name": "Duration", "from": "context.ms", "type": "number"},
-    {"id": "when", "name": "When", "from": "when", "type": "timestamp", "dateFormat": "auto"},
+    {"id": "when", "name": "When", "from": "when", "type": "timestamp"},
     {"id": "ok", "name": "OK", "from": "flags.ok", "type": "bool"},
     {"id": "raw", "name": "Raw", "handlerTsCode": "(line) => ({text: line.raw})"}
   ]
@@ -39,8 +39,18 @@ not the query envelope). `type` is one of:
 | `bool` | JSON boolean | `true`/`false` |
 | `timestamp` | seconds, millis, a date string, or the record's stamped ts | `YYYY-MM-DD HH:MM:SS` (or `dateFormat`) |
 
-- `dateFormat`: `auto` (the default) recognises RFC 3339, syslog and the common
-  legacy forms; otherwise a Go time layout (`"2006-01-02 15:04:05"`) pins it.
+- `dateFormat`: a Go time layout pins the shape — the reference time written
+  the way the values are (`"2006-01-02T15:04:05.999-0700"` for
+  `2026-10-22T00:12:48.939+0200`; `-07:00` where the offset has its colon,
+  `.999` for a fraction). Leave it out — or write `"auto"`, which is the same
+  thing — to detect these shapes: RFC 3339 (`…Z`, `…+02:00` — the offset
+  needs its colon), `2006-01-02 15:04:05` with or without fraction and offset,
+  `2006-01-02T15:04:05` (those without an offset), `2006-01-02 15:04`,
+  `2006-01-02`, the CLF web-server shape (`02/Jan/2006:15:04:05 -0700`) and
+  the syslog timestamp (`Jan  2 15:04:05`). A value none of them matches is an
+  `error` cell until the shape is pinned; the rendered text is
+  `YYYY-MM-DD HH:MM:SS` in the value's own offset (fraction and offset are
+  dropped from the display).
 - A wrong-typed value becomes an `error` cell (the page still loads); a missing
   path is an empty cell.
 - `faceted: true` indexes the column's value at ingest. The facet's name is the

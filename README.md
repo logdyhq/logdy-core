@@ -589,8 +589,10 @@ JavaScript:
 
 - `from` is a dotted path into the record's JSON payload (not the query
   envelope). `type` is `string` (the default), `number`, `bool` or `timestamp`.
-  A timestamp renders as `YYYY-MM-DD HH:MM:SS`; `dateFormat` pins a Go layout
-  (the default `auto` recognises RFC 3339 and the common legacy forms). A value
+  A timestamp renders as `YYYY-MM-DD HH:MM:SS` in the value's own offset;
+  `dateFormat` pins a Go time layout, and without one (or with `"auto"`) the
+  common shapes — RFC 3339 with its colon offset, `2006-01-02 15:04:05` with
+  or without fraction, CLF and syslog — are detected. A value
   that does not parse becomes an `error` cell and never fails the page; a
   missing path is an empty cell.
 - `faceted: true` indexes the column at ingest. `GET /api/v1/facets` counts it
