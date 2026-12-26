@@ -45,9 +45,12 @@ func TestProcessIncomingMessagesWithRotation_BasicRotation(t *testing.T) {
 	in <- msg3
 	time.Sleep(50 * time.Millisecond) // Allow time for writing
 
-	// Verify messages are passed through
+	// Verify messages are passed through. The collector waits for the count,
+	// not for a fixed slice of wall time: the writer goroutine flushes as it
+	// goes, and a loaded runner can take longer than the 100 ms this used to
+	// allow before the last message lands (CI failed on exactly that).
 	receivedCount := 0
-	timeout := time.After(100 * time.Millisecond)
+	timeout := time.After(5 * time.Second)
 
 Loop:
 	for {
