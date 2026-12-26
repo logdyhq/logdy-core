@@ -473,7 +473,7 @@ func TestFixtureParsePm2Filenames(t *testing.T) {
 func TestFixtureParseRsyslogAuth(t *testing.T) {
 	d := shippedDescriptor(t, "rsyslog")
 	lines := fixtureLines(t, "rsyslog/auth.log")
-	require.Len(t, lines, 3)
+	require.Len(t, lines, 4)
 
 	// <38> = auth(4).info(6)
 	pl := parseFixtureLine(t, d, lines[0])
@@ -501,7 +501,7 @@ func TestFixtureParseRsyslogAuth(t *testing.T) {
 	assert.Equal(t, "notice", pl2.Fields["severity_text"])
 	assert.Equal(t, "notice", NewLabeler(d.Map).Labels(pl2.Fields).Level)
 
-	// rsyslog's default TraditionalFileFormat carries no <PRI> prefix — the
+	// rsyslog's TraditionalFileFormat carries no <PRI> prefix — the
 	// typical on-disk /var/log/auth.log line parses just like the rest.
 	pl3 := parseFixtureLine(t, d, lines[2])
 	require.NotNil(t, pl3.Fields, "PRI-less syslog lines parse")
@@ -512,6 +512,13 @@ func TestFixtureParseRsyslogAuth(t *testing.T) {
 	require.True(t, pl3.TsOK)
 	assert.NotContains(t, pl3.Fields, "priority", "no PRI means no priority fields")
 	assert.Equal(t, "", NewLabeler(d.Map).Labels(pl3.Fields).Level, "no severity without PRI")
+
+	// rsyslog's default FileFormat (since Debian 12) has an ISO timestamp.
+	pl4 := parseFixtureLine(t, d, lines[3])
+	require.NotNil(t, pl4.Fields, "lines with an ISO timestamp parse")
+	assert.Equal(t, "systemd-logind", NewLabeler(d.Map).Labels(pl4.Fields).Service)
+	assert.Equal(t, "New session 43 of user deploy.", pl4.Content)
+	require.True(t, pl4.TsOK)
 }
 
 func TestFixtureParseFail2ban(t *testing.T) {

@@ -517,6 +517,10 @@ var (
 	// syslog3164Re matches the RFC3164 line after <PRI>:
 	// Mmm [ ]dd hh:mm:ss HOST TAG[PID]: MSG
 	syslog3164Re = regexp.MustCompile(`^([A-Z][a-z]{2}) +(\d{1,2}) (\d{2}:\d{2}:\d{2}) (\S+) ([^\s:\[]+)(?:\[([^\]]*)\])?: ?(.*)$`)
+	// syslogISORe matches the same line with an ISO 8601 timestamp, as rsyslog
+	// writes it by default since Debian 12:
+	// 2006-01-02T15:04:05.999999+07:00 HOST TAG[PID]: MSG
+	syslogISORe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}T\S+) (\S+) ([^\s:\[]+)(?:\[([^\]]*)\])?: ?(.*)$`)
 )
 
 // syslogMonths maps RFC3164 English month abbreviations to time.Month.
@@ -527,7 +531,8 @@ var syslogMonths = map[string]time.Month{
 	"Oct": time.October, "Nov": time.November, "Dec": time.December,
 }
 
-// parseSyslogLine parses RFC3164 and RFC5424 syslog lines. The message part
+// parseSyslogLine parses RFC3164 and RFC5424 syslog lines, and the RFC3164
+// layout with an ISO 8601 timestamp that rsyslog writes. The message part
 // becomes Content (the prefix is stripped), the header becomes fields, and the
 // event time comes from the header timestamp.
 func parseSyslogLine(line string) ParsedLine {
@@ -536,8 +541,8 @@ func parseSyslogLine(line string) ParsedLine {
 
 	// The <PRI> prefix is optional: wire-format syslog carries it, but the
 	// lines rsyslog writes to /var/log/syslog and /var/log/auth.log (the
-	// default TraditionalFileFormat) do not — those are the lines this parser
-	// meets most often on disk.
+	// default FileFormat and the older TraditionalFileFormat) do not — those
+	// are the lines this parser meets most often on disk.
 	if pm := syslogPriRe.FindStringSubmatch(line); pm != nil {
 		pri, err := strconv.Atoi(pm[1])
 		if err != nil {
@@ -562,6 +567,17 @@ func parseSyslogLine(line string) ParsedLine {
 			out.Ts, out.TsOK = ts, true
 		}
 		return out
+	}
+	if m := syslogISORe.FindStringSubmatch(rest); m != nil {
+		ts, err := time.Parse(time.RFC3339Nano, m[1])
+		if err != nil {
+			return unparseable()
+		}
+		fields["hostname"] = m[2]
+		fields["tag"] = m[3]
+		fields["pid"] = m[4]
+		fields["message"] = m[5]
+		return ParsedLine{Content: m[5], Fields: fields, Ts: ts, TsOK: true}
 	}
 	if m := syslog3164Re.FindStringSubmatch(rest); m != nil {
 		// RFC3164: Mmm dd hh:mm:ss HOST TAG[PID]: MSG

@@ -495,6 +495,48 @@ func TestParseSyslog_RFC5424_NilTimestamp(t *testing.T) {
 	require.False(t, out.TsOK) // NILVALUE timestamp is not a time
 }
 
+func TestParseSyslog_ISOTimestamp(t *testing.T) {
+	p := mustParser(t, ParseSpec{Type: ParseSyslog})
+	cases := []struct {
+		name, line, tag, pid, message string
+		want                          time.Time
+	}{
+		{
+			"with a pid",
+			`2026-12-11T10:02:00.123456+01:00 web01 sshd[2189]: Accepted password for root`,
+			"sshd", "2189", "Accepted password for root",
+			time.Date(2026, time.December, 11, 9, 2, 0, 123456000, time.UTC),
+		},
+		{
+			"without a pid",
+			`2026-12-11T10:02:00Z web01 kernel: [    0.000000] Linux version 6.8.0`,
+			"kernel", "", "[    0.000000] Linux version 6.8.0",
+			time.Date(2026, time.December, 11, 10, 2, 0, 0, time.UTC),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			out := p(tc.line)
+			require.Equal(t, tc.message, out.Content)
+			require.Equal(t, "web01", out.Fields["hostname"])
+			require.Equal(t, tc.tag, out.Fields["tag"])
+			require.Equal(t, tc.pid, out.Fields["pid"])
+			require.Equal(t, tc.message, out.Fields["message"])
+			require.NotContains(t, out.Fields, "priority")
+			require.True(t, out.TsOK)
+			require.True(t, tc.want.Equal(out.Ts), "want %v, got %v", tc.want, out.Ts)
+		})
+	}
+
+	// forwarded lines carry the same layout after <PRI>
+	out := p(`<38>2026-12-11T10:02:00.123456+01:00 web01 sshd[2189]: Accepted password for root`)
+	require.Equal(t, "info", out.Fields["severity_text"])
+	require.Equal(t, "sshd", out.Fields["tag"])
+
+	// a timestamp that is not a time of day is rejected
+	require.Nil(t, p(`2026-12-11T99:99:99Z web01 sshd[2189]: hello`).Fields)
+}
+
 func TestParseSyslog_UnparseableFallsBack(t *testing.T) {
 	p := mustParser(t, ParseSpec{Type: ParseSyslog})
 	for _, line := range []string{
