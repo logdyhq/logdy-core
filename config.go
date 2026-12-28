@@ -225,6 +225,14 @@ func parseConfig(cmd *cobra.Command) {
 	config.AppendToFile = getStringCfgVal("append-to-file", prefix+"APPEND_TO_FILE", cmd)
 	config.AppendToFileRotateMaxSize = getStringCfgVal("rotate-file-size", prefix+"ROTATE_FILE_SIZE", cmd)
 	config.ApiKey = getStringCfgVal("api-key", prefix+"API_KEY", cmd)
+	if rawAI := getStringCfgVal("ai-instances", prefix+"AI_INSTANCES", cmd); rawAI != "" {
+		instances, err := http.ParseAIInstances(rawAI)
+		if err != nil {
+			utils.Logger.WithFields(logrus.Fields{"error": err.Error()}).Warn("Invalid ai-instances, the copilot is disabled")
+		} else {
+			config.AIInstances = instances
+		}
+	}
 	if origins := getStringCfgVal("cors-origin", prefix+"CORS_ORIGIN", cmd); origins != "" {
 		for _, origin := range strings.Split(origins, ",") {
 			if origin = strings.TrimSpace(origin); origin != "" {

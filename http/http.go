@@ -114,6 +114,12 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		register(config.HttpPathPrefix+"ws", corsMiddleware(handleWs(config.UiPass, clients)))
 		register(config.HttpPathPrefix+apiPathOpenAPI, corsMiddleware(handleOpenAPI(config)))
 		register(config.HttpPathPrefix+"mcp", corsMiddleware(handleMCP(config, clients)))
+		// The copilot's own endpoints: the UI-only half of it (the model
+		// endpoint, the chat stream). They are not operations of the read API
+		// — the agent API is the operations table — so they stay out of the
+		// schema, like the MCP transport.
+		register(config.HttpPathPrefix+"api/ai/config", corsMiddleware(handleAIConfig(config)))
+		register(config.HttpPathPrefix+"api/ai/chat", corsMiddleware(handleAIChat(config, clients)))
 	}
 
 	v := reflect.ValueOf(serveMux)
@@ -269,6 +275,11 @@ type Config struct {
 	// ContentDir is where record bodies live on disk (the content store).
 	// Empty means ./logdy-content.
 	ContentDir string
+
+	// AIInstances are the OpenAI-compatible copilot endpoints,
+	// --ai-instances / LOGDY_AI_INSTANCES. Empty disables the copilot; the
+	// picker only ever sees the names and models, never the keys.
+	AIInstances []AIInstance
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor

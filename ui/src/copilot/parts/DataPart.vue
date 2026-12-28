@@ -1,0 +1,33 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { useAuiState } from "@assistant-ui/vue";
+import WidgetPart from "./WidgetPart.vue";
+import ViewChip from "./ViewChip.vue";
+import ConfirmCard from "./ConfirmCard.vue";
+import ErrorPart from "./ErrorPart.vue";
+
+// The copilot's structured parts: a widget (a live view of a query), a view
+// change, a confirmation card, an error. Data parts only ever come from the
+// closed catalog the runtime routes by name.
+const part = useAuiState((s) => (s.part.type === "data" ? s.part : null));
+const name = computed(() => part.value?.name ?? "");
+const data = computed<any>(() => part.value?.data ?? {});
+</script>
+
+<template>
+    <WidgetPart
+        v-if="name === 'widget'"
+        :call-id="data.callId"
+        :kind="data.kind"
+        :props="data.props ?? {}"
+    />
+    <ViewChip
+        v-else-if="name === 'view'"
+        :call-id="data.callId"
+        :props="data.props ?? {}"
+        :undone="!!data.undone"
+    />
+    <ConfirmCard v-else-if="name === 'confirm'" :data="data" />
+    <ErrorPart v-else-if="name === 'error'" :message="data.message ?? 'The copilot failed.'" />
+    <pre v-else class="cp-json">{{ JSON.stringify(data) }}</pre>
+</template>

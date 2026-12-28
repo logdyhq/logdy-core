@@ -18,6 +18,15 @@ const monacoEditorPlugin = isObjectWithDefaultFunction(monacoEditorPluginModule)
 export default defineConfig({
   plugins: [vue(), monacoEditorPlugin({ languageWorkers: ['typescript'] })],
   base: "",
+  // assistant-ui's shared runtime imports React hook names; the Vue path
+  // resolves them through tap's standalone shim, so React is never installed.
+  resolve: {
+    alias: [
+      { find: /^react\/compiler-runtime$/, replacement: "@assistant-ui/tap/standalone-shim/compiler-runtime" },
+      { find: /^react\/jsx-runtime$/, replacement: "@assistant-ui/tap/standalone-shim/jsx-runtime" },
+      { find: /^react$/, replacement: "@assistant-ui/tap/standalone-shim" },
+    ],
+  },
   // The UI is embedded into the Go binary from http/assets, so the build writes
   // there directly. This replaces the old "build here, rsync into logdy-core"
   // step that could leave the committed assets and the source out of sync.

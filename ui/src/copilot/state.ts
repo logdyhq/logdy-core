@@ -1,0 +1,462 @@
+import { reactive } from "vue";
+import { useMainStore } from "../store";
+import { fetchCopilotConfig, streamCopilotTurn } from "./api";
+import {
+    toWireMessages,
+    type CopilotEvent,
+    type CopilotInstance,
+    type CopilotMessage,
+    type CopilotPart,
+    type CopilotSession,
+    type CopilotToolStatus,
+    type CopilotViewSnapshot,
+    type CopilotWireRequest,
+} from "./types";
+
+/**
+ * The copilot's client state: sessions (the transcript is the state — the
+ * server keeps none), the pickers (instance, access) and the one running turn.
+ * Everything lives in this browser and survives a reload; the model
+ * conversation is replayed from the transcript on every request.
+ */
+
+const STORAGE_SESSIONS = "logdy.copilot.sessions";
+const STORAGE_PREFS = "logdy.copilot.prefs";
+const MAX_SESSIONS = 30;
+const MAX_MESSAGES = 400;
+
+export const copilotState = reactive({
+    /** true once the persisted sessions and preferences were read */
+    loaded: false,
+    /** the rail is visible */
+    open: false,
+    /** the rail is expanded to the whole window */
+    full: false,
+    sessions: [] as CopilotSession[],
+    currentId: "",
+    instances: [] as CopilotInstance[],
+    instance: "",
+    permission: "full" as "full" | "read",
+    running: false,
+    /** what the picker/configuration says (no instance, bad config, …) */
+    notice: "",
+    /** a request was refused because the server has no instance configured */
+    configError: "",
+    /** the view an undo snapshot belongs to, by callId */
+    undoCallId: "",
+});
+
+let idCounter = 0;
+const newId = (prefix: string): string =>
+    `${prefix}-${Date.now().toString(36)}-${(idCounter++).toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+const createSession = (): CopilotSession => ({
+    id: newId("s"),
+    title: "",
+    messages: [],
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+});
+
+export const currentSession = (): CopilotSession => {
+    let session = copilotState.sessions.find((item) => item.id === copilotState.currentId);
+    if (!session) {
+        session = createSession();
+        copilotState.sessions.unshift(session);
+        copilotState.currentId = session.id;
+    }
+    return session;
+};
+
+/** The adapter reads the current transcript without creating a session. */
+export const currentMessages = (): CopilotMessage[] =>
+    copilotState.sessions.find((item) => item.id === copilotState.currentId)?.messages ?? [];
+
+/** The list of sessions as the thread list adapter wants it. */
+export const sessionList = () =>
+    copilotState.sessions.map((session) => ({
+        id: session.id,
+        status: "regular" as const,
+        title: session.title || "New chat",
+    }));
+
+/* --- change notification -------------------------------------------------- */
+
+type Listener = () => void;
+let listeners: Listener[] = [];
+let notifyQueued = false;
+
+export const onCopilotChange = (listener: Listener): (() => void) => {
+    listeners.push(listener);
+    return () => {
+        listeners = listeners.filter((item) => item !== listener);
+    };
+};
+
+/** Coalesces the stream's events into one runtime sync per microtask. */
+const notify = () => {
+    if (notifyQueued) return;
+    notifyQueued = true;
+    queueMicrotask(() => {
+        notifyQueued = false;
+        for (const listener of listeners) listener();
+    });
+};
+
+/* --- persistence ----------------------------------------------------------- */
+
+const persist = () => {
+    try {
+        localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(copilotState.sessions.slice(0, MAX_SESSIONS)));
+        localStorage.setItem(
+            STORAGE_PREFS,
+            JSON.stringify({
+                open: copilotState.open,
+                full: copilotState.full,
+                instance: copilotState.instance,
+                permission: copilotState.permission,
+            })
+        );
+    } catch {
+        // storage may be unavailable (private mode, quota): the session is still in memory
+    }
+};
+
+const looksLikeSession = (value: any): value is CopilotSession =>
+    value && typeof value === "object" && typeof value.id === "string" && Array.isArray(value.messages);
+
+/** Reads the persisted sessions and preferences; then asks the server for its instances. */
+export const initCopilot = () => {
+    if (copilotState.loaded) return;
+    copilotState.loaded = true;
+
+    try {
+        const prefs = JSON.parse(localStorage.getItem(STORAGE_PREFS) || "null");
+        if (prefs && typeof prefs === "object") {
+            copilotState.open = Boolean(prefs.open);
+            copilotState.full = Boolean(prefs.full);
+            if (typeof prefs.instance === "string") copilotState.instance = prefs.instance;
+            copilotState.permission = prefs.permission === "read" ? "read" : "full";
+        }
+        const sessions = JSON.parse(localStorage.getItem(STORAGE_SESSIONS) || "null");
+        if (Array.isArray(sessions)) {
+            copilotState.sessions = sessions.filter(looksLikeSession).slice(0, MAX_SESSIONS);
+            for (const session of copilotState.sessions) {
+                session.messages = (session.messages || []).slice(-MAX_MESSAGES);
+            }
+        }
+    } catch {
+        // corrupt storage: start clean
+    }
+
+    if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
+    if (!copilotState.sessions.some((session) => session.id === copilotState.currentId)) {
+        copilotState.currentId = copilotState.sessions[0].id;
+    }
+    notify();
+    void refreshInstances();
+};
+
+/** Re-reads the server's instances (after a config change, or on first open). */
+export const refreshInstances = async () => {
+    const main = useMainStore();
+    try {
+        const instances = await fetchCopilotConfig(main.getPassword());
+        copilotState.instances = instances;
+        if (!instances.some((instance) => instance.name === copilotState.instance)) {
+            copilotState.instance = instances[0]?.name ?? "";
+        }
+        copilotState.configError =
+            instances.length === 0
+                ? "The copilot is not configured. Start Logdy with --ai-instances (env LOGDY_AI_INSTANCES): a JSON array of {name, baseURL, model, apiKey}."
+                : "";
+    } catch (error) {
+        copilotState.instances = [];
+        copilotState.configError = error instanceof Error ? error.message : String(error);
+    }
+    notify();
+};
+
+/* --- preferences ----------------------------------------------------------- */
+
+export const setInstance = (name: string) => {
+    copilotState.instance = name;
+    persist();
+    notify();
+};
+
+export const setPermission = (permission: "full" | "read") => {
+    copilotState.permission = permission;
+    persist();
+    notify();
+};
+
+export const setOpen = (open: boolean) => {
+    copilotState.open = open;
+    if (!open) copilotState.full = false;
+    persist();
+    notify();
+};
+
+export const setFull = (full: boolean) => {
+    copilotState.full = full;
+    if (full) copilotState.open = true;
+    persist();
+    notify();
+};
+
+/* --- sessions -------------------------------------------------------------- */
+
+export const newSession = () => {
+    const session = createSession();
+    copilotState.sessions.unshift(session);
+    copilotState.currentId = session.id;
+    copilotState.sessions = copilotState.sessions.slice(0, MAX_SESSIONS);
+    persist();
+    notify();
+};
+
+export const selectSession = (id: string) => {
+    if (!copilotState.sessions.some((session) => session.id === id)) return;
+    copilotState.currentId = id;
+    persist();
+    notify();
+};
+
+export const deleteSession = (id: string) => {
+    copilotState.sessions = copilotState.sessions.filter((session) => session.id !== id);
+    if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
+    if (copilotState.currentId === id) copilotState.currentId = copilotState.sessions[0].id;
+    persist();
+    notify();
+};
+
+/* --- the turn -------------------------------------------------------------- */
+
+let abort: AbortController | null = null;
+
+export const sendMessage = (text: string) => {
+    const content = text.trim();
+    if (!content || copilotState.running) return;
+    const session = currentSession();
+    session.messages.push({
+        id: newId("m"),
+        role: "user",
+        parts: [{ t: "text", text: content }],
+        createdAt: Date.now(),
+    });
+    if (!session.title) session.title = content.slice(0, 48);
+    session.updatedAt = Date.now();
+    persist();
+    notify();
+    void runTurn();
+};
+
+export const cancelTurn = () => {
+    abort?.abort();
+};
+
+/** Answers a pending confirmation: the next request carries the decision. */
+export const resumeToolCall = (callId: string, approved: boolean) => {
+    if (copilotState.running) return;
+    const session = currentSession();
+    let pending = false;
+    for (const message of session.messages) {
+        for (const part of message.parts) {
+            if (part.t === "confirm" && part.callId === callId) {
+                if (part.decision) return;
+                part.decision = approved ? "approved" : "declined";
+                pending = true;
+            }
+            if (part.t === "tool" && part.callId === callId && part.status === "waiting") {
+                part.status = "running";
+            }
+        }
+    }
+    if (!pending) return;
+    notify();
+    void runTurn({ [callId]: approved });
+};
+
+/** Reverts the view a ui_view call applied and marks its chip undone. */
+export const undoView = (callId: string) => {
+    const session = currentSession();
+    const snapshot = viewUndos.get(callId);
+    if (snapshot) {
+        useMainStore().copilotRestoreView(snapshot);
+        viewUndos.delete(callId);
+    }
+    for (const message of session.messages) {
+        for (const part of message.parts) {
+            if (part.t === "view" && part.callId === callId) part.undone = true;
+        }
+    }
+    notify();
+};
+
+const viewUndos = new Map<string, CopilotViewSnapshot>();
+
+type CopilotToolPart = Extract<CopilotPart, { t: "tool" }>;
+
+/** A tool call lives in the message that announced it — across resumes too. */
+const findToolPart = (callId: string): { message: CopilotMessage; part: CopilotToolPart } | null => {
+    for (const message of currentSession().messages) {
+        for (const part of message.parts) {
+            if (part.t === "tool" && part.callId === callId) return { message, part };
+        }
+    }
+    return null;
+};
+
+const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
+    const main = useMainStore();
+
+    switch (event.t) {
+        case "text": {
+            const last = assistant.parts[assistant.parts.length - 1];
+            if (last && last.t === "text") {
+                last.text += event.d ?? "";
+            } else {
+                assistant.parts.push({ t: "text", text: event.d ?? "" });
+            }
+            break;
+        }
+        case "tool": {
+            let part = findToolPart(event.callId)?.part;
+            if (!part) {
+                part = {
+                    t: "tool",
+                    callId: event.callId,
+                    name: event.name ?? "tool",
+                    args: event.args ?? {},
+                    status: "running",
+                };
+                assistant.parts.push(part);
+            }
+            if (event.name) part.name = event.name;
+            if (event.args) part.args = event.args;
+            if (event.status) part.status = event.status as CopilotToolStatus;
+            if (event.summary !== undefined) part.summary = event.summary;
+            if (event.result !== undefined) part.result = event.result;
+            if (event.isError !== undefined) part.isError = event.isError;
+            if (part.status !== "running" && part.result === undefined) part.result = "";
+            break;
+        }
+        case "widget": {
+            const widgetPart: CopilotPart = {
+                t: "widget",
+                callId: event.callId,
+                kind: event.kind,
+                props: event.props ?? {},
+            };
+            // A resumed call's widget belongs under that call, in the message
+            // that announced it (the confirm card's message), not in the new row.
+            const found = findToolPart(event.callId);
+            if (found && found.message !== assistant) {
+                const at = found.message.parts.indexOf(found.part);
+                found.message.parts.splice(at + 1, 0, widgetPart);
+            } else {
+                assistant.parts.push(widgetPart);
+            }
+            break;
+        }
+        case "view": {
+            const props = event.props ?? {};
+            assistant.parts.push({ t: "view", callId: event.callId, props });
+            const before = main.copilotApplyView(props);
+            if (before) viewUndos.set(event.callId, before);
+            break;
+        }
+        case "confirm": {
+            const tool = findToolPart(event.callId)?.part;
+            if (tool && tool.status === "running") tool.status = "waiting";
+            assistant.parts.push({
+                t: "confirm",
+                callId: event.callId,
+                name: event.name,
+                args: event.args ?? {},
+                title: event.title || `Run ${event.name}?`,
+                detail: event.detail ?? "",
+            });
+            break;
+        }
+        case "error": {
+            assistant.parts.push({ t: "error", message: event.message || "The copilot failed." });
+            break;
+        }
+        case "awaiting":
+        case "done":
+            break;
+    }
+
+    notify();
+};
+
+const runTurn = async (approvals?: Record<string, boolean>) => {
+    if (copilotState.running) return;
+    if (!copilotState.instance) {
+        copilotState.notice = copilotState.configError || "No AI instance is configured.";
+        notify();
+        return;
+    }
+
+    const session = currentSession();
+    const transcript = toWireMessages(session.messages);
+
+    // Answering a confirmation continues the assistant message that holds the
+    // pending call: the resumed text belongs under the confirm card, and the
+    // transcript still has one assistant message, as the model saw it.
+    let assistant: CopilotMessage | undefined;
+    if (approvals) {
+        for (let index = session.messages.length - 1; index >= 0; index--) {
+            const message = session.messages[index];
+            if (
+                message.role === "assistant" &&
+                message.parts.some((part) => part.t === "confirm" && part.callId in approvals)
+            ) {
+                assistant = message;
+                break;
+            }
+        }
+    }
+    if (!assistant) {
+        assistant = { id: newId("m"), role: "assistant", parts: [], createdAt: Date.now() };
+        session.messages.push(assistant);
+    }
+    copilotState.running = true;
+    copilotState.notice = "";
+    notify();
+
+    const controller = new AbortController();
+    abort = controller;
+    const main = useMainStore();
+
+    const current: CopilotMessage = assistant;
+    const body: CopilotWireRequest = {
+        instance: copilotState.instance,
+        permission: copilotState.permission,
+        messages: transcript,
+        context: main.copilotContext(),
+        ...(approvals ? { approvals } : {}),
+    };
+
+    try {
+        await streamCopilotTurn(body, main.getPassword(), (event) => handleEvent(current, event), controller.signal);
+    } catch (error) {
+        if (controller.signal.aborted) {
+            current.parts.push({ t: "text", text: "Stopped." });
+        } else {
+            current.parts.push({ t: "error", message: error instanceof Error ? error.message : String(error) });
+        }
+    } finally {
+        if (current.parts.length === 0) {
+            session.messages = session.messages.filter((message) => message !== current);
+        }
+        session.messages = session.messages.slice(-MAX_MESSAGES);
+        session.updatedAt = Date.now();
+        copilotState.running = false;
+        if (abort === controller) abort = null;
+        persist();
+        notify();
+    }
+};

@@ -9,6 +9,7 @@ import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { isDemoMode } from "./demo-mode";
 import { buildRowContent } from "./rows";
 import { formatGroupValue, ORIGIN_GROUP } from "./origins";
+import type { CopilotViewArgs, CopilotViewSnapshot } from "./copilot/types";
 import moment from "moment";
 
 export interface Notification {
@@ -714,6 +715,125 @@ export const useMainStore = defineStore("main", () => {
             await new Promise(resolve => setTimeout(resolve, 50))
         }
 
+        return false
+    }
+
+    // ---------------------------------------------------------------------
+    // The copilot's view actions: ui_view asks the UI to change what the
+    // table shows (and optionally open a record). The copilot's chat applies
+    // them here; the snapshot before the change is what its Undo restores.
+    // ---------------------------------------------------------------------
+
+    /** What the copilot's system prompt sees: the view the message was asked about. */
+    const copilotContext = () => ({
+        q: breserQuery.value,
+        from: datepicker.value.from > 0 ? datepicker.value.from * 1000 : 0,
+        to: datepicker.value.to > 0 ? datepicker.value.to * 1000 : 0,
+        order: layout.value.settings.entriesOrder,
+        rows: displayRows.value.length,
+    })
+
+    const copilotSnapshot = (): CopilotViewSnapshot => ({
+        q: searchbar.value || breserQuery.value || "",
+        from: datepicker.value.from > 0 ? datepicker.value.from * 1000 : 0,
+        to: datepicker.value.to > 0 ? datepicker.value.to * 1000 : 0,
+        order: layout.value.settings.entriesOrder,
+        facets: selectedFacetValues(),
+    })
+
+    const clearFacetSelection = () => {
+        for (const name in facets.value) {
+            facets.value[name].items.forEach(item => item.selected = false)
+        }
+    }
+
+    /**
+     * Applies a ui_view action to the table (query, window, order, facet
+     * selection, a record's drawer) and returns the view it replaced, for
+     * Undo. null when nothing changed.
+     */
+    const copilotApplyView = (view: CopilotViewArgs): CopilotViewSnapshot | null => {
+        const before = copilotSnapshot()
+        let changed = false
+
+        if (view.reset) {
+            searchbar.value = ""
+            clearFacetSelection()
+            layout.value.settings.entriesOrder = "desc"
+            applyTimeframe({ from: 0, to: 0 })
+            changed = true
+        }
+        if (typeof view.q === "string") {
+            breserQueryError.value = ""
+            breserQuery.value = view.q
+            searchbar.value = view.q
+            changed = true
+        }
+        if (Array.isArray(view.facets)) {
+            clearFacetSelection()
+            for (const entry of view.facets) {
+                const cut = entry.indexOf(":")
+                if (cut <= 0) continue
+                const name = entry.slice(0, cut)
+                const value = entry.slice(cut + 1)
+                const facet = facets.value[name]
+                if (!facet) continue
+                for (const item of facet.items) {
+                    if (item.label === value) item.selected = true
+                }
+            }
+            changed = true
+        }
+        if (view.order === "asc" || view.order === "desc") {
+            layout.value.settings.entriesOrder = view.order
+            changed = true
+        }
+        if (typeof view.from === "number" || typeof view.to === "number") {
+            applyTimeframe({
+                from: Math.max(0, Math.round((view.from ?? 0) / 1000)),
+                to: Math.max(0, Math.round((view.to ?? 0) / 1000)),
+            })
+            changed = true
+        }
+        if (typeof view.record === "number" && view.record > 0) {
+            void openRecordBySeq(view.record)
+            changed = true
+        }
+
+        return changed ? before : null
+    }
+
+    const copilotRestoreView = (snapshot: CopilotViewSnapshot) => {
+        breserQueryError.value = ""
+        breserQuery.value = snapshot.q
+        searchbar.value = snapshot.q
+        clearFacetSelection()
+        for (const [name, values] of Object.entries(snapshot.facets || {})) {
+            const facet = facets.value[name]
+            if (!facet) continue
+            for (const item of facet.items) {
+                if (values.includes(item.label)) item.selected = true
+            }
+        }
+        if (snapshot.order === "asc" || snapshot.order === "desc") {
+            layout.value.settings.entriesOrder = snapshot.order
+        }
+        applyTimeframe({
+            from: Math.max(0, Math.round((snapshot.from ?? 0) / 1000)),
+            to: Math.max(0, Math.round((snapshot.to ?? 0) / 1000)),
+        })
+    }
+
+    /** Opens the drawer of a record once the loaded window holds it. */
+    const openRecordBySeq = async (seq: number): Promise<boolean> => {
+        for (let attempt = 0; attempt < 80; attempt++) {
+            const row = displayRows.value.find(row => row.msg?.seq === seq)
+            if (row) {
+                openLogDrawer(row)
+                return true
+            }
+            await new Promise(resolve => setTimeout(resolve, 50))
+        }
         return false
     }
 
@@ -1881,6 +2001,9 @@ export const useMainStore = defineStore("main", () => {
         applyTimeframe,
         applyDeepLink,
         openDeepLinkRecord,
+        copilotContext,
+        copilotApplyView,
+        copilotRestoreView,
         zoomTo,
         zoomAt,
         resetZoom,

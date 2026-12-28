@@ -1,0 +1,156 @@
+/**
+ * The copilot's own data model: a session is a list of messages, a message is
+ * a list of parts in the order they happened. The same parts are the wire
+ * transcript the server turns back into the provider's conversation, so the
+ * browser — not the server — owns the state (a reload keeps the chat, and a
+ * pending confirmation is just a tool call with no result).
+ */
+
+/** What the copilot may ask the UI to change: the fields of the ui_view tool. */
+export type CopilotViewArgs = {
+    q?: string;
+    from?: number;
+    to?: number;
+    order?: "asc" | "desc";
+    facets?: string[];
+    record?: number;
+    reset?: boolean;
+};
+
+/** The UI state a view action replaced, for Undo. */
+export type CopilotViewSnapshot = {
+    q: string;
+    from: number; // unix milliseconds
+    to: number; // unix milliseconds
+    order: string;
+    facets: Record<string, string[]>;
+};
+
+export type CopilotToolStatus = "running" | "ok" | "error" | "denied" | "blocked" | "waiting";
+
+export type CopilotPart =
+    | { t: "text"; text: string }
+    | {
+          t: "tool";
+          callId: string;
+          name: string;
+          args: Record<string, any>;
+          status: CopilotToolStatus;
+          summary?: string;
+          result?: string;
+          isError?: boolean;
+      }
+    | { t: "widget"; callId: string; kind: string; props: Record<string, any> }
+    | { t: "view"; callId: string; props: CopilotViewArgs; undone?: boolean }
+    | {
+          t: "confirm";
+          callId: string;
+          name: string;
+          args: Record<string, any>;
+          title: string;
+          detail: string;
+          decision?: "approved" | "declined";
+      }
+    | { t: "error"; message: string };
+
+export type CopilotMessage = {
+    id: string;
+    role: "user" | "assistant";
+    parts: CopilotPart[];
+    createdAt: number;
+};
+
+export type CopilotSession = {
+    id: string;
+    title: string;
+    messages: CopilotMessage[];
+    createdAt: number;
+    updatedAt: number;
+};
+
+/** The public half of a server-configured AI instance. */
+export type CopilotInstance = { name: string; model: string };
+
+/** One frame of the chat stream (POST api/ai/chat). */
+export type CopilotEvent =
+    | { t: "text"; d?: string }
+    | {
+          t: "tool";
+          callId: string;
+          name?: string;
+          args?: Record<string, any>;
+          status?: string;
+          summary?: string;
+          result?: string;
+          isError?: boolean;
+      }
+    | { t: "widget"; callId: string; kind: string; props?: Record<string, any> }
+    | { t: "view"; callId: string; props?: CopilotViewArgs }
+    | { t: "confirm"; callId: string; name: string; args?: Record<string, any>; title?: string; detail?: string }
+    | { t: "awaiting" }
+    | { t: "done"; steps?: number }
+    | { t: "error"; message?: string };
+
+/** The transcript as the server reads it: the OpenAI-shaped conversation. */
+export type CopilotWireToolCall = {
+    id: string;
+    name: string;
+    args: Record<string, any>;
+    result?: string;
+    isError?: boolean;
+};
+export type CopilotWireMessage = {
+    role: "user" | "assistant";
+    text?: string;
+    toolCalls?: CopilotWireToolCall[];
+};
+export type CopilotWireContext = { q?: string; from?: number; to?: number; order?: string; rows?: number };
+export type CopilotWireRequest = {
+    instance: string;
+    permission: "full" | "read";
+    messages: CopilotWireMessage[];
+    context: CopilotWireContext;
+    approvals?: Record<string, boolean>;
+};
+
+/** The closed widget catalog: the UI registry has one component per kind. */
+export const WIDGET_KINDS = ["records", "histogram", "signatures", "facets", "sources", "link"] as const;
+export type WidgetKind = (typeof WIDGET_KINDS)[number];
+
+/** The text of a message: its text parts, in order. */
+export const messageText = (message: CopilotMessage): string =>
+    message.parts
+        .filter((part): part is Extract<CopilotPart, { t: "text" }> => part.t === "text")
+        .map((part) => part.text)
+        .join("");
+
+/**
+ * The transcript the turn endpoint takes: user messages by text, assistant
+ * messages by their text and their tool calls (a call without a result is a
+ * pending confirmation the next request answers with `approvals`).
+ * Assistant messages that produced nothing yet are left out.
+ */
+export const toWireMessages = (messages: CopilotMessage[]): CopilotWireMessage[] => {
+    const out: CopilotWireMessage[] = [];
+    for (const message of messages) {
+        if (message.role === "user") {
+            const text = messageText(message);
+            if (text) out.push({ role: "user", text });
+            continue;
+        }
+        const text = messageText(message);
+        const toolCalls: CopilotWireToolCall[] = [];
+        for (const part of message.parts) {
+            if (part.t !== "tool") continue;
+            const call: CopilotWireToolCall = { id: part.callId, name: part.name, args: part.args ?? {} };
+            if (part.result !== undefined) {
+                call.result = part.result;
+                call.isError = Boolean(part.isError);
+            }
+            toolCalls.push(call);
+        }
+        if (!text && toolCalls.length === 0) continue;
+        out.push({ role: "assistant", text, ...(toolCalls.length > 0 ? { toolCalls } : {}) });
+    }
+    return out;
+};

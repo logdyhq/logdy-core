@@ -13,6 +13,7 @@ library.
 | run on a host, attach files/units/containers, read fields | [sources](sources.md), [README](../README.md) |
 | call the buffer from an agent or a script | [Read API](read-api.md) |
 | hand an agent the API, the MCP tools or a UI link | [Agents](agents.md) |
+| talk to the logs from the Web UI's copilot | [Copilot](copilot.md) |
 | write a live client (rows or just arrival signals) | [WebSocket](websocket.md) |
 | author a layout: columns, facets, parser, middlewares | [Layout and columns](columns.md) |
 | understand counts, selection and the chart | [Read API: facets/histogram](read-api.md), [README](../README.md#facets) |

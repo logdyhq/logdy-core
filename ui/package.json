@@ -12,6 +12,9 @@
     "test:all": "npm test && npm run test:e2e"
   },
   "dependencies": {
+    "@assistant-ui/core": "0.3.47",
+    "@assistant-ui/tap": "0.9.29",
+    "@assistant-ui/vue": "0.0.9",
     "@faker-js/faker": "^8.4.0",
     "@types/moment": "^2.13.0",
     "floating-vue": "^5.2.2",
@@ -20,13 +23,14 @@
     "nouislider": "^15.7.1",
     "pinia": "^2.1.7",
     "sass": "^1.69.7",
-    "vue": "^3.3.11",
+    "vue": "^3.5.0",
     "vue-json-pretty": "^2.4.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.2",
     "@types/node": "^22.9.1",
-    "@vitejs/plugin-vue": "^4.5.2",
+    "@types/react": "^19.3.4",
+    "@vitejs/plugin-vue": "^5.2.1",
     "@vue/test-utils": "^2.6.0",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^29.1.1",

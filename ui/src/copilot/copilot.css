@@ -1,0 +1,1060 @@
+/* The copilot's stylesheet: the app's design sheet (style.css) tokens, no
+ * colours of its own. Everything below is composed from --surface, --panel,
+ * --line, --line-soft, --info-*, --ok, --amber, --danger, --text-* and the
+ * mono stack — so the light/dark switch is the app's. */
+
+/* ---------- the rail (right column of the layout) ---------- */
+.cp-rail {
+    flex: 0 0 400px;
+    width: 400px;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    border-left: 1px solid var(--line);
+    background: var(--surface);
+}
+.cp-rail-strip {
+    flex: 0 0 44px;
+    width: 44px;
+    align-items: center;
+    padding-top: 10px;
+    gap: 4px;
+}
+.cp-sbtn {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    color: var(--info-strong);
+    font-size: 13px;
+}
+
+/* ---------- header ---------- */
+.cp-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 9px 10px 9px 12px;
+    border-bottom: 1px solid var(--line-soft);
+}
+.cp-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-weight: 600;
+    font-size: 12.5px;
+    color: var(--font);
+}
+.cp-spark {
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    background: var(--info-soft);
+    color: var(--info-strong);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    font-size: 12px;
+}
+.cp-head-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+}
+.cp-model-wrap {
+    position: relative;
+    display: inline-flex;
+}
+.cp-model {
+    padding: 2px 6px;
+    font-size: 10px;
+    font-weight: 400;
+    line-height: 1.4;
+    color: var(--text-muted);
+    border: 1px solid var(--line-soft);
+    border-radius: 5px;
+    background: var(--surface);
+    gap: 5px;
+    white-space: nowrap;
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cp-model:hover,
+.cp-model.on {
+    color: var(--text-secondary);
+    border-color: var(--line);
+    background: var(--surface);
+}
+.cp-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--ok);
+    flex: 0 0 6px;
+}
+.cp-car {
+    opacity: .6;
+    font-size: 9px;
+}
+.cp-icon {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 14px;
+    font-weight: 400;
+}
+.cp-icon:hover {
+    background: var(--hl-bg);
+    border: 0;
+    color: var(--font);
+}
+
+/* ---------- menus (the model and access pickers) ---------- */
+.cp-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    z-index: 30;
+    min-width: 236px;
+    max-width: 320px;
+    padding: 5px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--surface);
+    box-shadow: var(--shadow-lg);
+    font-size: 11.5px;
+    text-align: left;
+    font-weight: 400;
+}
+.cp-menu-right {
+    right: 0;
+}
+.cp-menu-up {
+    top: auto;
+    bottom: calc(100% + 6px);
+    left: 0;
+}
+.cp-menu-label {
+    font-size: 9.5px;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    padding: 5px 8px 3px;
+    font-weight: 600;
+}
+.cp-menu-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: flex-start;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 400;
+    text-align: left;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.cp-menu-item:hover {
+    background: var(--panel);
+    border: 0;
+}
+.cp-menu-item.on {
+    background: var(--info-soft);
+    color: var(--info-strong);
+}
+.cp-menu-item-block {
+    display: block;
+}
+.cp-menu-sub {
+    margin-left: auto;
+    color: var(--text-muted);
+    font-size: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.cp-menu-desc {
+    display: block;
+    color: var(--text-muted);
+    font-size: 10px;
+    margin-top: 2px;
+    line-height: 1.4;
+}
+.cp-menu-foot {
+    padding: 7px 8px 4px;
+    margin-top: 4px;
+    border-top: 1px solid var(--line-soft);
+    color: var(--text-muted);
+    font-size: 10px;
+    line-height: 1.45;
+    font-weight: 400;
+}
+.cp-menu-empty {
+    padding: 6px 8px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    font-weight: 400;
+}
+.cp-menu-refresh {
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--info-strong);
+}
+.cp-menu-refresh:hover {
+    background: none;
+    text-decoration: underline;
+}
+
+/* ---------- the thread ---------- */
+.cp-thread {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 12px 6px;
+}
+.cp-thread-inner {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.cp-msg {
+    display: flex;
+    gap: 8px;
+    min-width: 0;
+}
+.cp-msg-user {
+    justify-content: flex-end;
+}
+.cp-msg-user .cp-avatar {
+    display: none;
+}
+.cp-msg-user .cp-msg-body {
+    flex: 0 1 auto;
+    max-width: 88%;
+    padding: 7px 11px;
+    border-radius: 11px 11px 3px 11px;
+    background: var(--hl-bg);
+    color: var(--font);
+    font-size: 12.5px;
+}
+.cp-msg-assistant .cp-msg-body {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    color: var(--font);
+}
+.cp-avatar {
+    flex: 0 0 20px;
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+    border-radius: 6px;
+    background: var(--info-soft);
+    color: var(--info-strong);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+}
+.cp-text {
+    margin: 0 0 6px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.cp-text:last-child {
+    margin-bottom: 0;
+}
+.cp-text code {
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    background: var(--info-soft);
+    color: var(--text-secondary);
+    border-radius: 4px;
+    padding: 1px 4px;
+}
+body.dark .cp-text code {
+    color: var(--info-strong);
+}
+
+/* ---------- tool chip ---------- */
+.cp-tool {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+    padding: 4px 8px;
+    margin: 0 0 6px;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    background: var(--panel);
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.cp-tool-chev {
+    flex: 0 0 auto;
+    font-size: 9px;
+}
+.cp-tool-name {
+    flex: 0 0 auto;
+    color: var(--info-strong);
+}
+.cp-tool-args {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cp-tool-stat {
+    flex: 0 0 auto;
+    margin-left: auto;
+    white-space: nowrap;
+}
+.cp-tool-running .cp-tool-stat {
+    color: var(--info-strong);
+}
+.cp-tool-error .cp-tool-stat,
+.cp-tool-denied .cp-tool-stat,
+.cp-tool-blocked .cp-tool-stat {
+    color: var(--amber);
+}
+
+/* ---------- widgets (the closed catalog) ---------- */
+.cp-widget {
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    overflow: hidden;
+    margin: 0 0 7px;
+    min-width: 0;
+}
+.cp-widget:last-child {
+    margin-bottom: 0;
+}
+.cp-widget-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-bottom: 1px solid var(--line-soft);
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.cp-widget-title {
+    min-width: 0;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cp-widget-meta {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.cp-widget-action {
+    margin-left: auto;
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 10.5px;
+    font-weight: 400;
+    color: var(--info-strong);
+    cursor: pointer;
+    white-space: nowrap;
+    text-decoration: none;
+}
+.cp-widget-action:hover {
+    background: none;
+    text-decoration: underline;
+}
+.cp-widget-error {
+    padding: 8px 9px;
+    color: var(--danger);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+}
+.cp-widget-empty {
+    padding: 8px 9px;
+    color: var(--text-muted);
+    font-size: 11px;
+}
+.cp-wrow {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    padding: 4px 9px;
+    border-top: 1px solid var(--line-soft);
+    font-size: 11px;
+    min-width: 0;
+}
+.cp-wrow:first-of-type {
+    border-top: 0;
+}
+.cp-wrow.clickable {
+    cursor: pointer;
+}
+.cp-wrow.clickable:hover {
+    background: var(--panel);
+}
+.cp-wrow-seq {
+    flex: 0 0 auto;
+    width: 32px;
+    text-align: right;
+    color: var(--text-muted);
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+}
+.cp-wrow-ts {
+    flex: 0 0 auto;
+    color: var(--text-muted);
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+}
+.cp-wrow-content {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+}
+.cp-wrow.clickable .cp-wrow-content {
+    text-decoration: underline;
+    text-decoration-color: var(--line-soft);
+    text-underline-offset: 2px;
+}
+
+/* histogram */
+.cp-bars {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    height: 58px;
+    padding: 9px 9px 4px;
+}
+.cp-bars i {
+    display: block;
+    flex: 1;
+    min-height: 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--info);
+    opacity: .6;
+}
+.cp-axis {
+    display: flex;
+    justify-content: space-between;
+    padding: 0 9px 6px;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 9.5px;
+    color: var(--text-muted);
+}
+
+/* signatures */
+.cp-sigrow {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 5px 9px;
+    border-top: 1px solid var(--line-soft);
+    font-size: 11px;
+    min-width: 0;
+}
+.cp-sigrow:first-of-type {
+    border-top: 0;
+}
+.cp-sigcount {
+    flex: 0 0 auto;
+    min-width: 34px;
+    text-align: right;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+.cp-sigpat {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-secondary);
+}
+
+/* facets */
+.cp-fgroup {
+    padding: 6px 9px 7px;
+    border-top: 1px solid var(--line-soft);
+}
+.cp-fgroup:first-of-type {
+    border-top: 0;
+}
+.cp-fname {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 3px;
+}
+.cp-frow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 0;
+    font-size: 11px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    min-width: 0;
+}
+.cp-frow:hover {
+    color: var(--info-strong);
+}
+.cp-fvalue {
+    flex: 0 0 auto;
+    max-width: 96px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+}
+.cp-ftrack {
+    flex: 1;
+    height: 6px;
+    min-width: 20px;
+    border-radius: 3px;
+    background: var(--line-soft);
+    overflow: hidden;
+}
+.cp-ftrack i {
+    display: block;
+    height: 100%;
+    border-radius: 3px;
+    background: var(--info);
+}
+.cp-fcount {
+    flex: 0 0 auto;
+    width: 42px;
+    text-align: right;
+    color: var(--text-muted);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* link */
+.cp-linkrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 9px;
+    min-width: 0;
+}
+.cp-linkurl {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    color: var(--text-muted);
+}
+.cp-json {
+    margin: 0;
+    padding: 8px 9px;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* ---------- view chip ---------- */
+.cp-viewchip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin: 0 0 7px;
+    padding: 6px 9px;
+    border: 1px dashed var(--line);
+    border-radius: 7px;
+    background: var(--panel);
+    font-size: 11px;
+    color: var(--text-secondary);
+}
+.cp-viewchip:last-child {
+    margin-bottom: 0;
+}
+.cp-vic {
+    flex: 0 0 auto;
+    color: var(--ok);
+}
+.cp-vtxt {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cp-vtxt code {
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    background: var(--info-soft);
+    border-radius: 4px;
+    padding: 1px 4px;
+}
+.cp-undo {
+    flex: 0 0 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--info-strong);
+}
+.cp-undo:hover {
+    background: none;
+    text-decoration: underline;
+}
+.cp-viewchip.undone {
+    opacity: .6;
+}
+
+/* ---------- confirmation card ---------- */
+.cp-confirm {
+    border-color: var(--amber);
+    background: linear-gradient(0deg, color-mix(in srgb, var(--amber) 12%, transparent), color-mix(in srgb, var(--amber) 12%, transparent)), var(--surface);
+}
+.cp-confirm .cp-widget-head {
+    border-bottom-color: color-mix(in srgb, var(--amber) 25%, transparent);
+}
+.cp-confirm-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 9px;
+}
+.cp-confirm-text {
+    font-size: 11.5px;
+    color: var(--text-secondary);
+}
+.cp-confirm-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+.cp-btn {
+    padding: 4px 10px;
+    font-size: 11.5px;
+}
+.cp-btn-sm {
+    padding: 4px 9px;
+    font-size: 11px;
+}
+.cp-btn-danger {
+    background: var(--danger);
+    border-color: var(--danger);
+    color: #fff;
+}
+.cp-btn-danger:hover {
+    background: color-mix(in srgb, var(--danger) 85%, #000);
+    border-color: transparent;
+}
+body.light .cp-btn-danger {
+    color: #fff;
+}
+.cp-confirm-decision {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-secondary);
+}
+.cp-grow {
+    flex: 1;
+}
+.cp-error {
+    padding: 7px 9px;
+    border: 1px solid color-mix(in srgb, var(--danger) 45%, transparent);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--danger) 12%, var(--surface));
+    color: var(--danger);
+    font-size: 11.5px;
+    overflow-wrap: anywhere;
+}
+.cp-notice {
+    margin-top: 7px;
+    font-size: 11px;
+    color: var(--amber);
+}
+
+/* ---------- empty state ---------- */
+.cp-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 18px 10px 8px;
+    text-align: center;
+}
+.cp-empty-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--info-soft);
+    color: var(--info-strong);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.cp-empty-title {
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--font);
+}
+.cp-empty-text {
+    max-width: 300px;
+    color: var(--text-muted);
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+.cp-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    justify-content: center;
+    margin-top: 4px;
+}
+.cp-chip {
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-secondary);
+}
+.cp-chip:hover:not(:disabled) {
+    border-color: var(--info-strong);
+    color: var(--info-strong);
+    background: var(--surface);
+}
+
+/* ---------- composer ---------- */
+.cp-composer {
+    flex: 0 0 auto;
+    padding: 9px 10px 11px;
+    border-top: 1px solid var(--line-soft);
+    background: var(--panel);
+}
+.cp-cbox {
+    padding: 8px 9px 7px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+}
+.cp-input {
+    display: block;
+    width: 100%;
+    min-height: 34px;
+    max-height: 140px;
+    padding: 1px 1px 8px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--font);
+    font-size: 12px;
+    line-height: 1.45;
+    resize: none;
+    outline: none;
+}
+.cp-input:focus {
+    outline: none;
+}
+.cp-cfoot {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+.cp-ctx {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 2px 6px;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    background: var(--panel);
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+}
+.cp-ctxt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cp-fs-context .cp-ctx {
+    flex: 0 0 auto;
+}
+.cp-access-wrap {
+    position: relative;
+    display: inline-flex;
+}
+.cp-access {
+    padding: 2px 6px;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    background: var(--panel);
+    font-size: 10px;
+    font-weight: 400;
+    color: var(--text-muted);
+    gap: 4px;
+    white-space: nowrap;
+}
+.cp-access:hover {
+    background: var(--panel);
+    border-color: var(--line);
+    color: var(--text-secondary);
+}
+.cp-access.read {
+    color: var(--ok);
+    border-color: var(--ok);
+    background: var(--ok-soft);
+}
+.cp-send {
+    margin-left: auto;
+    flex: 0 0 auto;
+    align-self: flex-end;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-radius: 7px;
+    background: var(--info-strong);
+    color: #fff;
+    font-size: 12px;
+    font-weight: 500;
+}
+.cp-send:hover {
+    background: color-mix(in srgb, var(--info-strong) 85%, #000);
+    border: 0;
+}
+.cp-send:disabled {
+    opacity: .55;
+}
+.cp-stop {
+    background: var(--hl-bg);
+    color: var(--font);
+}
+.cp-stop:hover {
+    background: var(--line);
+}
+
+/* ---------- full screen (replaces the app chrome) ---------- */
+.cp-full {
+    position: fixed;
+    inset: 0;
+    z-index: 400;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+    color: var(--font);
+}
+.cp-fs-top {
+    flex: 0 0 46px;
+    height: 46px;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 0 14px;
+    border-bottom: 1px solid var(--line-soft);
+    background: var(--bg);
+}
+.cp-fname {
+    font-weight: 600;
+    font-size: 12.5px;
+}
+.cp-fsep {
+    color: var(--line);
+}
+.cp-fthread {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-muted);
+    font-size: 12px;
+}
+.cp-fs-body {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 246px minmax(0, 1fr);
+}
+.cp-fs-side {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-height: 0;
+    overflow: auto;
+    padding: 10px 8px;
+    border-right: 1px solid var(--line);
+    background: var(--panel);
+}
+.cp-newchat {
+    width: 100%;
+    justify-content: flex-start;
+    margin-bottom: 8px;
+    padding: 7px 9px;
+    font-size: 11.5px;
+    font-weight: 400;
+}
+.cp-slabel {
+    padding: 4px 6px 2px;
+    font-size: 9.5px;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.cp-thr {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 6px 8px;
+    border-radius: 7px;
+    font-size: 11.5px;
+    color: var(--text-secondary);
+    cursor: pointer;
+}
+.cp-thr:hover {
+    background: var(--hl-bg);
+}
+.cp-thr.on {
+    background: var(--info-soft);
+    color: var(--info-strong);
+    font-weight: 500;
+}
+.cp-thr-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cp-thr-del {
+    flex: 0 0 auto;
+    padding: 0 3px;
+    border: 0;
+    background: none;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text-muted);
+    opacity: 0;
+}
+.cp-thr:hover .cp-thr-del {
+    opacity: 1;
+}
+.cp-thr-del:hover {
+    background: none;
+    color: var(--danger);
+}
+.cp-fs-side-foot {
+    margin-top: auto;
+    padding: 8px 6px 2px;
+    border-top: 1px solid var(--line-soft);
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.cp-fs-main {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+.cp-fs-context {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--line-soft);
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.cp-fs-context-label {
+    margin-right: 2px;
+}
+.cp-full .cp-thread-inner,
+.cp-full .cp-empty,
+.cp-full .cp-composer .cp-cbox,
+.cp-full .cp-composer .cp-notice {
+    max-width: 860px;
+    margin-left: auto;
+    margin-right: auto;
+    width: 100%;
+    box-sizing: border-box;
+}
+.cp-full .cp-thread {
+    padding: 14px 20px 10px;
+}
+.cp-full .cp-thread-inner {
+    gap: 12px;
+}
+.cp-full .cp-composer {
+    padding: 8px 20px 12px;
+    border-top: 0;
+    background: transparent;
+}
+.cp-full .cp-cbox {
+    box-shadow: var(--shadow);
+}
+.cp-full .cp-msg-assistant .cp-msg-body,
+.cp-full .cp-msg-user .cp-msg-body {
+    font-size: 13px;
+}
+
+/* ---------- the top bar toggle ---------- */
+.copilot-toggle {
+    white-space: nowrap;
+    font-weight: 500;
+}
+.copilot-toggle .copilot-glyph {
+    color: var(--info-strong);
+    font-size: 12px;
+    line-height: 1;
+}
+.copilot-toggle.active {
+    border-color: var(--info-strong);
+    background: var(--info-soft);
+    color: var(--info-strong);
+}

@@ -1,0 +1,79 @@
+import type { CopilotEvent, CopilotInstance, CopilotWireRequest } from "./types";
+
+/** The copilot's endpoints, under the UI's own prefix. */
+
+const copilotUrl = (path: string, password: string): string => {
+    const url = new URL(path, window.location.href);
+    if (password) url.searchParams.set("password", password);
+    return url.toString();
+};
+
+const errorFrom = async (res: Response): Promise<string> => {
+    const text = await res.text().catch(() => "");
+    try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed && typeof parsed.error === "string" && parsed.error) return parsed.error;
+    } catch {
+        // not JSON: fall through with the raw body
+    }
+    return text || `The copilot endpoint answered ${res.status}`;
+};
+
+/** The instances the server has configured: names and models only. */
+export const fetchCopilotConfig = async (password: string, signal?: AbortSignal): Promise<CopilotInstance[]> => {
+    const res = await fetch(copilotUrl("api/ai/config", password), { signal });
+    if (!res.ok) throw new Error(await errorFrom(res));
+    const body = (await res.json()) as { instances?: CopilotInstance[] };
+    return Array.isArray(body.instances) ? body.instances : [];
+};
+
+/**
+ * Runs one turn and feeds the typed event frames to `onEvent` as they arrive.
+ * The stream ends at `done`, `error`, or `awaiting` (the turn paused on a
+ * confirmation; the next request carries the answer).
+ */
+export const streamCopilotTurn = async (
+    body: CopilotWireRequest,
+    password: string,
+    onEvent: (event: CopilotEvent) => void,
+    signal: AbortSignal
+): Promise<void> => {
+    const res = await fetch(copilotUrl("api/ai/chat", password), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        signal,
+    });
+    if (!res.ok) throw new Error(await errorFrom(res));
+    if (!res.body) throw new Error("The copilot answered without a stream");
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+
+    const flushFrame = (frame: string) => {
+        for (const line of frame.split("\n")) {
+            if (!line.startsWith("data:")) continue;
+            const payload = line.slice("data:".length).trim();
+            if (!payload) continue;
+            try {
+                onEvent(JSON.parse(payload) as CopilotEvent);
+            } catch {
+                // a frame that is not JSON is not part of the contract
+            }
+        }
+    };
+
+    for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let cut = buffer.indexOf("\n\n");
+        while (cut >= 0) {
+            flushFrame(buffer.slice(0, cut));
+            buffer = buffer.slice(cut + 2);
+            cut = buffer.indexOf("\n\n");
+        }
+    }
+    if (buffer.trim()) flushFrame(buffer);
+};

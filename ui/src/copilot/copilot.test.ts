@@ -1,0 +1,298 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createPinia, setActivePinia } from "pinia";
+
+import { useMainStore } from "../store";
+import {
+    copilotState,
+    currentSession,
+    initCopilot,
+    refreshInstances,
+    resumeToolCall,
+    sendMessage,
+    setInstance,
+    setPermission,
+    undoView,
+} from "./state";
+import { messageText, toWireMessages, type CopilotMessage } from "./types";
+import { describeView, hasView, viewFromArgs } from "./view";
+import { renderInlineMarkdown } from "./format";
+
+const encoder = new TextEncoder();
+
+const sseBody = (frames: any[]): ReadableStream<Uint8Array> =>
+    new ReadableStream({
+        start(controller) {
+            for (const frame of frames) controller.enqueue(encoder.encode("data: " + JSON.stringify(frame) + "\n\n"));
+            controller.close();
+        },
+    });
+
+const waitFor = async (condition: () => boolean, attempts = 100): Promise<void> => {
+    for (let i = 0; i < attempts; i++) {
+        if (condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    throw new Error("condition was not met in time");
+};
+
+const stubFetch = (framesByCall: any[][]): { fetchMock: any; calls: { url: string; body?: any }[] } => {
+    const calls: { url: string; body?: any }[] = [];
+    const fetchMock = vi.fn(async (input: any, init?: any) => {
+        const url = String(input);
+        calls.push({ url, body: init?.body ? JSON.parse(init.body) : undefined });
+        if (url.includes("api/ai/config")) {
+            return { ok: true, status: 200, json: async () => ({ instances: [{ name: "Fake", model: "fake-model" }] }) } as any;
+        }
+        const frames = framesByCall.length > 0 ? framesByCall.shift()! : [{ t: "done" }];
+        return { ok: true, status: 200, body: sseBody(frames) } as any;
+    });
+    (globalThis as any).fetch = fetchMock;
+    return { fetchMock, calls };
+};
+
+const freshState = () => {
+    copilotState.loaded = true;
+    copilotState.open = true;
+    copilotState.full = false;
+    copilotState.sessions = [];
+    copilotState.currentId = "";
+    copilotState.instances = [{ name: "Fake", model: "fake-model" }];
+    copilotState.instance = "Fake";
+    copilotState.permission = "full";
+    copilotState.running = false;
+    copilotState.notice = "";
+    copilotState.configError = "";
+    localStorage.clear();
+};
+
+describe("copilot transcript helpers", () => {
+    it("turns messages into the wire transcript", () => {
+        const messages: CopilotMessage[] = [
+            { id: "u", role: "user", parts: [{ t: "text", text: "what is failing?" }], createdAt: 1 },
+            {
+                id: "a",
+                role: "assistant",
+                createdAt: 2,
+                parts: [
+                    { t: "text", text: "Mostly " },
+                    { t: "tool", callId: "c1", name: "records", args: { limit: 3 }, status: "ok", result: `{"items":[]}` },
+                    { t: "widget", callId: "c1", kind: "records", props: { limit: 3 } },
+                    { t: "view", callId: "c2", props: { q: "level == 1" } },
+                    { t: "tool", callId: "c3", name: "buffer_reset", args: {}, status: "waiting" },
+                    { t: "confirm", callId: "c3", name: "buffer_reset", args: {}, title: "?", detail: "" },
+                ],
+            },
+            { id: "empty", role: "assistant", parts: [], createdAt: 3 },
+        ];
+
+        const wire = toWireMessages(messages);
+        expect(wire).toHaveLength(2);
+        expect(wire[0]).toEqual({ role: "user", text: "what is failing?" });
+        expect(wire[1].role).toBe("assistant");
+        expect(wire[1].text).toBe("Mostly ");
+        expect(wire[1].toolCalls).toEqual([
+            { id: "c1", name: "records", args: { limit: 3 }, result: `{"items":[]}`, isError: false },
+            { id: "c3", name: "buffer_reset", args: {} },
+        ]);
+        expect(wire[1].toolCalls![1]).not.toHaveProperty("result", "a pending call has no result");
+        expect(messageText(messages[1])).toBe("Mostly ");
+    });
+
+    it("reads the view out of a tool's arguments", () => {
+        expect(viewFromArgs({ q: "level == 1", limit: 3 })).toEqual({ q: "level == 1" });
+        expect(viewFromArgs({ q: "x", from: 10, to: 20, order: "asc", facet: ["Level:error"] })).toEqual({
+            q: "x",
+            from: 10,
+            to: 20,
+            order: "asc",
+            facets: ["Level:error"],
+        });
+        expect(hasView(viewFromArgs({ limit: 3 }))).toBe(false);
+        expect(hasView(viewFromArgs({ q: "" }))).toBe(true);
+        expect(hasView({ reset: true })).toBe(true);
+    });
+
+    it("describes a view change for the chip", () => {
+        expect(describeView({ q: "level == 1", order: "desc" })).toBe(`q: level == 1 · order desc`);
+        expect(describeView({ q: "", reset: true })).toBe("reset filters · query cleared");
+        expect(describeView({ record: 12 })).toBe("record #12");
+        expect(describeView({})).toBe("view");
+    });
+
+    it("escapes HTML in model text before applying inline markdown", () => {
+        const html = renderInlineMarkdown("<script>alert(1)</script> and `code` and **bold**");
+        expect(html).not.toContain("<script>");
+        expect(html).toContain("&lt;script&gt;");
+        expect(html).toContain("<code>code</code>");
+        expect(html).toContain("<strong>bold</strong>");
+    });
+});
+
+describe("copilot state", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+        vi.restoreAllMocks();
+    });
+
+    it("loads the server's instances and keeps the selection", async () => {
+        stubFetch([[]]);
+        await refreshInstances();
+        expect(copilotState.instances).toEqual([{ name: "Fake", model: "fake-model" }]);
+        expect(copilotState.instance).toBe("Fake");
+        expect(copilotState.configError).toBe("");
+
+        setInstance("Other");
+        expect(copilotState.instance).toBe("Other");
+
+        // a selection that no longer exists falls back to the first instance
+        stubFetch([[]]);
+        copilotState.instance = "Gone";
+        await refreshInstances();
+        expect(copilotState.instance).toBe("Fake");
+    });
+
+    it("explains an empty instance list", async () => {
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
+        await refreshInstances();
+        expect(copilotState.instances).toEqual([]);
+        expect(copilotState.configError).toContain("--ai-instances");
+    });
+
+    it("initCopilot creates a session and reads the saved preference", () => {
+        copilotState.loaded = false;
+        localStorage.setItem("logdy.copilot.prefs", JSON.stringify({ open: true, permission: "read", instance: "Fake" }));
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
+        initCopilot();
+        expect(copilotState.sessions.length).toBe(1);
+        expect(copilotState.currentId).toBe(copilotState.sessions[0].id);
+        expect(copilotState.permission).toBe("read");
+        expect(copilotState.open).toBe(true);
+    });
+
+    it("runs a turn: text, tool, widget, view, confirm and resume", async () => {
+        const frames = [
+            { t: "text", d: "Most failures are " },
+            { t: "text", d: "`disk full`." },
+            { t: "tool", callId: "c1", name: "records", args: { limit: 3 }, status: "running" },
+            { t: "tool", callId: "c1", status: "ok", summary: "3 rows", result: `{"items":[]}` },
+            { t: "widget", callId: "c1", kind: "records", props: { limit: 3 } },
+            { t: "tool", callId: "c2", name: "ui_view", args: { q: 'level == "error"' }, status: "running" },
+            { t: "tool", callId: "c2", status: "ok", summary: "view" },
+            { t: "view", callId: "c2", props: { q: 'level == "error"' } },
+            { t: "tool", callId: "c3", name: "buffer_reset", args: {}, status: "running" },
+            { t: "confirm", callId: "c3", name: "buffer_reset", title: "Reset the buffer?", detail: "Everything goes." },
+            { t: "awaiting" },
+        ];
+        const resumed = [
+            { t: "tool", callId: "c3", status: "ok", summary: "reset", result: `{"reset":true}` },
+            { t: "text", d: "Done." },
+            { t: "done", steps: 1 },
+        ];
+        const { calls } = stubFetch([frames, resumed]);
+
+        sendMessage("what is failing?");
+        expect(copilotState.running).toBe(true);
+        await waitFor(() => !copilotState.running);
+
+        const session = currentSession();
+        expect(session.title).toBe("what is failing?");
+        expect(session.messages).toHaveLength(2);
+        const assistant = session.messages[1];
+        const parts = assistant.parts;
+        expect(parts.filter((p) => p.t === "text")).toEqual([{ t: "text", text: "Most failures are `disk full`." }]);
+        const records = parts.find((p) => p.t === "tool" && p.callId === "c1");
+        expect(records).toMatchObject({ status: "ok", summary: "3 rows", result: `{"items":[]}` });
+        expect(parts.find((p) => p.t === "widget")).toMatchObject({ kind: "records", props: { limit: 3 } });
+        expect(parts.find((p) => p.t === "view")).toMatchObject({ props: { q: 'level == "error"' } });
+        expect(parts.find((p) => p.t === "confirm")).toMatchObject({
+            callId: "c3",
+            title: "Reset the buffer?",
+            detail: "Everything goes.",
+        });
+        expect(parts.find((p) => p.t === "tool" && p.callId === "c3")).toMatchObject({ status: "waiting" });
+
+        // the view event went to the table's store
+        const store = useMainStore();
+        expect(store.searchbar).toBe('level == "error"');
+
+        // the transcript the first request carried: the user's message only
+        const first = calls.find((c) => c.url.includes("api/ai/chat"))!;
+        expect(first.body.messages).toEqual([{ role: "user", text: "what is failing?" }]);
+        expect(first.body.instance).toBe("Fake");
+        expect(first.body.permission).toBe("full");
+        expect(first.body.context).toMatchObject({ q: "", rows: 0 });
+
+        // answer the confirmation: the next request carries the approval and
+        // the pending call has no result yet
+        resumeToolCall("c3", true);
+        expect(copilotState.running).toBe(true);
+        await waitFor(() => !copilotState.running);
+
+        const chatCalls = calls.filter((c) => c.url.includes("api/ai/chat"));
+        expect(chatCalls).toHaveLength(2);
+        const second = chatCalls[1].body;
+        expect(second.approvals).toEqual({ c3: true });
+        const assistantWire = second.messages[1];
+        expect(assistantWire.toolCalls.find((c: any) => c.id === "c3")).not.toHaveProperty("result");
+        expect(assistantWire.toolCalls.find((c: any) => c.id === "c1").result).toBe(`{"items":[]}`);
+        expect(second.messages[0]).toEqual({ role: "user", text: "what is failing?" });
+
+        // the resumed turn updated the pending tool and added the final text
+        const after = currentSession().messages[1];
+        expect(after.parts.find((p) => p.t === "tool" && p.callId === "c3")).toMatchObject({ status: "ok" });
+        expect(after.parts[after.parts.length - 1]).toEqual({ t: "text", text: "Done." });
+        expect(after.parts.find((p) => p.t === "confirm")).toMatchObject({ decision: "approved" });
+    });
+
+    it("undo reverts the view and marks the chip", async () => {
+        const store = useMainStore();
+        store.searchbar = "original";
+        stubFetch([
+            [
+                { t: "view", callId: "v1", props: { q: "level == 1" } },
+                { t: "text", d: "ok" },
+                { t: "done" },
+            ],
+        ]);
+
+        sendMessage("show errors");
+        await waitFor(() => !copilotState.running);
+        expect(store.searchbar).toBe("level == 1");
+
+        undoView("v1");
+        expect(store.searchbar).toBe("original");
+        const view = currentSession().messages[1].parts.find((p) => p.t === "view");
+        expect(view).toMatchObject({ undone: true });
+    });
+
+    it("records an error part when the stream fails", async () => {
+        (globalThis as any).fetch = vi.fn(async (input: any) => {
+            if (String(input).includes("api/ai/chat")) {
+                return { ok: false, status: 503, text: async () => JSON.stringify({ error: "The copilot is not configured" }) } as any;
+            }
+            return { ok: true, status: 200, json: async () => ({ instances: [] }) } as any;
+        });
+
+        sendMessage("hi");
+        await waitFor(() => !copilotState.running);
+        const parts = currentSession().messages[1].parts;
+        expect(parts).toEqual([{ t: "error", message: "The copilot is not configured" }]);
+    });
+
+    it("refuses to send without an instance and says why", () => {
+        const { fetchMock } = stubFetch([[]]);
+        copilotState.instance = "";
+        copilotState.configError = "no instances";
+        sendMessage("hi");
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(copilotState.notice).toBe("no instances");
+        expect(currentSession().messages).toHaveLength(1);
+    });
+
+    it("persists the permission picker", () => {
+        setPermission("read");
+        expect(JSON.parse(localStorage.getItem("logdy.copilot.prefs") || "{}").permission).toBe("read");
+    });
+});
