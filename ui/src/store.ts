@@ -1064,7 +1064,10 @@ export const useMainStore = defineStore("main", () => {
         breserQuery.value = query
     }
 
-    watch(searchbar, query => applySearchQuery(query))
+    // flush: "sync" — the query must be applied before the component's watcher
+    // on store.searchbar starts the read (Vue 3.5 runs a component's pre-flush
+    // watchers before the store's, so a batched update would read the old query)
+    watch(searchbar, query => applySearchQuery(query), { flush: "sync" })
 
     // ---------------------------------------------------------------------
     // The window: every row on screen came from the process, already filtered,
@@ -1080,7 +1083,9 @@ export const useMainStore = defineStore("main", () => {
         const selected: Record<string, string[]> = {}
 
         for (const name in facets.value) {
-            const values = facets.value[name].items.filter(item => item.selected).map(item => item.label)
+            // sorted: the selection is a set, and the signature below must not
+            // flip when the sidebar renders the items in another order
+            const values = facets.value[name].items.filter(item => item.selected).map(item => item.label).sort()
             if (values.length > 0) {
                 selected[name] = values
             }

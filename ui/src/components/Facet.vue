@@ -27,7 +27,9 @@ const facetsSorted = computed(() => {
 export type SortPropName = 'count' | 'label'
 const facetItemsSorted = (items: FacetItem[], sortBy: SortPropName) => {
     let dir = sortBy === 'count' ? -1 : 1
-    return items.sort((a, b) => a[sortBy] > b[sortBy] ? 1 * dir : -1 * dir)
+    // a copy: sorting the store's array in place during render put the items
+    // into a display order the facet selection signature then depended on
+    return [...items].sort((a, b) => a[sortBy] > b[sortBy] ? 1 * dir : -1 * dir)
 }
 
 const formatNumber = (num: number): string => {
