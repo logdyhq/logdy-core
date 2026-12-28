@@ -33,8 +33,10 @@ The UI's picker chooses by name. `GET api/ai/config` returns only
 
 ## The UI
 
-- **The rail**: the **Copilot** button in the top bar toggles a 400 px column on
-  the right. Its header carries the **instance picker** (the configured
+- **The rail**: the **Copilot** button in the top bar toggles a column on the
+  right (400 px by default; drag its left edge — or focus the handle and use
+  ←/→ — to resize it between 320 and 760 px, and the width is remembered per
+  browser). Its header carries the **instance picker** (the configured
   instances) and the full-screen and close buttons. While a record's drawer is
   open the rail collapses to a 44 px strip that keeps the conversation; the
   strip's button closes the drawer to bring the rail back.

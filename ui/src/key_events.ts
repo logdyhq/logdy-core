@@ -1,12 +1,36 @@
 import { globalEventBus } from "./event_bus";
 import { useMainStore } from "./store";
 
+/**
+ * Typing must never be read as a shortcut: the copilot's composer, the search
+ * bar and every other editable field keep their own keys (space, n, p, arrows).
+ * The old check knew only INPUT, so a textarea — the composer — did not count.
+ */
+export const isTextEntryTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) {
+    return false
+  }
+  if (target.isContentEditable) {
+    return true
+  }
+  return Boolean(target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='textbox']"))
+}
+
 export const initKeyEventListeners = () => {
 
   const store = useMainStore()
-  document.addEventListener("keydown", (event: KeyboardEvent) => {
+  const onKeyDown = (event: KeyboardEvent) => {
 
-    if (event.target instanceof HTMLElement && event.target.nodeName === 'INPUT') {
+    if (event.defaultPrevented || event.isComposing) {
+      return
+    }
+
+    if (isTextEntryTarget(event.target)) {
+      return
+    }
+
+    // Cmd/Ctrl/Alt+key belongs to the browser or the OS, not to a bare shortcut
+    if (event.metaKey || event.ctrlKey || event.altKey) {
       return
     }
 
@@ -46,6 +70,8 @@ export const initKeyEventListeners = () => {
       return
     }
 
-  });
+  }
 
+  document.addEventListener("keydown", onKeyDown)
+  return () => document.removeEventListener("keydown", onKeyDown)
 }

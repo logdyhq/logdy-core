@@ -5,6 +5,7 @@
 
 /* ---------- the rail (right column of the layout) ---------- */
 .cp-rail {
+    position: relative;
     flex: 0 0 400px;
     width: 400px;
     min-width: 0;
@@ -13,6 +14,34 @@
     flex-direction: column;
     border-left: 1px solid var(--line);
     background: var(--surface);
+}
+/* the drag handle on the rail's left edge: drag it, or focus it and use ←/→ */
+.cp-resize {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -4px;
+    width: 8px;
+    z-index: 6;
+    cursor: col-resize;
+    touch-action: none;
+}
+.cp-resize::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 3px;
+    width: 2px;
+    background: transparent;
+    transition: background 0.12s ease;
+}
+.cp-resize:hover::after,
+.cp-resize:focus-visible::after {
+    background: var(--info);
+}
+.cp-resize:focus-visible {
+    outline: none;
 }
 .cp-rail-strip {
     flex: 0 0 44px;

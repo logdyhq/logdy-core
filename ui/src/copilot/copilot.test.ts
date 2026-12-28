@@ -4,6 +4,10 @@ import { createPinia, setActivePinia } from "pinia";
 
 import { useMainStore } from "../store";
 import {
+    RAIL_WIDTH_DEFAULT,
+    RAIL_WIDTH_MAX,
+    RAIL_WIDTH_MIN,
+    clampCopilotRailWidth,
     copilotState,
     currentSession,
     initCopilot,
@@ -12,6 +16,7 @@ import {
     sendMessage,
     setInstance,
     setPermission,
+    setRailWidth,
     undoView,
 } from "./state";
 import { messageText, toWireMessages, type CopilotMessage } from "./types";
@@ -55,6 +60,7 @@ const freshState = () => {
     copilotState.loaded = true;
     copilotState.open = true;
     copilotState.full = false;
+    copilotState.railWidth = RAIL_WIDTH_DEFAULT;
     copilotState.sessions = [];
     copilotState.currentId = "";
     copilotState.instances = [{ name: "Fake", model: "fake-model" }];
@@ -294,5 +300,44 @@ describe("copilot state", () => {
     it("persists the permission picker", () => {
         setPermission("read");
         expect(JSON.parse(localStorage.getItem("logdy.copilot.prefs") || "{}").permission).toBe("read");
+    });
+});
+
+describe("copilot rail width", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+    });
+
+    it("clamps the width to the rail's bounds", () => {
+        expect(clampCopilotRailWidth(500)).toBe(500);
+        expect(clampCopilotRailWidth(10)).toBe(RAIL_WIDTH_MIN);
+        expect(clampCopilotRailWidth(9999)).toBe(RAIL_WIDTH_MAX);
+        expect(clampCopilotRailWidth(Number.NaN)).toBe(RAIL_WIDTH_DEFAULT);
+        expect(clampCopilotRailWidth(500.4)).toBe(500);
+        // the window's own bound wins when it is tighter
+        expect(clampCopilotRailWidth(600, 450)).toBe(450);
+        // a window too narrow for the minimum still yields the minimum
+        expect(clampCopilotRailWidth(600, 100)).toBe(RAIL_WIDTH_MIN);
+    });
+
+    it("remembers the width across reloads", () => {
+        setRailWidth(520);
+        expect(copilotState.railWidth).toBe(520);
+        expect(JSON.parse(localStorage.getItem("logdy.copilot.prefs") || "{}").railWidth).toBe(520);
+
+        copilotState.loaded = false;
+        copilotState.railWidth = RAIL_WIDTH_DEFAULT;
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
+        initCopilot();
+        expect(copilotState.railWidth).toBe(520);
+    });
+
+    it("ignores a corrupt width preference", () => {
+        localStorage.setItem("logdy.copilot.prefs", JSON.stringify({ open: true, railWidth: "huge" }));
+        copilotState.loaded = false;
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
+        initCopilot();
+        expect(copilotState.railWidth).toBe(RAIL_WIDTH_DEFAULT);
     });
 });

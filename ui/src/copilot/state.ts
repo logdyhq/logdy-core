@@ -25,6 +25,24 @@ const STORAGE_PREFS = "logdy.copilot.prefs";
 const MAX_SESSIONS = 30;
 const MAX_MESSAGES = 400;
 
+/** The rail's width bounds, in px. */
+export const RAIL_WIDTH_DEFAULT = 400;
+export const RAIL_WIDTH_MIN = 320;
+export const RAIL_WIDTH_MAX = 760;
+
+/**
+ * The rail's width, clamped to the bounds and optionally to a maximum the
+ * caller derives from the window. A non-number (a corrupt preference) is the
+ * default width.
+ */
+export const clampCopilotRailWidth = (width: number, max: number = RAIL_WIDTH_MAX): number => {
+    if (typeof width !== "number" || !Number.isFinite(width)) {
+        return RAIL_WIDTH_DEFAULT;
+    }
+    const upper = Math.max(RAIL_WIDTH_MIN, Math.min(RAIL_WIDTH_MAX, max));
+    return Math.min(upper, Math.max(RAIL_WIDTH_MIN, Math.round(width)));
+};
+
 export const copilotState = reactive({
     /** true once the persisted sessions and preferences were read */
     loaded: false,
@@ -32,6 +50,8 @@ export const copilotState = reactive({
     open: false,
     /** the rail is expanded to the whole window */
     full: false,
+    /** the docked rail's width in px; the handle on its left edge changes it */
+    railWidth: RAIL_WIDTH_DEFAULT,
     sessions: [] as CopilotSession[],
     currentId: "",
     instances: [] as CopilotInstance[],
@@ -105,9 +125,8 @@ const notify = () => {
 
 /* --- persistence ----------------------------------------------------------- */
 
-const persist = () => {
+const persistPrefs = () => {
     try {
-        localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(copilotState.sessions.slice(0, MAX_SESSIONS)));
         localStorage.setItem(
             STORAGE_PREFS,
             JSON.stringify({
@@ -115,11 +134,21 @@ const persist = () => {
                 full: copilotState.full,
                 instance: copilotState.instance,
                 permission: copilotState.permission,
+                railWidth: copilotState.railWidth,
             })
         );
     } catch {
         // storage may be unavailable (private mode, quota): the session is still in memory
     }
+};
+
+const persist = () => {
+    try {
+        localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(copilotState.sessions.slice(0, MAX_SESSIONS)));
+    } catch {
+        // storage may be unavailable (private mode, quota): the session is still in memory
+    }
+    persistPrefs();
 };
 
 const looksLikeSession = (value: any): value is CopilotSession =>
@@ -137,6 +166,9 @@ export const initCopilot = () => {
             copilotState.full = Boolean(prefs.full);
             if (typeof prefs.instance === "string") copilotState.instance = prefs.instance;
             copilotState.permission = prefs.permission === "read" ? "read" : "full";
+            if (typeof prefs.railWidth === "number") {
+                copilotState.railWidth = clampCopilotRailWidth(prefs.railWidth);
+            }
         }
         const sessions = JSON.parse(localStorage.getItem(STORAGE_SESSIONS) || "null");
         if (Array.isArray(sessions)) {
@@ -203,6 +235,22 @@ export const setFull = (full: boolean) => {
     if (full) copilotState.open = true;
     persist();
     notify();
+};
+
+/** The rail's width, from the drag handle or the keyboard; remembered. */
+export const setRailWidth = (width: number, max: number = RAIL_WIDTH_MAX) => {
+    copilotState.railWidth = clampCopilotRailWidth(width, max);
+    persistPrefs();
+    notify();
+};
+
+/** Writes the width without re-syncing the runtime (for a running drag). */
+export const previewRailWidth = (width: number, max: number = RAIL_WIDTH_MAX) => {
+    copilotState.railWidth = clampCopilotRailWidth(width, max);
+};
+
+export const commitRailWidth = () => {
+    persistPrefs();
 };
 
 /* --- sessions -------------------------------------------------------------- */
