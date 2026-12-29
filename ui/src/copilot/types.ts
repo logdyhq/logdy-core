@@ -54,7 +54,11 @@ export type CopilotPart =
           detail: string;
           decision?: "approved" | "declined";
       }
-    | { t: "error"; message: string };
+    | { t: "error"; message: string }
+    /// What the turn cost: the prompt, the answer, the cached share of the
+    /// prompt (summed over the turn's completions) and the context the latest
+    /// call took out of the instance's window. UI-only, never replayed.
+    | { t: "usage"; input: number; output: number; cached: number; context: number; window: number };
 
 export type CopilotMessage = {
     id: string;
@@ -69,10 +73,12 @@ export type CopilotSession = {
     messages: CopilotMessage[];
     createdAt: number;
     updatedAt: number;
+    /** archived sessions are out of the active list (kept until deleted) */
+    archived?: boolean;
 };
 
 /** The public half of a server-configured AI instance. */
-export type CopilotInstance = { name: string; model: string };
+export type CopilotInstance = { name: string; model: string; contextTokens?: number };
 
 /** One frame of the chat stream (POST api/ai/chat). */
 export type CopilotEvent =
@@ -92,6 +98,7 @@ export type CopilotEvent =
     | { t: "view"; callId: string; props?: CopilotViewArgs }
     | { t: "confirm"; callId: string; name: string; args?: Record<string, any>; title?: string; detail?: string }
     | { t: "awaiting" }
+    | { t: "usage"; input?: number; output?: number; cached?: number; context?: number; window?: number }
     | { t: "continue"; steps?: number; calls?: number }
     | { t: "done"; steps?: number }
     | { t: "error"; message?: string };

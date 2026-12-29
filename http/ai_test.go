@@ -54,7 +54,7 @@ func TestHandleAIConfig(t *testing.T) {
 	config.UiPass = "secret"
 	config.AIInstances = []AIInstance{
 		{Name: "OpenAI", BaseURL: "https://api.openai.com/v1", Model: "gpt-4o", APIKey: "sk-very-secret"},
-		{Name: "Local", BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5:14b"},
+		{Name: "Local", BaseURL: "http://127.0.0.1:11434/v1", Model: "qwen2.5:14b", ContextTokens: 64000},
 	}
 
 	rec := httptest.NewRecorder()
@@ -63,6 +63,8 @@ func TestHandleAIConfig(t *testing.T) {
 	body := rec.Body.String()
 	assert.Contains(t, body, `"name":"OpenAI"`)
 	assert.Contains(t, body, `"model":"gpt-4o"`)
+	assert.Contains(t, body, `"contextTokens":128000`, "the default context window")
+	assert.Contains(t, body, `"contextTokens":64000`, "an instance's configured context window")
 	assert.NotContains(t, body, "sk-very-secret", "the key never reaches the browser")
 	assert.NotContains(t, body, "api.openai.com", "the endpoint stays server-side")
 
@@ -78,13 +80,14 @@ func TestHandleAIConfig(t *testing.T) {
 // --- provider ----------------------------------------------------------------
 
 type aiRecordedRequest struct {
-	Model     string              `json:"model"`
-	Messages  []aiProviderMessage `json:"messages"`
-	Tools     []aiProviderTool    `json:"tools"`
-	Stream    bool                `json:"stream"`
-	Auth      string              `json:"-"`
-	Path      string              `json:"-"`
-	Requested bool                `json:"-"`
+	Model         string              `json:"model"`
+	Messages      []aiProviderMessage `json:"messages"`
+	Tools         []aiProviderTool    `json:"tools"`
+	Stream        bool                `json:"stream"`
+	StreamOptions map[string]any      `json:"stream_options"`
+	Auth          string              `json:"-"`
+	Path          string              `json:"-"`
+	Requested     bool                `json:"-"`
 }
 
 // fakeAIProvider is a scripted OpenAI-compatible endpoint: every request pops

@@ -62,6 +62,7 @@ const (
 const (
 	aiEventText     = "text"     // {t, d}                      a text delta
 	aiEventThinking = "thinking" // {t, d}                      a reasoning delta (the model's thinking)
+	aiEventUsage    = "usage"    // {t, input, output, cached, context, window}  one completion's token usage
 	aiEventTool     = "tool"     // {t, callId, name, args, status, summary, result, isError}
 	aiEventWidget   = "widget"   // {t, callId, kind, props}    a widget to render (a view of the tool's query)
 	aiEventView     = "view"     // {t, callId, kind, props}    a view change to apply
@@ -127,6 +128,13 @@ type aiEvent struct {
 	Message string          `json:"message,omitempty"`
 	Steps   int             `json:"steps,omitempty"`
 	Calls   int             `json:"calls,omitempty"`
+	// usage: one completion's tokens — the prompt, the answer, the cached part
+	// of the prompt — and the context the model saw against the window.
+	Input   int `json:"input,omitempty"`
+	Output  int `json:"output,omitempty"`
+	Cached  int `json:"cached,omitempty"`
+	Context int `json:"context,omitempty"`
+	Window  int `json:"window,omitempty"`
 }
 
 // aiWidgetKinds maps the operation whose call renders a widget to the widget
@@ -351,6 +359,14 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 			}
 			c.send(aiEvent{T: aiEventError, Message: err.Error()})
 			return
+		}
+		if result.Usage.Input > 0 || result.Usage.Output > 0 {
+			// per completion, not per turn: the browser adds the rounds up and
+			// keeps the last context (the prompt of the newest call)
+			c.send(aiEvent{
+				T: aiEventUsage, Input: result.Usage.Input, Output: result.Usage.Output, Cached: result.Usage.Cached,
+				Context: result.Usage.Input, Window: c.inst.ContextWindow(),
+			})
 		}
 
 		// The provider's arguments go back into the conversation as valid JSON:

@@ -23,11 +23,27 @@ type AIInstance struct {
 	Model string `json:"model"`
 	// APIKey is sent as Authorization: Bearer. Optional for local servers.
 	APIKey string `json:"apiKey"`
+	// ContextTokens is the model's context window, as the UI reports it. Optional:
+	// DefaultAIContextTokens when the configuration does not name one.
+	ContextTokens int `json:"contextTokens"`
 }
 
 // DefaultAIBaseURL is the OpenAI-compatible endpoint used when an instance
 // does not name one.
 const DefaultAIBaseURL = "https://api.openai.com/v1"
+
+// DefaultAIContextTokens is the context window assumed for an instance that
+// does not configure contextTokens. Only the indicator's denominator: the
+// provider's own usage report is what says how full the window is.
+const DefaultAIContextTokens = 128000
+
+// ContextWindow is the instance's context window, or the default.
+func (i AIInstance) ContextWindow() int {
+	if i.ContextTokens > 0 {
+		return i.ContextTokens
+	}
+	return DefaultAIContextTokens
+}
 
 // ParseAIInstances reads --ai-instances / LOGDY_AI_INSTANCES: a JSON array of
 // {name, baseURL, model, apiKey}, or a single object for the one-instance
@@ -87,8 +103,9 @@ func (c *Config) aiInstanceByName(name string) (AIInstance, bool) {
 // aiInstanceInfo is the public half of an instance: what the picker may see.
 // The key and the endpoint stay on the server.
 type aiInstanceInfo struct {
-	Name  string `json:"name"`
-	Model string `json:"model"`
+	Name          string `json:"name"`
+	Model         string `json:"model"`
+	ContextTokens int    `json:"contextTokens"`
 }
 
 type aiConfigResponse struct {
@@ -113,7 +130,7 @@ func handleAIConfig(config *Config) http.HandlerFunc {
 
 		resp := aiConfigResponse{Instances: make([]aiInstanceInfo, 0, len(config.AIInstances))}
 		for _, inst := range config.AIInstances {
-			resp.Instances = append(resp.Instances, aiInstanceInfo{Name: inst.Name, Model: inst.Model})
+			resp.Instances = append(resp.Instances, aiInstanceInfo{Name: inst.Name, Model: inst.Model, ContextTokens: inst.ContextWindow()})
 		}
 
 		w.Header().Set("Content-Type", "application/json")

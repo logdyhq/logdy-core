@@ -97,6 +97,7 @@ whole transcript; the server is stateless (the transcript is the state):
 | --- | --- | --- |
 | `text` | `d` | a text delta |
 | `thinking` | `d` | a reasoning delta (the model's `reasoning_content`) — shown in the chat as a live thinking block; it is progress for the user and is never replayed to the model |
+| `usage` | `input`, `output`, `cached`, `context`, `window` | one completion's token usage (the provider's `usage` chunk: prompt, completion, cached part of the prompt) and the context the latest call took out of the instance's window |
 | `tool` | `callId`, `name`, `args`, `status`, `summary`, `result`, `isError` | a tool call: `running`, then `ok` / `error` / `denied` / `blocked` |
 | `widget` | `callId`, `kind`, `props` | render a widget: the closed catalog `records`, `histogram`, `signatures`, `facets`, `sources`, `link` — a live view of the tool's query, rendered by the UI from the read API |
 | `view` | `callId`, `kind: "ui_view"`, `props` | apply a view change: `q`, `from`/`to` (ms), `order`, `facets` (`Name:value`), `record` (open its drawer), `reset` |
@@ -218,6 +219,35 @@ with `file`, `source`, `service`, `unit`, `container`, `container_id`, `port`,
 no `field:value` syntax, so `origin:trader-out.log` is a parse error and
 `origin.file == "…"` is the query. A "query error: parsing errors" result is
 told to be fixed and retried rather than repeated.
+
+### Markdown in a reply
+
+The assistant's text renders as block markdown (`markdown-it`, `html: false`,
+`linkify`): paragraphs, headings, lists, code blocks, tables (GFM) and links
+opening in a new tab. Raw HTML in a reply is escaped and never rendered, and
+script-bearing link targets (`javascript:` and friends) are refused by the
+renderer — the model cannot inject markup.
+
+### Token usage and the context window
+
+Every completion is asked for its usage (`stream_options.include_usage`); the
+provider's `usage` chunk (OpenAI's `prompt_tokens_details.cached_tokens`, with
+DeepSeek's `prompt_cache_hit_tokens` as the fallback) becomes a `usage` event.
+The chat adds the turn's completions up and shows a line under the answer:
+input, output, cached, and how much of the instance's context window the
+latest request took — a small meter plus `context 2.0k / 128k (2%)`. The
+window size is the instance's `contextTokens` (in `--ai-instances`), default
+128000; `GET api/ai/config` publishes it next to the name and model. Using
+tokens is a UI-only part of the message: the wire transcript never carries it.
+
+### Sessions: rename, archive
+
+In full screen the session list has a rename (✎, or double-click the title)
+and an archive (▣) control next to delete. An archived session leaves the
+active list; "Archived (N)" reveals the archive where it can be restored
+(↺) or deleted. Archiving the open conversation moves to the next active
+session (or a fresh one) and the address bar follows. The flag lives in the
+session in the browser's storage with everything else.
 
 ### Reasoning in the chat
 

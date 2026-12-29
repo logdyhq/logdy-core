@@ -100,11 +100,13 @@ export const currentMessages = (): CopilotMessage[] =>
 
 /** The list of sessions as the thread list adapter wants it. */
 export const sessionList = () =>
-    copilotState.sessions.map((session) => ({
-        id: session.id,
-        status: "regular" as const,
-        title: session.title || "New chat",
-    }));
+    copilotState.sessions
+        .filter((session) => !session.archived)
+        .map((session) => ({
+            id: session.id,
+            status: "regular" as const,
+            title: session.title || "New chat",
+        }));
 
 /* --- change notification -------------------------------------------------- */
 
@@ -231,8 +233,9 @@ export const initCopilot = () => {
 
     if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
     applyCopilotUrl();
-    if (!copilotState.sessions.some((session) => session.id === copilotState.currentId)) {
-        copilotState.currentId = copilotState.sessions[0].id;
+    const current = copilotState.sessions.find((session) => session.id === copilotState.currentId);
+    if (!current || current.archived) {
+        copilotState.currentId = nextActiveSession();
     }
     syncCopilotUrl();
     notify();
@@ -327,13 +330,53 @@ export const selectSession = (id: string) => {
     notify();
 };
 
+/** The next session to show when the current one leaves: an active one, or a fresh one. */
+const nextActiveSession = (): string => {
+    const active = copilotState.sessions.find((session) => !session.archived);
+    if (active) return active.id;
+    const fresh = createSession();
+    copilotState.sessions.unshift(fresh);
+    return fresh.id;
+};
+
 export const deleteSession = (id: string) => {
     copilotState.sessions = copilotState.sessions.filter((session) => session.id !== id);
     if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
-    if (copilotState.currentId === id) copilotState.currentId = copilotState.sessions[0].id;
+    if (copilotState.currentId === id) copilotState.currentId = nextActiveSession();
     copilotState.urlNotice = "";
     persist();
     syncCopilotUrl();
+    notify();
+};
+
+/** Renames a session: the title is what the sidebar and the header show. */
+export const renameSession = (id: string, title: string) => {
+    const session = copilotState.sessions.find((item) => item.id === id);
+    if (!session) return;
+    session.title = title.trim().replace(/\s+/g, " ").slice(0, 80);
+    session.updatedAt = Date.now();
+    persist();
+    notify();
+};
+
+/** Archives a session: it leaves the active list (Archived shows it again). */
+export const archiveSession = (id: string) => {
+    const session = copilotState.sessions.find((item) => item.id === id);
+    if (!session || session.archived) return;
+    session.archived = true;
+    if (copilotState.currentId === id) {
+        copilotState.currentId = nextActiveSession();
+        syncCopilotUrl();
+    }
+    persist();
+    notify();
+};
+
+export const unarchiveSession = (id: string) => {
+    const session = copilotState.sessions.find((item) => item.id === id);
+    if (!session || !session.archived) return;
+    session.archived = false;
+    persist();
     notify();
 };
 
@@ -540,6 +583,32 @@ const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
                 title: event.title || `Run ${event.name}?`,
                 detail: event.detail ?? "",
             });
+            break;
+        }
+        case "usage": {
+            // one completion's numbers: the turn adds the rounds up, the
+            // context is the prompt of the newest call. The part always stays
+            // at the end of the message so the line renders under the answer.
+            const index = assistant.parts.findIndex((part) => part.t === "usage");
+            const existing = index >= 0 ? assistant.parts[index] : undefined;
+            const input = event.input ?? 0;
+            const output = event.output ?? 0;
+            const cached = event.cached ?? 0;
+            const context = event.context ?? 0;
+            const window = event.window ?? 0;
+            const next: CopilotPart =
+                existing && existing.t === "usage"
+                    ? {
+                          t: "usage",
+                          input: existing.input + input,
+                          output: existing.output + output,
+                          cached: existing.cached + cached,
+                          context: context || existing.context,
+                          window: window || existing.window,
+                      }
+                    : { t: "usage", input, output, cached, context, window };
+            if (index >= 0) assistant.parts.splice(index, 1);
+            assistant.parts.push(next);
             break;
         }
         case "error": {

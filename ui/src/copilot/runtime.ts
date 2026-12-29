@@ -50,6 +50,19 @@ const toThreadMessage = (message: CopilotMessage) => {
                     data: { text: part.text, done: Boolean(part.done) },
                 });
                 break;
+            case "usage":
+                content.push({
+                    type: "data",
+                    name: "usage",
+                    data: {
+                        input: part.input,
+                        output: part.output,
+                        cached: part.cached,
+                        context: part.context,
+                        window: part.window,
+                    },
+                });
+                break;
             case "tool":
                 content.push({
                     type: "tool-call",

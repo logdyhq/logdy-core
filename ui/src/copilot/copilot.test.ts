@@ -7,9 +7,13 @@ import {
     RAIL_WIDTH_DEFAULT,
     RAIL_WIDTH_MAX,
     RAIL_WIDTH_MIN,
+    archiveSession,
     clampCopilotRailWidth,
     copilotState,
     newSession,
+    renameSession,
+    sessionList,
+    unarchiveSession,
     setFull,
     setOpen,
     currentSession,
@@ -24,7 +28,7 @@ import {
 } from "./state";
 import { messageText, toWireMessages, type CopilotMessage } from "./types";
 import { describeView, hasView, viewFromArgs } from "./view";
-import { prettyValue, renderInlineMarkdown } from "./format";
+import { prettyValue, renderInlineMarkdown, renderMarkdown, tokensLabel } from "./format";
 
 const encoder = new TextEncoder();
 
@@ -148,6 +152,89 @@ describe("copilot transcript helpers", () => {
         expect(html).toContain("&lt;script&gt;");
         expect(html).toContain("<code>code</code>");
         expect(html).toContain("<strong>bold</strong>");
+    });
+
+    it("renders markdown blocks, tables and code without letting the model inject markup", () => {
+        const html = renderMarkdown(
+            [
+                "First **point** and `code`.",
+                "",
+                "| name | count |",
+                "| --- | --- |",
+                "| error | 3 |",
+                "",
+                "```json",
+                '{"a": 1}',
+                "```",
+                "",
+                "<script>alert(1)</script>",
+                "",
+                "[bad](javascript:alert(1)) [ok](https://example.com)",
+            ].join("\n")
+        );
+        expect(html).toContain("<table>");
+        expect(html).toContain("<th>name</th>");
+        expect(html).toContain("<td>error</td>");
+        expect(html).toContain("<strong>point</strong>");
+        expect(html).toContain("<code>code</code>");
+        expect(html).toContain('<pre><code class="language-json">');
+        expect(html).not.toContain("<script>");
+        expect(html).toContain("&lt;script&gt;");
+        expect(html).not.toContain('href="javascript');
+        expect(html).toContain('target="_blank"');
+        expect(html).toContain("https://example.com");
+    });
+
+    it("labels token counts compactly", () => {
+        expect(tokensLabel(0)).toBe("0");
+        expect(tokensLabel(842)).toBe("842");
+        expect(tokensLabel(1234)).toBe("1.2k");
+        expect(tokensLabel(45300)).toBe("45k");
+        expect(tokensLabel(128000)).toBe("128k");
+        expect(tokensLabel(1300000)).toBe("1.3M");
+    });
+});
+
+describe("copilot sessions", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+    });
+
+    it("renames, archives and restores sessions", () => {
+        copilotState.sessions = [
+            { id: "a", title: "first", messages: [], createdAt: 1, updatedAt: 3 },
+            { id: "b", title: "second", messages: [], createdAt: 2, updatedAt: 2 },
+        ];
+        copilotState.currentId = "a";
+
+        renameSession("a", "  renamed   chat  ");
+        expect(copilotState.sessions[0].title).toBe("renamed chat");
+
+        archiveSession("a");
+        expect(copilotState.sessions[0].archived).toBe(true);
+        expect(copilotState.currentId).toBe("b");
+        expect(sessionList().map((item) => item.id)).toEqual(["b"]);
+
+        unarchiveSession("a");
+        expect(copilotState.sessions[0].archived).toBe(false);
+        expect(sessionList().map((item) => item.id)).toEqual(["a", "b"]);
+
+        // archiving every session leaves a fresh one current and active
+        archiveSession("a");
+        archiveSession("b");
+        const active = copilotState.sessions.filter((item) => !item.archived);
+        expect(active).toHaveLength(1);
+        expect(copilotState.currentId).toBe(active[0].id);
+    });
+
+    it("keeps archived sessions out of the wire thread list but still in the store", () => {
+        copilotState.sessions = [
+            { id: "a", title: "first", messages: [], createdAt: 1, updatedAt: 3, archived: true },
+            { id: "b", title: "second", messages: [], createdAt: 2, updatedAt: 2 },
+        ];
+        expect(sessionList().map((item) => item.id)).toEqual(["b"]);
+        expect(copilotState.sessions).toHaveLength(2);
     });
 });
 
@@ -344,6 +431,33 @@ describe("copilot state", () => {
             { t: "thinking", text: "First thought.", done: true },
             { t: "thinking", text: "Second thought.", done: true },
         ]);
+    });
+
+    it("sums the turn's token usage in a part at the end of the message and never replays it", async () => {
+        stubFetch([
+            [
+                { t: "text", d: "One." },
+                { t: "usage", input: 1200, output: 300, cached: 800, context: 1200, window: 128000 },
+                { t: "tool", callId: "c1", name: "meta", args: {}, status: "running" },
+                { t: "tool", callId: "c1", status: "ok", summary: "x", result: "{}" },
+                { t: "text", d: "Two." },
+                { t: "usage", input: 2600, output: 200, cached: 1500, context: 2600, window: 128000 },
+                { t: "done" },
+            ],
+        ]);
+        sendMessage("cost?");
+        await waitFor(() => !copilotState.running);
+        const parts = currentSession().messages[1].parts;
+        expect(parts.filter((part) => part.t === "usage")).toHaveLength(1);
+        expect(parts[parts.length - 1]).toEqual({
+            t: "usage",
+            input: 3800,
+            output: 500,
+            cached: 2300,
+            context: 2600,
+            window: 128000,
+        });
+        expect(JSON.stringify(toWireMessages(currentSession().messages))).not.toContain("usage");
     });
 
     it("marks a quiet turn as waiting for the model", async () => {

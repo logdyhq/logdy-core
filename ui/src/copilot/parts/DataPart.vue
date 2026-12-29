@@ -6,6 +6,7 @@ import ViewChip from "./ViewChip.vue";
 import ConfirmCard from "./ConfirmCard.vue";
 import ErrorPart from "./ErrorPart.vue";
 import ThinkingBlock from "./ThinkingBlock.vue";
+import UsageLine from "./UsageLine.vue";
 
 // The copilot's structured parts: a widget (a live view of a query), a view
 // change, a confirmation card, an error. Data parts only ever come from the
@@ -30,6 +31,14 @@ const data = computed<any>(() => part.value?.data ?? {});
     />
     <ConfirmCard v-else-if="name === 'confirm'" :data="data" />
     <ThinkingBlock v-else-if="name === 'thinking'" :text="data.text ?? ''" :done="!!data.done" />
+    <UsageLine
+        v-else-if="name === 'usage'"
+        :input="data.input ?? 0"
+        :output="data.output ?? 0"
+        :cached="data.cached ?? 0"
+        :context="data.context ?? 0"
+        :window="data.window ?? 0"
+    />
     <ErrorPart v-else-if="name === 'error'" :message="data.message ?? 'The copilot failed.'" />
     <pre v-else class="cp-json">{{ JSON.stringify(data) }}</pre>
 </template>

@@ -1,5 +1,7 @@
 /** Small formatting helpers the copilot parts share. */
 
+import MarkdownIt from "markdown-it";
+
 export const escapeHtml = (text: string): string =>
     text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
@@ -13,6 +15,33 @@ export const renderInlineMarkdown = (text: string): string => {
     out = out.replace(/`([^`\n]+)`/g, "<code>$1</code>");
     out = out.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
     return out;
+};
+
+/**
+ * The block markdown of a model reply: paragraphs, lists, code blocks, tables
+ * (GFM), links. Raw HTML is not rendered (markdown-it escapes it), so the
+ * model cannot inject markup; links open in a new tab, and markdown-it refuses
+ * script-bearing targets (javascript: and friends).
+ */
+const markdown = new MarkdownIt({ html: false, linkify: true, breaks: true });
+const renderToken = markdown.renderer.rules.link_open;
+markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
+    tokens[idx].attrSet("target", "_blank");
+    tokens[idx].attrSet("rel", "noopener noreferrer");
+    return renderToken ? renderToken(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options);
+};
+
+export const renderMarkdown = (text: string): string => markdown.render(text);
+
+/** "8", "1.2k", "12k", "128k", "1.3M": a compact token count. */
+export const tokensLabel = (tokens: number): string => {
+    if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+    if (tokens < 1000) return String(Math.round(tokens));
+    if (tokens < 1000000) {
+        const thousands = tokens / 1000;
+        return `${thousands >= 10 ? Math.round(thousands) : thousands.toFixed(1)}k`;
+    }
+    return `${(tokens / 1000000).toFixed(1)}M`;
 };
 
 /** A unix-millisecond timestamp as HH:mm:ss in the browser's zone. */

@@ -57,6 +57,40 @@ type aiStreamResult struct {
 	Reasoning    string
 	ToolCalls    []aiProviderToolCall
 	FinishReason string
+	Usage        aiUsage
+}
+
+// aiUsage is what the provider reported for one completion: the prompt, the
+// completion and the part of the prompt it served from its prompt cache.
+type aiUsage struct {
+	Input  int `json:"input"`
+	Output int `json:"output"`
+	Cached int `json:"cached"`
+}
+
+// aiUsageWire is the usage object of the chat-completions response: OpenAI's
+// shape (prompt_tokens_details.cached_tokens), with DeepSeek's
+// prompt_cache_hit_tokens as the fallback for the cached part.
+type aiUsageWire struct {
+	PromptTokens         int `json:"prompt_tokens"`
+	CompletionTokens     int `json:"completion_tokens"`
+	PromptCacheHitTokens int `json:"prompt_cache_hit_tokens"`
+	PromptTokensDetails  *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u *aiUsageWire) usage() aiUsage {
+	if u == nil {
+		return aiUsage{}
+	}
+	out := aiUsage{Input: u.PromptTokens, Output: u.CompletionTokens}
+	if u.PromptTokensDetails != nil && u.PromptTokensDetails.CachedTokens > 0 {
+		out.Cached = u.PromptTokensDetails.CachedTokens
+	} else {
+		out.Cached = u.PromptCacheHitTokens
+	}
+	return out
 }
 
 // aiProviderClient has no overall timeout: a stream lives as long as the model
@@ -95,11 +129,17 @@ func (e aiRetryable) Unwrap() error { return e.err }
 // tool calls and the finish reason are returned when the stream ends.
 func aiChatCompletion(ctx context.Context, inst AIInstance, messages []aiProviderMessage, tools []aiProviderTool, onText func(string), onThinking func(string)) (aiStreamResult, error) {
 	payload, err := json.Marshal(struct {
-		Model    string              `json:"model"`
-		Messages []aiProviderMessage `json:"messages"`
-		Tools    []aiProviderTool    `json:"tools,omitempty"`
-		Stream   bool                `json:"stream"`
-	}{Model: inst.Model, Messages: messages, Tools: tools, Stream: true})
+		Model         string              `json:"model"`
+		Messages      []aiProviderMessage `json:"messages"`
+		Tools         []aiProviderTool    `json:"tools,omitempty"`
+		Stream        bool                `json:"stream"`
+		StreamOptions map[string]any      `json:"stream_options,omitempty"`
+	}{
+		Model: inst.Model, Messages: messages, Tools: tools, Stream: true,
+		// the usage of a streamed answer comes in a final chunk, and OpenAI's
+		// endpoint only sends it when it is asked
+		StreamOptions: map[string]any{"include_usage": true},
+	})
 	if err != nil {
 		return aiStreamResult{}, err
 	}
@@ -254,6 +294,7 @@ func aiReadWhole(raw []byte, onText, onThinking func(string)) (aiStreamResult, e
 			} `json:"message"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Usage *aiUsageWire `json:"usage"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
@@ -268,7 +309,7 @@ func aiReadWhole(raw []byte, onText, onThinking func(string)) (aiStreamResult, e
 		return aiStreamResult{}, fmt.Errorf("the model endpoint returned no choices")
 	}
 
-	out := aiStreamResult{FinishReason: resp.Choices[0].FinishReason}
+	out := aiStreamResult{FinishReason: resp.Choices[0].FinishReason, Usage: resp.Usage.usage()}
 	out.Reasoning = aiReasoningText(resp.Choices[0].Message.ReasoningContent, resp.Choices[0].Message.Reasoning)
 	if out.Reasoning != "" && onThinking != nil {
 		onThinking(out.Reasoning)
@@ -316,6 +357,7 @@ type aiChatAccumulator struct {
 	finishReason string
 	hasFinish    bool
 	selfIndex    int
+	usage        aiUsage
 }
 
 func (a *aiChatAccumulator) consumeChunk(data string, onText, onThinking func(string)) error {
@@ -336,12 +378,16 @@ func (a *aiChatAccumulator) consumeChunk(data string, onText, onThinking func(st
 			} `json:"delta"`
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
+		Usage *aiUsageWire `json:"usage"`
 		Error *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
 	if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 		return fmt.Errorf("unreadable stream chunk from the model endpoint: %v", err)
+	}
+	if chunk.Usage != nil && (chunk.Usage.PromptTokens > 0 || chunk.Usage.CompletionTokens > 0) {
+		a.usage = chunk.Usage.usage()
 	}
 	if chunk.Error != nil && chunk.Error.Message != "" {
 		return fmt.Errorf("the model endpoint reported an error: %s", chunk.Error.Message)
@@ -389,7 +435,7 @@ func (a *aiChatAccumulator) addToolDelta(index int, id, name, args string) {
 }
 
 func (a *aiChatAccumulator) result() aiStreamResult {
-	out := aiStreamResult{Text: a.text.String(), Reasoning: a.reasoning.String(), ToolCalls: a.calls}
+	out := aiStreamResult{Text: a.text.String(), Reasoning: a.reasoning.String(), ToolCalls: a.calls, Usage: a.usage}
 	if a.hasFinish {
 		out.FinishReason = a.finishReason
 	}

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed } from "vue";
 import { useAuiState } from "@assistant-ui/vue";
-import { renderInlineMarkdown } from "../format";
+import { renderMarkdown } from "../format";
 
-// Inline markdown over escaped text: the model's reply never injects markup.
+// Block markdown (paragraphs, lists, code, tables) rendered from text whose
+// raw HTML is escaped: the model's reply never injects markup of its own.
 const text = useAuiState((s) => (s.part.type === "text" ? s.part.text : ""));
-const html = computed(() => renderInlineMarkdown(text.value));
+const html = computed(() => renderMarkdown(text.value));
 </script>
 
 <template>
-    <p class="cp-text" v-html="html"></p>
+    <div class="cp-text cp-md" v-html="html"></div>
 </template>

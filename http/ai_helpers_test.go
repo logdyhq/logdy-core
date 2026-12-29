@@ -1074,3 +1074,71 @@ func TestAISystemPromptTeachesTheQueryLanguage(t *testing.T) {
 	assert.Contains(t, prompt, "@contains")
 	assert.Contains(t, prompt, "query error: parsing errors")
 }
+
+func TestAIChatReportsUsage(t *testing.T) {
+	usageChunk := `{"choices":[],"usage":{"prompt_tokens":120,"completion_tokens":35,"prompt_tokens_details":{"cached_tokens":64}}}`
+	step := strings.Replace(aiSSEStep("Hi there."), "data: [DONE]", "data: "+usageChunk+"\n\ndata: [DONE]", 1)
+	provider := newFakeAIProvider(t, step)
+	f := newHandlersFixture(t)
+
+	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "hi"}},
+	})
+	var usage *aiEvent
+	for i := range events {
+		if events[i].T == aiEventUsage {
+			usage = &events[i]
+		}
+	}
+	require.NotNil(t, usage)
+	assert.Equal(t, 120, usage.Input, "the prompt")
+	assert.Equal(t, 35, usage.Output, "the answer")
+	assert.Equal(t, 64, usage.Cached, "the cached share of the prompt")
+	assert.Equal(t, 120, usage.Context, "the context the model saw")
+	assert.Equal(t, DefaultAIContextTokens, usage.Window)
+
+	// DeepSeek reports the cached part as prompt_cache_hit_tokens; the window
+	// comes from the instance's configuration when it names one
+	deepseek := `{"choices":[],"usage":{"prompt_tokens":200,"completion_tokens":10,"prompt_cache_hit_tokens":128}}`
+	step = strings.Replace(aiSSEStep("ok"), "data: [DONE]", "data: "+deepseek+"\n\ndata: [DONE]", 1)
+	provider = newFakeAIProvider(t, step)
+	inst := provider.instance("OpenAI")
+	inst.ContextTokens = 64000
+	events = chatEvents(t, aiChatConfig(inst), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "hi"}},
+	})
+	usage = nil
+	for i := range events {
+		if events[i].T == aiEventUsage {
+			usage = &events[i]
+		}
+	}
+	require.NotNil(t, usage)
+	assert.Equal(t, 200, usage.Input)
+	assert.Equal(t, 10, usage.Output)
+	assert.Equal(t, 128, usage.Cached)
+	assert.Equal(t, 64000, usage.Window)
+
+	// the request asks for the usage of a streamed answer
+	requests := provider.recorded()
+	require.NotEmpty(t, requests)
+	assert.Equal(t, true, requests[0].StreamOptions["include_usage"])
+}
+
+func TestAIUsageWireShapes(t *testing.T) {
+	assert.Equal(t, aiUsage{}, (*aiUsageWire)(nil).usage())
+	u := (&aiUsageWire{PromptTokens: 9, CompletionTokens: 2}).usage()
+	assert.Equal(t, aiUsage{Input: 9, Output: 2}, u)
+	u = (&aiUsageWire{PromptTokens: 9, PromptCacheHitTokens: 4}).usage()
+	assert.Equal(t, 4, u.Cached)
+	details := &aiUsageWire{PromptTokens: 9, PromptCacheHitTokens: 4, PromptTokensDetails: &struct {
+		CachedTokens int `json:"cached_tokens"`
+	}{CachedTokens: 6}}
+	assert.Equal(t, 6, details.usage().Cached, "OpenAI's details win over the DeepSeek field")
+	inst := AIInstance{}
+	assert.Equal(t, DefaultAIContextTokens, inst.ContextWindow())
+	inst.ContextTokens = 32000
+	assert.Equal(t, 32000, inst.ContextWindow())
+}
