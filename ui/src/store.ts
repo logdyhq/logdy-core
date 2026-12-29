@@ -8,6 +8,7 @@ import { RecordsPage, RecordsQuery, DataSource, QueryError, Histogram, DEFAULT_S
 import { bucketsForWidth, clampChartHeight, formatDuration } from "./timeline";
 import { isDemoMode } from "./demo-mode";
 import { buildRowContent } from "./rows";
+import { displayShift } from "./scroll";
 import { formatGroupValue, ORIGIN_GROUP } from "./origins";
 import type { CopilotViewArgs, CopilotViewSnapshot } from "./copilot/types";
 import moment from "moment";
@@ -121,7 +122,6 @@ export const useMainStore = defineStore("main", () => {
      *  Columns step (the picker reads and clears it on mount). */
     const sourcesOpenColumns = ref<boolean>(false)
     const password = ref<string>("")
-    const stickedToBottom = ref<boolean>(false)
     const rows = ref<Row[]>([])
     const rowsIds = ref<Record<string, boolean>>({})
     // Row marks are browser-side and keyed by record id, so a page reload or
@@ -208,7 +208,8 @@ export const useMainStore = defineStore("main", () => {
         idx?: number
     }>({})
 
-    const layout = ref<Layout>(new Layout('main', { leftColWidth: 300, drawerColWidth: 900, maxMessages: 1000, middlewares: [], entriesOrder: 'desc' }))
+    // oldest on top, newest at the bottom: the order a log tail reads in
+    const layout = ref<Layout>(new Layout('main', { leftColWidth: 300, drawerColWidth: 900, maxMessages: 1000, middlewares: [], entriesOrder: 'asc' }))
 
     let confirmFn: (() => void) | null = null;
 
@@ -759,7 +760,7 @@ export const useMainStore = defineStore("main", () => {
         if (view.reset) {
             searchbar.value = ""
             clearFacetSelection()
-            layout.value.settings.entriesOrder = "desc"
+            layout.value.settings.entriesOrder = "asc"
             applyTimeframe({ from: 0, to: 0 })
             changed = true
         }
@@ -1379,9 +1380,15 @@ export const useMainStore = defineStore("main", () => {
                 // walking back stops following the process
                 following.value = false
             } else {
+                const before = rows.value.map(row => row.id)
                 page.value = result
                 following.value = true
                 shift = { added: result.items.length, addedAt: "top", dropped: 0, droppedAt: null }
+                // a refresh replaces the page with the newest one: the rows
+                // the reader is looking at shift by however many arrived (and
+                // however many fell off the other end)
+                const after = result.items.map(item => item.id)
+                replaceShift.value = displayShift(before, after, layout.value.settings.entriesOrder === "desc")
             }
 
             rebuildRows()
@@ -1861,6 +1868,18 @@ export const useMainStore = defineStore("main", () => {
         return `read in ${formatDuration(elapsed)}`
     })
 
+    /**
+     * How a replace load moved the rows the reader was looking at, in rows (+
+     * down, - up): a live refresh of the newest page replaces it, and the
+     * table keeps the viewport on the same rows while the user is scrolled
+     * away from the newest edge. null when the new page is not a shift of the
+     * old one (a new query, a jump). The table applies it and clears it.
+     */
+    const replaceShift = ref<number | null>(null)
+    const clearReplaceShift = () => {
+        replaceShift.value = null
+    }
+
     /** True while the window shows the newest records and follows new ones. */
     const following = ref<boolean>(true)
     let refreshTimer: ReturnType<typeof setTimeout> | null = null
@@ -1919,7 +1938,6 @@ export const useMainStore = defineStore("main", () => {
         setPassword,
         getPassword,
 
-        stickedToBottom,
 
         resetAllFiltersAndFacets,
         filterCorrelated,
@@ -1980,6 +1998,8 @@ export const useMainStore = defineStore("main", () => {
         droppedCount: computed(() => page.value?.dropped ?? 0),
         markNewData,
         following,
+        replaceShift,
+        clearReplaceShift,
         facetSelectionSignature,
 
         facets,

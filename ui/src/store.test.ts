@@ -241,6 +241,33 @@ describe("page based view", () => {
         vi.useRealTimers()
     })
 
+    it("reports how far a refresh moved the rows the reader is looking at", async () => {
+        vi.useFakeTimers()
+
+        // the default display is oldest-on-top: the page [m3,m2,m1] shows as
+        // m1,m2,m3; a refresh that brings m5,m4 drops m1 and shifts the rest up
+        const { source } = fakeSource(async query => {
+            if (query.afterSeq !== undefined) {
+                return page()
+            }
+            return calls++ === 0
+                ? page()
+                : page({ items: [message(5), message(4), message(3), message(2)], firstSeq: 2, lastSeq: 5 })
+        })
+        let calls = 0
+        store.setDataSource(source)
+        await store.loadPage()
+        expect(store.replaceShift).toBeNull()
+
+        store.markNewData()
+        await vi.advanceTimersByTimeAsync(600)
+
+        expect(store.replaceShift).toBe(-1)
+        store.clearReplaceShift()
+        expect(store.replaceShift).toBeNull()
+        vi.useRealTimers()
+    })
+
     it("ignores new data once the user scrolled back", async () => {
         vi.useFakeTimers()
 
@@ -670,8 +697,17 @@ describe("paging the window", () => {
 
         await store.loadNewer()
 
-        expect(store.displayRows.map(row => row.msg.seq)).toEqual([5, 4, 2, 1])
+        // the default display is oldest on top: the newer records land at the bottom
+        expect(store.displayRows.map(row => row.msg.seq)).toEqual([1, 2, 4, 5])
         expect(store.hasNewer).toBe(false)
+    })
+
+    it("shows the newest page oldest-first by default", async () => {
+        const { source } = fakeSource(async () => page())
+        store.setDataSource(source)
+        await store.loadPage()
+
+        expect(store.displayRows.map(row => row.msg.seq)).toEqual([1, 2, 3])
     })
 
     it("does not load newer when the window already reaches the newest records", async () => {
@@ -1177,10 +1213,11 @@ describe("jumping between marked lines (issue #88)", () => {
         store.displayRows[1].starred = true
         store.displayRows[2].starred = true
 
+        // oldest on top: the marks sit on seq 2 and 3
         expect(store.jumpToMarked(1)?.msg.seq).toBe(2)
-        expect(store.jumpToMarked(1)?.msg.seq).toBe(1)
+        expect(store.jumpToMarked(1)?.msg.seq).toBe(3)
         expect(store.jumpToMarked(1)?.msg.seq).toBe(2)
-        expect(store.jumpToMarked(-1)?.msg.seq).toBe(1)
+        expect(store.jumpToMarked(-1)?.msg.seq).toBe(3)
     })
 
     it("returns nothing when no row is marked", async () => {

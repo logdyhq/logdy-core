@@ -4,7 +4,7 @@ import type { Column, Message, Settings } from "./types"
 
 const settings = (): Settings => ({
     maxMessages: 1000,
-    entriesOrder: "desc",
+    entriesOrder: "asc",
     leftColWidth: 200,
     drawerColWidth: 900,
     middlewares: [],
@@ -77,6 +77,37 @@ describe("Layout: loadFromObj", () => {
         const out = layout.columns[0].handler!(message())
         expect(out.error).toContain("nope")
         expect(out.text).toBeUndefined()
+    })
+
+    it("loads a declarative column (from/type, no JavaScript) without compiling a handler", () => {
+        const layout = new Layout("main", settings())
+        layout.loadFromObj({
+            name: "main",
+            settings: settings(),
+            columns: [
+                { id: "when", name: "When", from: "ts", type: "timestamp", dateFormat: "2006-01-02T15:04:05.999Z", faceted: true },
+                { id: "level", name: "Level", from: "level", type: "string" },
+            ],
+        })
+
+        expect(layout.columns.map(c => c.name)).toEqual(["When", "Level"])
+        expect(layout.columns[0]).toMatchObject({ from: "ts", type: "timestamp", faceted: true })
+        expect(layout.columns[0].handler).toBeUndefined()
+    })
+
+    it("still compiles the columns that do have a handler next to declarative ones", () => {
+        const layout = new Layout("main", settings())
+        layout.loadFromObj({
+            name: "main",
+            settings: settings(),
+            columns: [
+                { id: "n", name: "N", from: "n", type: "number" },
+                { id: "up", name: "Up", handlerTsCode: `(line: Message): CellHandler => ({ text: line.content.toUpperCase() })` },
+            ],
+        })
+
+        expect(layout.columns[0].handler).toBeUndefined()
+        expect(layout.columns[1].handler!(message({ content: "abc" }))).toEqual({ text: "ABC" })
     })
 
     it("replaces previous columns when loading twice", () => {

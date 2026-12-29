@@ -61,7 +61,7 @@ export function getLayout(json: boolean = true): Layout {
         leftColWidth: 190,
         drawerColWidth: 900,
         middlewares,
-        entriesOrder: "desc",
+        entriesOrder: "asc",
         correlationIdField: "requestId",
         paintCorrelationIdCell: true
     })

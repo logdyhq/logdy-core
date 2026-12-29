@@ -637,6 +637,14 @@ JavaScript:
 - A layout that does not compile is reported as `columns_error` on
   `GET /api/v1/meta` and left out until it does; `meta` lists the compiled
   columns, `columns=0` skips the rendering.
+- `settings.entriesOrder` is the table's display order: `"asc"` (the default)
+  puts the oldest record on top and the newest at the bottom, the way a log
+  tail reads; `"desc"` puts the newest on top. The buffer is still read
+  newest-first — the order is presentation only. Scrolling against the oldest
+  edge of the loaded window pulls the previous page in above the rows and
+  keeps the rows on screen where they are, and new records arriving while
+  following refresh the newest page without moving what you are reading (at
+  the newest edge the new records are what you see).
 
 ### Facets
 

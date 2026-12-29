@@ -23,7 +23,7 @@ var serviceDefaultLayout = []byte(`{
     "maxMessages": 5000,
     "leftColWidth": 320,
     "drawerColWidth": 900,
-    "entriesOrder": "desc",
+    "entriesOrder": "asc",
     "middlewares": []
   },
   "columns": [

@@ -47,15 +47,29 @@ test.describe("breser filtering", () => {
         await expect.poll(() => rowCount(page)).toBe(RECORDS)
     })
 
-    test("keeps the newest-first order after filtering", async ({ page }) => {
+    test("keeps the oldest-first order after filtering", async ({ page }) => {
         await search(page, 'level == "error"')
 
         const first = (await page.locator("tr").filter({ has: page.locator("td.cell") }).first().innerText()).trim()
         const numbers = first.match(/"n":\s*(\d+)/)
-        const highestErrorRecord = 99 // 99 % 3 == 0 and it is the newest record too
+        const oldestErrorRecord = 0 // 0 % 3 == 0 and it is the oldest record too
 
         expect(numbers).not.toBeNull()
-        expect(Number(numbers![1])).toBe(highestErrorRecord)
+        expect(Number(numbers![1])).toBe(oldestErrorRecord)
+    })
+
+    test("shows the oldest record on top and the newest at the bottom", async ({ page }) => {
+        const rows = page.locator("tr").filter({ has: page.locator("td.cell") })
+        const nOf = async (row: import("@playwright/test").Locator) => {
+            const text = (await row.innerText()).trim()
+            return Number(text.match(/"n":\s*(\d+)/)![1])
+        }
+
+        // the fixture is 100 records, n = 0 (oldest) .. 99 (newest); the table
+        // renders a window around the viewport, so walk to the end for the newest
+        expect(await nOf(rows.first())).toBe(0)
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = el.scrollHeight })
+        await expect.poll(async () => nOf(rows.last())).toBe(99)
     })
 })
 

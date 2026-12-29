@@ -58,7 +58,7 @@ export default async function globalSetup() {
             },
         ],
         settings: {
-            entriesOrder: "desc",
+            entriesOrder: "asc",
             maxMessages: 1000,
             leftColWidth: 300,
             drawerColWidth: 900,

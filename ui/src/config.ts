@@ -46,6 +46,13 @@ export class Layout {
     }
 
     private prepareColumn(col: Column): Column {
+        // a declarative column (from + type) needs no JavaScript: the browser
+        // extracts it in runColumnHandler, the process renders it. Compiling an
+        // empty handler here used to throw on every save that carried one.
+        if (!col.handlerTsCode) {
+            return col
+        }
+
         let transpiled = transpileHandler(col.handlerTsCode)
 
         let code = `

@@ -40,6 +40,7 @@ import { useContextMenuStore } from './stores/contextMenu';
 import { globalEventBus } from './event_bus';
 import { useNotificationBarStore } from './stores/notificationBar';
 import { hashStringToRgb, pageTitle } from './utils';
+import { anchoredScrollTop, visibleTimeRange } from './scroll';
 
 // the search bar runs Breser, so its help link points at the query language
 // chapter of the Logdy docs
@@ -150,11 +151,6 @@ const resetFilters = () => {
   colMenuOpen.value = false
   store.resetAllFiltersAndFacets()
 }
-
-const shouldStickToBottom = () => {
-  return table.value && (table.value.scrollTop + table.value.offsetHeight + 20) >= table.value.scrollHeight
-}
-
 
 const loadConfig = (load?: Layout) => {
 
@@ -603,12 +599,6 @@ onMounted(async () => {
   }, { passive: true })
 
   table.value?.addEventListener("scroll", () => {
-    if (!shouldStickToBottom()) {
-      store.stickedToBottom = false
-    } else {
-      store.stickedToBottom = true
-    }
-
     recalcWindow()
     keepChartOnRows()
 
@@ -756,18 +746,9 @@ const visibleRange = computed(() => {
     return null
   }
 
-  let from = Number.POSITIVE_INFINITY
-  let to = Number.NEGATIVE_INFINITY
+  const range = visibleTimeRange(rows.map(row => row.msg.ts || 0))
 
-  for (const row of rows) {
-    if (!row.msg.ts) {
-      continue
-    }
-    from = Math.min(from, row.msg.ts)
-    to = Math.max(to, row.msg.ts)
-  }
-
-  return Number.isFinite(from) ? { from, to, count: rows.length } : null
+  return range ? { ...range, count: rows.length } : null
 })
 
 /** Keeps the viewport where it is when rows appear above or are trimmed. */
@@ -777,16 +758,34 @@ const applyShift = (shift: LoadShift | null) => {
     return
   }
 
-  if (shift.addedAt === "top") {
-    el.scrollTop += shift.added * ROW_HEIGHT
-  }
-  if (shift.droppedAt === "top") {
-    el.scrollTop -= shift.dropped * ROW_HEIGHT
-  }
+  // the shift is in the store's newest-first order; the table may show it
+  // reversed (oldest on top), where "added at the top" is the other end
+  el.scrollTop = anchoredScrollTop(el.scrollTop, shift, store.layout.settings.entriesOrder, ROW_HEIGHT)
 
   recalcWindow()
   keepChartOnRows()
 }
+
+// A live refresh replaces the newest page: keep the rows the reader is looking
+// at where they are, unless they sit at the newest edge (there the new rows
+// are what they are watching for).
+watch(() => store.replaceShift, (shift) => {
+  if (shift === null) {
+    return
+  }
+  store.clearReplaceShift()
+  const el = table.value
+  if (!el) {
+    return
+  }
+  const desc = store.layout.settings.entriesOrder === "desc"
+  const atNewestEdge = desc ? el.scrollTop <= 2 : el.scrollTop + el.clientHeight >= el.scrollHeight - 2
+  if (!atNewestEdge && shift !== 0) {
+    el.scrollTop = Math.max(0, el.scrollTop + shift * ROW_HEIGHT)
+  }
+  recalcWindow()
+  keepChartOnRows()
+})
 
 const OP_LABELS: Record<string, { label: string, title: string }> = {
   sources: { label: "Loading sources…", title: "Reading the picked files and services into the buffer" },
@@ -926,17 +925,16 @@ const formatBytes = (bytes: number): string => {
   return bytes + " B"
 }
 
-const stickToBottom = () => {
-  table.value!.scrollTop = table.value!.scrollHeight + 30
-}
-
 /** The thumb was dragged: read the window at that time and show it from its top. */
 const jumpToWindow = async (cursorMs: number | null) => {
   await store.loadWindow(cursorMs)
   await nextTick()
 
   if (table.value) {
-    table.value.scrollTop = 0
+    // the rows nearest the clicked moment: the newest of the loaded window are
+    // at the top when newest is first, at the bottom when oldest is on top
+    const desc = store.layout.settings.entriesOrder === "desc"
+    table.value.scrollTop = desc ? 0 : table.value.scrollHeight
   }
   recalcWindow()
   keepChartOnRows()
@@ -1143,10 +1141,6 @@ const changeDemoMode = (mode: "json" | "string") => {
         </div>
         <template v-else>
 
-          <div class="btn stick" @click="stickToBottom" :class="{ sticked: store.stickedToBottom }">
-            <template v-if="!store.stickedToBottom">Stick to bottom</template>
-            <template v-else>Sticked</template>
-          </div>
           <table class="table" cellspacing="0" cellpadding="0" :data-rows="store.displayRows.length"
             :data-window="`${rowWindow.start}-${rowWindow.end}`"
             :style="hasMaxWidth ? { width: '100%' } : undefined">

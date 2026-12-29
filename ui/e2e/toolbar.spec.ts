@@ -129,22 +129,24 @@ test.describe("paging the window", () => {
         expect(label).not.toContain("shown")
     })
 
-    test("wheeling at the bottom edge appends older pages", async ({ page }) => {
+    test("wheeling at the top edge loads the older pages", async ({ page }) => {
         await openDemo(page)
 
-        // big deltas keep the wheel at the edge, where the flight turns pages
+        // the default order is oldest on top: the page before the window is
+        // above it, and big deltas keep the wheel at the edge where the flight
+        // turns pages
         for (let i = 0; i < 4; i++) {
-            await wheel(page, 10_000)
+            await wheel(page, -10_000)
         }
 
         await expect.poll(() => rowCount(page)).toBeGreaterThanOrEqual(1000)
     })
 
-    test("wheeling back up brings the window towards now", async ({ page }) => {
+    test("wheeling back down brings the window towards now", async ({ page }) => {
         await openDemo(page)
 
         for (let i = 0; i < 4; i++) {
-            await wheel(page, 10_000)
+            await wheel(page, -10_000)
         }
         await expect.poll(() => rowCount(page)).toBeGreaterThanOrEqual(1000)
 
@@ -152,13 +154,79 @@ test.describe("paging the window", () => {
         await page.getByRole("button", { name: "Add 100 messages" }).click()
 
         const before = await rowCount(page)
-        await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = el.scrollHeight })
         for (let i = 0; i < 2; i++) {
-            await wheel(page, -10_000)
+            await wheel(page, 10_000)
         }
 
         // the rows only ever grow: newer ones are added, none are dropped
         await expect.poll(() => rowCount(page)).toBeGreaterThan(before)
+    })
+
+    /** The rows intersecting the viewport, top to bottom. */
+    const visibleRowTexts = async (page: import("@playwright/test").Page) =>
+        page.evaluate(() => {
+            const el = document.querySelector(".right-col")!
+            const box = el.getBoundingClientRect()
+            return [...document.querySelectorAll(".table tr.row")]
+                .filter(r => { const b = r.getBoundingClientRect(); return b.bottom > box.top && b.top < box.bottom })
+                .map(r => (r as HTMLElement).innerText.trim())
+        })
+
+    test("loading the previous page keeps the rows the reader is looking at in place", async ({ page }) => {
+        await openDemo(page)
+
+        const before = await visibleRowTexts(page)
+        const anchor = before[Math.floor(before.length / 2)]
+        const topBefore = await page.locator(".right-col").evaluate(el => el.scrollTop)
+
+        // the previous page arrives above the window (oldest is on top)
+        await wheel(page, -10_000)
+        await expect.poll(() => rowCount(page)).toBe(1000)
+
+        // the row the reader had in the middle of the screen is still there:
+        // the new rows went above it, the place did not jump
+        expect(await visibleRowTexts(page)).toContain(anchor)
+        expect(await page.locator(".right-col").evaluate(el => el.scrollTop))
+            .toBeGreaterThan(topBefore + 9000)
+    })
+
+    test("a refresh with new records keeps the rows the reader is looking at", async ({ page }) => {
+        // the stream keeps running: the demo adds records while the reader sits
+        // in the middle of the loaded window
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = 3000 })
+        await page.waitForTimeout(600)
+
+        const before = await visibleRowTexts(page)
+        const anchor = before[Math.floor(before.length / 2)]
+        const topBefore = await page.locator(".right-col").evaluate(el => el.scrollTop)
+
+        await page.getByRole("button", { name: "Add 100 messages" }).click()
+        await page.waitForTimeout(1500)
+
+        expect(await rowCount(page)).toBe(500)
+        expect(await visibleRowTexts(page)).toContain(anchor)
+        // the content was re-anchored: rows dropped off the oldest end
+        expect(await page.locator(".right-col").evaluate(el => el.scrollTop))
+            .toBeLessThan(topBefore)
+    })
+
+    test("at the newest edge the new records are what the reader sees", async ({ page }) => {
+        await page.goto("/?demo")
+        await waitForRows(page, 500)
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = el.scrollHeight })
+        await page.waitForTimeout(600)
+
+        const before = await page.locator("tr.row").last().innerText()
+
+        await page.getByRole("button", { name: "Add 100 messages" }).click()
+        await expect.poll(async () => page.locator("tr.row").last().innerText(), { timeout: 10_000 })
+            .not.toBe(before)
+        // the newest rows are at the bottom of the table
+        expect(await page.locator(".right-col").evaluate(el =>
+            el.scrollTop + el.clientHeight >= el.scrollHeight - 2)).toBe(true)
     })
 })
 
@@ -230,9 +298,11 @@ test.describe("the highlighted bars", () => {
 
         const box = (await page.locator(".timeline").boundingBox())!
         const y = box.y + box.height * 0.45
-        await page.mouse.move(box.x + box.width * 0.3, y)
+        // the rows on screen are the newest records (the right of the chart):
+        // zoom into the far left, away from them
+        await page.mouse.move(box.x + box.width * 0.05, y)
         await page.mouse.down()
-        await page.mouse.move(box.x + box.width * 0.7, y, { steps: 8 })
+        await page.mouse.move(box.x + box.width * 0.2, y, { steps: 8 })
         await page.mouse.up()
         await expect(page.locator(".timeline-rows-marker.right")).toBeVisible()
 
@@ -400,6 +470,10 @@ test.describe("wheel scrolling", () => {
     test("a small tick away from the edges moves a little and stops", async ({ page }) => {
         await openDemo(page)
 
+        // away from the top: there the oldest edge pulls in the previous page
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = 2500 })
+        await page.waitForTimeout(500)
+
         const before = await scrollTop(page)
         await wheelAt(page, 120)
         const after = await scrollTop(page)
@@ -457,7 +531,7 @@ test.describe("wheel scrolling", () => {
         // flight keeps turning pages — a single flick still loads one page
         // (the test above), but keeping the wheel going never stops
         for (let i = 0; i < 6; i++) {
-            await wheelAt(page, 10_000)
+            await wheelAt(page, -10_000)
         }
 
         await expect.poll(async () => rowCount(page), { timeout: 15_000 })
@@ -484,6 +558,8 @@ test.describe("wheel scrolling", () => {
     test("a small tick away from the edges loads nothing", async ({ page }) => {
         await openDemo(page)
 
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = 2500 })
+        await page.waitForTimeout(500)
         await wheelAt(page, 120)
         await page.waitForTimeout(600)
 
@@ -493,8 +569,9 @@ test.describe("wheel scrolling", () => {
     test("one long gesture at the edge loads one page, not a chain", async ({ page }) => {
         await openDemo(page)
 
-        // one wheel gesture all the way to the bottom: exactly one page is fetched
-        await wheelAt(page, 10_000)
+        // one wheel gesture all the way to the top (oldest is up): exactly one
+        // page is fetched
+        await wheelAt(page, -10_000)
 
         expect(await rowCount(page)).toBe(1000)
 
@@ -505,20 +582,21 @@ test.describe("wheel scrolling", () => {
         expect(await scrollTop(page)).toBe(settled)
     })
 
-    test("scrolling back up after paging loads the newer rows", async ({ page }) => {
+    test("scrolling back down after paging loads the newer rows", async ({ page }) => {
         await openDemo(page)
 
-        await wheelAt(page, 10_000)
+        await wheelAt(page, -10_000)
         expect(await rowCount(page)).toBe(1000)
 
-        const firstRow = await page.locator("tr.row").first().innerText()
+        const lastRow = await page.locator("tr.row").last().innerText()
 
-        // back to the top of the loaded window, then one tick further up
-        await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
+        // back to the bottom of the loaded window (the newest rows it holds),
+        // then one tick further down
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = el.scrollHeight })
         await page.waitForTimeout(500)
-        await wheelAt(page, -120)
+        await wheelAt(page, 120)
 
-        await expect.poll(async () => page.locator("tr.row").first().innerText()).not.toBe(firstRow)
+        await expect.poll(async () => page.locator("tr.row").last().innerText()).not.toBe(lastRow)
     })
 })
 
@@ -545,10 +623,12 @@ test.describe("facet counts while scrolling", () => {
         await expect.poll(async () => (await facetItems(page)).length).toBeGreaterThan(0)
         const before = await facetItems(page)
 
-        // load the window before this one, then the one before that
+        // load the window before this one, then the one before that (oldest
+        // is on top, so the older pages are above). A scroll event is what
+        // pulls the edge in: setting an unchanged scrollTop fires none.
         const scroll = page.locator(".right-col")
         for (let i = 0; i < 2; i++) {
-            await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+            await scroll.evaluate(el => { el.scrollTop = el.scrollTop === 0 ? 50 : 0 })
             await page.waitForTimeout(1200)
         }
 
@@ -610,13 +690,16 @@ test.describe("scrolling after a jump", () => {
         await page.waitForTimeout(600)
     }
 
-    test("scrolling up after a jump loads the newer records", async ({ page }) => {
+    test("scrolling up after a jump loads the older records", async ({ page }) => {
         await openDemo(page)
         await jumpIntoTheMiddle(page)
 
         const rowsBefore = await rowCount(page)
 
-        // at the top of the loaded window, one wheel up must fetch what is above
+        // the jump lands at the newest end of its window (oldest is on top):
+        // go to the top of the loaded rows, then one wheel up fetches what is above
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = 0 })
+        await page.waitForTimeout(300)
         await wheel(page, -400)
 
         await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBefore)
@@ -644,11 +727,14 @@ test.describe("scrolling after a jump", () => {
         expect(last).toBeGreaterThan(0)
     })
 
-    test("scrolling down after a jump loads the older records", async ({ page }) => {
+    test("scrolling down after a jump loads the newer records", async ({ page }) => {
         await openDemo(page)
         await jumpIntoTheMiddle(page)
 
         const rowsBefore = await rowCount(page)
+        // down to the newest edge of the loaded window, then one tick further
+        await page.locator(".right-col").evaluate(el => { el.scrollTop = el.scrollHeight })
+        await page.waitForTimeout(400)
         await wheel(page, 400)
 
         await expect.poll(() => rowCount(page)).toBeGreaterThan(rowsBefore)
@@ -665,7 +751,7 @@ test.describe("the table stays light while scrolling", () => {
 
         // pull several windows in, each one bigger than a screen
         for (let i = 0; i < 3; i++) {
-            await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+            await scroll.evaluate(el => { el.scrollTop = el.scrollTop === 0 ? 50 : 0 })
             await page.waitForTimeout(900)
         }
 

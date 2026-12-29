@@ -27,7 +27,7 @@ var dockerDefaultLayout = []byte(`{
     "maxMessages": 5000,
     "leftColWidth": 280,
     "drawerColWidth": 900,
-    "entriesOrder": "desc",
+    "entriesOrder": "asc",
     "middlewares": []
   },
   "columns": [

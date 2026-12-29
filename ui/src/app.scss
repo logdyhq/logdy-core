@@ -470,17 +470,6 @@
         text-decoration: none;
       }
   
-      .stick {
-        position: fixed;
-        right: 15px;
-        bottom: 10px;
-        font-size: 11px;
-  
-        &.sticked {
-          border: 1px solid var(--info-strong);
-        }
-      }
-  
       .context-banner {
         display: flex;
         align-items: center;

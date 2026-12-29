@@ -89,7 +89,7 @@ const importFromJson = () => {
 }
 
 const importLayout = (data: string) => {
-    let l = new Layout('main', { leftColWidth: 300, drawerColWidth: 900, maxMessages: 1000, middlewares: [], entriesOrder: "desc" })
+    let l = new Layout('main', { leftColWidth: 300, drawerColWidth: 900, maxMessages: 1000, middlewares: [], entriesOrder: "asc" })
     l.loadFromObj(JSON.parse(data))
     emit('layout-loaded', l)
 }
