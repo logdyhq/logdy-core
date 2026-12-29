@@ -437,6 +437,15 @@ body.dark .cp-text code {
     border: 1px solid var(--line-soft);
     text-align: left;
     vertical-align: top;
+    /* break-word, not anywhere: the min-content width is the column's longest
+       word, so a narrow column (Cause, What it is) is never squeezed to one
+       letter per line while the prose column takes the rest of the width */
+    overflow-wrap: break-word;
+}
+/* the one thing a cell cannot let overflow is a long code token: code spans
+   may break anywhere (they are mostly dotted paths and ids) */
+.cp-md th code,
+.cp-md td code {
     overflow-wrap: anywhere;
 }
 .cp-md th {

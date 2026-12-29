@@ -236,7 +236,10 @@ The assistant's text renders as block markdown (`markdown-it`, `html: false`,
 `linkify`): paragraphs, headings, lists, code blocks, tables (GFM) and links
 opening in a new tab. Raw HTML in a reply is escaped and never rendered, and
 script-bearing link targets (`javascript:` and friends) are refused by the
-renderer — the model cannot inject markup.
+renderer — the model cannot inject markup. A table sizes its columns to their
+words: a short column is never squeezed below its longest word while a long
+prose column takes the remaining width, long code tokens inside a cell break
+where they must, and a table wider than its container scrolls sideways.
 
 ### Token usage and the context window
 
