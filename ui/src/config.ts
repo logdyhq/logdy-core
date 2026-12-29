@@ -1,5 +1,13 @@
 import { Column, Settings } from "./types"
-import ts from "typescript"
+import { transform } from "sucrase"
+
+// The layout's handlers are TypeScript snippets the browser compiles itself:
+// sucrase strips the types (about 200 KB of JavaScript — the TypeScript
+// compiler would work too, but it is a few megabytes and the whole bundle used
+// to be mostly it). ES features stay as written: the handlers run in the
+// browser that fetched them.
+const transpileHandler = (code: string | undefined): string =>
+    transform(`` + (code ?? ""), { transforms: ["typescript"], disableESTransforms: true }).code
 
 export class Layout {
     id?: string;
@@ -38,7 +46,7 @@ export class Layout {
     }
 
     private prepareColumn(col: Column): Column {
-        let transpiled = ts.transpile(`` + col.handlerTsCode)
+        let transpiled = transpileHandler(col.handlerTsCode)
 
         let code = `
         return function(line){
@@ -61,7 +69,7 @@ export class Layout {
 
     processMiddlewareHandlers() {
         this.settings.middlewares = this.settings.middlewares.map(m => {
-            let transpiled = ts.transpile(`` + m.handlerTsCode)
+            let transpiled = transpileHandler(m.handlerTsCode)
 
             let code = `
                 return function(line){

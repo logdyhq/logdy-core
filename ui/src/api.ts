@@ -1,6 +1,5 @@
 
 import { isDemoMode } from "./demo-mode"
-import { demoSources } from "./demo-sources"
 
 class httpClient {
 
@@ -118,6 +117,7 @@ class httpClient {
     // hosted demo has no process to ask, and the picker should still work.
     async sourcesList(password: string) {
         if (isDemoMode()) {
+            const { demoSources } = await import("./demo-sources")
             return demoSources.list()
         }
         return this.sendGet(`sources?password=${encodeURIComponent(password)}`)
@@ -127,6 +127,7 @@ class httpClient {
     // units); a source without an entry in `items` attaches whole.
     async sourcesAttach(password: string, sources: string[], items?: Record<string, string[]>, follow = true, reset = false, tailLines = 0) {
         if (isDemoMode()) {
+            const { demoSources } = await import("./demo-sources")
             return demoSources.attach(sources, items, follow, reset)
         }
         return this.sendPost(`sources/attach?password=${encodeURIComponent(password)}`,
@@ -143,6 +144,7 @@ class httpClient {
     // the field paths a column can be built from.
     async sourcesSample(password: string, source: string, items: string[], lines = 100) {
         if (isDemoMode()) {
+            const { demoSources } = await import("./demo-sources")
             return demoSources.sample(source, items, lines)
         }
         const params = new URLSearchParams()
@@ -157,6 +159,7 @@ class httpClient {
 
     async sourcesDetach(password: string, source: string) {
         if (isDemoMode()) {
+            const { demoSources } = await import("./demo-sources")
             return demoSources.detach(source)
         }
         return this.sendPost(`sources/detach?password=${encodeURIComponent(password)}`, { source })
@@ -166,6 +169,7 @@ class httpClient {
     // hold in memory and in record count (0 fields stay unchanged).
     async bufferLimits(password: string, records: number, bytes: number) {
         if (isDemoMode()) {
+            const { demoSources } = await import("./demo-sources")
             return demoSources.bufferLimits(records, bytes)
         }
         return this.sendPost(`v1/buffer?password=${encodeURIComponent(password)}`, { records, bytes })
@@ -174,6 +178,7 @@ class httpClient {
     // Empties the buffer and detaches every source — the red "Reset buffer".
     async bufferReset(password: string) {
         if (isDemoMode()) {
+            const { demoSources } = await import("./demo-sources")
             return demoSources.bufferReset()
         }
         return this.sendPost(`v1/buffer/reset?password=${encodeURIComponent(password)}`, {})

@@ -28,13 +28,11 @@ import ExportLogs from "./components/ExportLogs.vue"
 import ContextMenu from "./components/ContextMenu.vue";
 import { useMainStore, InitSettings, LoadShift } from './store';
 import { startDragging, endDragging, startColumnDragging } from './dragging';
-import * as demo from "./demo";
-import { setDemoLoadSink } from "./demo-sources";
 import { initKeyEventListeners } from "./key_events"
 import loadAnalytics from './analytics';
 import { client } from "./api"
 import { HttpDataSource } from "./data"
-import { DemoDataSource } from "./demo-data-source"
+import type { DemoDataSource } from "./demo-data-source"
 import TopBar from "./components/TopBar.vue"
 import TimelineChart from "./components/TimelineChart.vue"
 import Close from './components/icon/Close.vue';
@@ -349,8 +347,15 @@ const connectToWs = () => {
 
 let demoSource: DemoDataSource | null = null
 
-const loadDemoMode = () => {
+const loadDemoMode = async () => {
   store.status = 'connected'
+
+  // faker and the demo generator are only needed in demo mode: they load as
+  // their own chunk, never on the real UI
+  const [{ DemoDataSource }, { setDemoLoadSink }] = await Promise.all([
+    import("./demo-data-source"),
+    import("./demo-sources"),
+  ])
 
   demoSource = new DemoDataSource(
     () => store.layout.columns,
@@ -381,7 +386,7 @@ const loadDemoMode = () => {
   })
 
   const numPerSec = 2
-  renderDemoMode()
+  await renderDemoMode()
 
   setInterval(() => {
     if (store.demoStatus === 'stopped' || !demoSource) {
@@ -403,7 +408,8 @@ const addDemoData = (count: number = 1) => {
   store.markNewData()
 }
 
-const renderDemoMode = () => {
+const renderDemoMode = async () => {
+  const demo = await import("./demo")
   store.layout = demo.getLayout(store.demoContent === 'json')
   store.layout.processMiddlewareHandlers()
   void render()
@@ -505,7 +511,7 @@ onMounted(async () => {
   }
 
   if (store.demoMode) {
-    loadDemoMode()
+    await loadDemoMode()
     loadAnalytics(true)
     await render()
     if (deepLinked) {
@@ -915,7 +921,7 @@ const jumpToWindow = async (cursorMs: number | null) => {
 
 const changeDemoMode = (mode: "json" | "string") => {
   store.demoContent = mode
-  renderDemoMode()
+  void renderDemoMode()
 }
 
 </script>

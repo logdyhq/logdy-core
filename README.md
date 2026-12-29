@@ -879,6 +879,14 @@ go build .
 
 You only need to rebuild the UI when you change it.
 
+The embedded UI is served by `http/static.go`: a file goes out gzipped when the
+browser accepts it (the bundle shrinks about threefold), the hashed files under
+`assets/` are `Cache-Control: immutable` for a year, and everything else
+(`index.html`, the wasm, fonts) revalidates with an `ETag` (a `304` on a hit).
+The bundle stays small on purpose: the layout handler compiler is sucrase (not
+the TypeScript compiler), and the demo generator (faker) and the query wasm are
+their own chunks, fetched only in demo mode.
+
 Look at `http/embed.go` for more details on how UI is embedded into the binary.
 
 For a local architecture build:

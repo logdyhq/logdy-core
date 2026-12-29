@@ -95,8 +95,12 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 	// API same-origin only.
 	setCORSOrigins(config.AllowedOrigins)
 
-	// Use the file system to serve static files
-	fs := http.FileServer(http.FS(assets))
+	// The embedded UI is served gzipped when the browser accepts it, and
+	// cacheable: the hashed files under assets/ are immutable, the rest
+	// revalidates through the ETag.
+	ui := newStaticAssets(assets)
+	ui.warm()
+	fs := ui.handler()
 
 	// Every operation in the table is registered from the table: the router,
 	// the OpenAPI document and the MCP tools cannot drift apart, because all
