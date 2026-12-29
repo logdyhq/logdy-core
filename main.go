@@ -234,10 +234,6 @@ func init() {
 	rootCmd.PersistentFlags().StringP("append-to-file", "", "", "Path to a file where message logs will be appended, the file will be created if it doesn't exist (env: LOGDY_APPEND_TO_FILE)")
 	rootCmd.PersistentFlags().StringP("rotate-file-size", "", "", "If set, how big the file can grow before being rotated, used K/M/G to describe the size, example: 15M -> 15 megabytes (env: LOGDY_ROTATE_FILE_SIZE)")
 	rootCmd.PersistentFlags().StringP("api-key", "", "", "API key (send as a header "+http.API_KEY_HEADER_NAME+") (env: LOGDY_API_KEY)")
-	rootCmd.PersistentFlags().StringP("ai-instances", "", "", "OpenAI-compatible endpoints for the copilot: a JSON array of {name, baseURL, model, apiKey}; the picker shows the names and models, the keys stay here (env: LOGDY_AI_INSTANCES)")
-	rootCmd.PersistentFlags().StringP("ai-dir", "", "logdy-ai", "Directory for the copilot's server-side state: the conversations (sessions/) and the shared memory (memory.json) (env: LOGDY_AI_DIR)")
-	rootCmd.PersistentFlags().BoolP("ai-memory", "", true, "Let the copilot keep a shared, agent-managed memory across conversations (default on; false disables the prompt appendix, the memory_update tool and api/ai/memory)")
-	rootCmd.PersistentFlags().BoolP("ai-sessions", "", true, "Keep the copilot's conversations on the server, under --ai-dir (default on; false keeps them in the browser tab's memory only)")
 
 	rootCmd.PersistentFlags().Int64P("bulk-window", "", 100, "A time window during which log messages are gathered and send in a bulk to a client. Decreasing this window will improve the 'real-time' feeling of messages presented on the screen but could decrease UI performance")
 	rootCmd.PersistentFlags().Int("gogc", 100, "Go GC target percentage. Lower keeps less heap slack (a busy buffer at 100 keeps roughly 2x the live heap) at the cost of more GC work during loads. (env: LOGDY_GOGC)")

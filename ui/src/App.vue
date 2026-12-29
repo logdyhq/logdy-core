@@ -5,8 +5,6 @@ import { Layout } from "./config"
 import { columnFromField, type ColumnType } from "./rows"
 import { storageLayout } from "./storage"
 import Drawer from "./components/Drawer.vue"
-import CopilotHost from "./copilot/CopilotHost.vue"
-import { copilotState, setOpen as setCopilotOpen, initCopilot } from "./copilot/state"
 import FacetComponent from "./components/Facet.vue"
 import Modal from "./components/Modal.vue"
 import AuthPrompt from "./components/AuthPrompt.vue"
@@ -46,11 +44,6 @@ import { hashStringToRgb, pageTitle } from './utils';
 const BRESER_DOCS_URL = "https://logdy.dev/docs/breser/quick-start"
 
 const store = useMainStore()
-
-// The copilot rail is open per browser; initCopilot reads the persisted
-// sessions and asks the server for its model instances.
-initCopilot()
-const toggleCopilot = () => setCopilotOpen(!copilotState.open)
 
 const table = ref<HTMLElement>()
 
@@ -615,9 +608,9 @@ onMounted(async () => {
 
   // a new query or a facet selection is a new window, not a local filter
   watch(() => store.searchbar, () => {
-    // the input has its own ref (it is what the user types into): the
-    // copilot's view actions and the deep link set the store, so bring the
-    // input along when they differ
+    // the input has its own ref (it is what the user types into): the deep
+    // link and other view setters write the store, so bring the input along
+    // when they differ
     if (searchbar.value !== store.searchbar) {
       searchbar.value = store.searchbar
     }
@@ -988,10 +981,6 @@ const changeDemoMode = (mode: "json" | "string") => {
         </div>
       </div>
       <div class="end">
-        <button class="btn copilot-toggle" :class="{ active: copilotState.open }" @click="toggleCopilot"
-          title="The copilot reads the same API the table uses">
-          <span class="copilot-glyph">✦</span> Copilot
-        </button>
         <TopBar />
       </div>
     </div>
@@ -1191,7 +1180,6 @@ const changeDemoMode = (mode: "json" | "string") => {
         <Drawer :row="store.drawer.row" :layout="(store.layout as Layout)" @close="store.closeLogDrawer"
             @add-column="addFieldColumn" @add-columns="addColumnsFromWizard" @replace-columns="replaceColumnsFromWizard" />
       </div>
-      <CopilotHost />
     </div>
   </div>
 </template>

@@ -97,8 +97,6 @@ bootstrap status, and build UI links.
 
 ## Pointers
 
-- [`copilot.md`](copilot.md) — the in-UI copilot: the same operations as tools,
-  plus the view changes.
 - [`read-api.md`](read-api.md) — the read API's parameters and semantics.
 - [`sources.md`](sources.md), [`websocket.md`](websocket.md),
   [`columns.md`](columns.md) — the other repo-side contracts.

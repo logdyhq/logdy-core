@@ -27,7 +27,6 @@ Logdy is a lightweight, single-binary log viewer that works just like `grep`, `a
 * Multiple input modes (files, stdin, sockets, REST API, Docker containers)
 * Custom parsers and columns with TypeScript support (code editor with types support)
 * Go library integration
-* An in-UI copilot: an OpenAI-compatible model that reads the buffer and changes the view
 * Cross-build support for Raspberry Pi (ARMv6/ARMv7/ARM64)
 
 ### Standalone use
@@ -573,35 +572,6 @@ page.
 
 This means the TypeScript columns an agent sees through the API are the same ones
 a human sees in the browser: one implementation, not two.
-
-### The copilot
-
-The Web UI's copilot is a chat in the right-hand rail (and in full screen) that
-reads the buffer through the same operations the read API and the MCP server
-expose, and changes the table's view on request. It speaks any
-**OpenAI-compatible** chat-completions endpoint; the instances stay on the
-server:
-
-```bash
-logdy follow app.log --ai-instances '[
-  {"name":"OpenAI","baseURL":"https://api.openai.com/v1","model":"gpt-4o","apiKey":"sk-…"},
-  {"name":"Local","baseURL":"http://127.0.0.1:11434/v1","model":"qwen2.5:14b"}
-]'
-```
-
-The picker in the copilot header chooses an instance (the browser receives only
-names and models), the one in the composer chooses the access — **Full access**
-(everything the user can; destructive operations still ask) or **Read-only**
-(reads and view changes only). The model's tools are the operations table's MCP
-tools plus `ui_view` (query, window, order, facets, a record's drawer); a
-destructive call pauses the turn with a confirm card, and every view change is
-shown in the chat with an Undo. Widgets (records, histogram, signatures, facets,
-sources, link) are live views of a query, rendered by the UI from the read API.
-
-The copilot is stateless on the server: the browser holds the transcript
-(sessions survive a reload) and sends it with each turn to `POST api/ai/chat`,
-which streams typed SSE frames. The contract — the transcript, the events, the
-permission rules, the widget catalog — is in [docs/copilot.md](docs/copilot.md).
 
 ### Layout and columns
 

@@ -225,14 +225,6 @@ func parseConfig(cmd *cobra.Command) {
 	config.AppendToFile = getStringCfgVal("append-to-file", prefix+"APPEND_TO_FILE", cmd)
 	config.AppendToFileRotateMaxSize = getStringCfgVal("rotate-file-size", prefix+"ROTATE_FILE_SIZE", cmd)
 	config.ApiKey = getStringCfgVal("api-key", prefix+"API_KEY", cmd)
-	if rawAI := getStringCfgVal("ai-instances", prefix+"AI_INSTANCES", cmd); rawAI != "" {
-		instances, err := http.ParseAIInstances(rawAI)
-		if err != nil {
-			utils.Logger.WithFields(logrus.Fields{"error": err.Error()}).Warn("Invalid ai-instances, the copilot is disabled")
-		} else {
-			config.AIInstances = instances
-		}
-	}
 	if origins := getStringCfgVal("cors-origin", prefix+"CORS_ORIGIN", cmd); origins != "" {
 		for _, origin := range strings.Split(origins, ",") {
 			if origin = strings.TrimSpace(origin); origin != "" {
@@ -257,9 +249,6 @@ func parseConfig(cmd *cobra.Command) {
 	config.Reaper = getBoolCfgVal("source-reaper", cmd)
 	config.ReaperIdle = getReaperIdleCfgVal(cmd, prefix+"SOURCE_REAPER_IDLE")
 	config.ContentDir = getStringCfgVal("content-dir", prefix+"CONTENT_DIR", cmd)
-	config.AIDir = getStringCfgVal("ai-dir", prefix+"AI_DIR", cmd)
-	config.AIMemory = getBoolCfgVal("ai-memory", cmd)
-	config.AISessions = getBoolCfgVal("ai-sessions", cmd)
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)

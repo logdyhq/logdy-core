@@ -2,9 +2,9 @@ import { globalEventBus } from "./event_bus";
 import { useMainStore } from "./store";
 
 /**
- * Typing must never be read as a shortcut: the copilot's composer, the search
- * bar and every other editable field keep their own keys (space, n, p, arrows).
- * The old check knew only INPUT, so a textarea — the composer — did not count.
+ * Typing must never be read as a shortcut: the search bar and every other
+ * editable field keep their own keys (space, n, p, arrows). The old check knew
+ * only INPUT, so a textarea did not count.
  */
 export const isTextEntryTarget = (target: EventTarget | null): boolean => {
   if (!(target instanceof HTMLElement)) {

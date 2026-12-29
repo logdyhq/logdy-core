@@ -64,12 +64,6 @@ func TestEveryRouteIsInTheSchema(t *testing.T) {
 		"/ws":               "the websocket is not an HTTP operation",
 		"/api/openapi.json": "the schema itself",
 		"/mcp":              "the MCP transport (the tools mirror the schema, the endpoint is not an operation)",
-		"/api/ai/config":    "the copilot's model picker (the copilot is UI-only; the agent API is the operations table)",
-		"/api/ai/chat":      "the copilot's chat stream (same reason)",
-		"/api/ai/compact":   "the copilot's compaction summarizer (same reason)",
-		"/api/ai/memory":    "the copilot's shared memory (same reason)",
-		"/api/ai/sessions":  "the copilot's conversation store (same reason)",
-		"/api/ai/sessions/": "one stored conversation (same reason)",
 		"/":                 "the embedded UI files",
 	}
 
