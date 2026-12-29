@@ -55,6 +55,10 @@ export type CopilotPart =
           decision?: "approved" | "declined";
       }
     | { t: "error"; message: string }
+    /// The older conversation folded into one summary (automatic compaction):
+    /// the messages it replaced and when. It replays to the model as a user
+    /// turn carrying the summary, so the next request is small again.
+    | { t: "summary"; text: string; replaced: number; at: number }
     /// What the turn cost: the prompt, the answer, the cached share of the
     /// prompt (summed over the turn's completions) and the context the latest
     /// call took out of the instance's window. UI-only, never replayed.
@@ -136,6 +140,16 @@ export const messageText = (message: CopilotMessage): string =>
         .map((part) => part.text)
         .join("");
 
+/** The summary a compaction message carries ("" when it is not one). */
+export const messageSummary = (message: CopilotMessage): string =>
+    message.parts
+        .filter((part): part is Extract<CopilotPart, { t: "summary" }> => part.t === "summary")
+        .map((part) => part.text)
+        .join("\n\n");
+
+/** The lead-in the model sees before a compaction summary. */
+export const SUMMARY_LEAD_IN = "The earlier conversation was compacted into this summary:\n\n";
+
 /**
  * The transcript the turn endpoint takes: user messages by text, assistant
  * messages by their text and their tool calls (a call without a result is a
@@ -148,6 +162,12 @@ export const toWireMessages = (messages: CopilotMessage[]): CopilotWireMessage[]
         if (message.role === "user") {
             const text = messageText(message);
             if (text) out.push({ role: "user", text });
+            continue;
+        }
+        const summary = messageSummary(message);
+        if (summary) {
+            // the summary replays as a user turn: the model continues from it
+            out.push({ role: "user", text: SUMMARY_LEAD_IN + summary });
             continue;
         }
         const text = messageText(message);

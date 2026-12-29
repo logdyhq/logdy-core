@@ -120,6 +120,7 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		// schema, like the MCP transport.
 		register(config.HttpPathPrefix+"api/ai/config", corsMiddleware(handleAIConfig(config)))
 		register(config.HttpPathPrefix+"api/ai/chat", corsMiddleware(handleAIChat(config, clients)))
+		register(config.HttpPathPrefix+"api/ai/compact", corsMiddleware(handleAICompact(config)))
 	}
 
 	v := reflect.ValueOf(serveMux)

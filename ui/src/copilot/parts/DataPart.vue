@@ -7,6 +7,7 @@ import ConfirmCard from "./ConfirmCard.vue";
 import ErrorPart from "./ErrorPart.vue";
 import ThinkingBlock from "./ThinkingBlock.vue";
 import UsageLine from "./UsageLine.vue";
+import SummaryPart from "./SummaryPart.vue";
 
 // The copilot's structured parts: a widget (a live view of a query), a view
 // change, a confirmation card, an error. Data parts only ever come from the
@@ -31,6 +32,7 @@ const data = computed<any>(() => part.value?.data ?? {});
     />
     <ConfirmCard v-else-if="name === 'confirm'" :data="data" />
     <ThinkingBlock v-else-if="name === 'thinking'" :text="data.text ?? ''" :done="!!data.done" />
+    <SummaryPart v-else-if="name === 'summary'" :text="data.text ?? ''" :replaced="data.replaced ?? 0" />
     <UsageLine
         v-else-if="name === 'usage'"
         :input="data.input ?? 0"

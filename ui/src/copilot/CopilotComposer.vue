@@ -66,6 +66,7 @@ const chooseAccess = (permission: "full" | "read") => {
         </div>
         <div v-if="copilotState.urlNotice" class="cp-notice">{{ copilotState.urlNotice }}</div>
         <div v-if="copilotState.running && copilotState.progress" class="cp-notice cp-progress">{{ copilotState.progress }}</div>
+        <div v-if="copilotState.compacting" class="cp-notice cp-progress">compacting the conversation…</div>
         <div v-if="copilotState.notice" class="cp-notice">{{ copilotState.notice }}</div>
     </div>
 </template>

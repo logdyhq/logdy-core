@@ -7,8 +7,11 @@ import {
     RAIL_WIDTH_DEFAULT,
     RAIL_WIDTH_MAX,
     RAIL_WIDTH_MIN,
+    COMPACT_AT,
     archiveSession,
     clampCopilotRailWidth,
+    compactSession,
+    shouldCompact,
     copilotState,
     newSession,
     renameSession,
@@ -26,7 +29,7 @@ import {
     setRailWidth,
     undoView,
 } from "./state";
-import { messageText, toWireMessages, type CopilotMessage } from "./types";
+import { SUMMARY_LEAD_IN, messageText, toWireMessages, type CopilotMessage } from "./types";
 import { describeView, hasView, viewFromArgs } from "./view";
 import { prettyValue, renderInlineMarkdown, renderMarkdown, tokensLabel } from "./format";
 
@@ -56,6 +59,13 @@ const stubFetch = (framesByCall: any[][]): { fetchMock: any; calls: { url: strin
         if (url.includes("api/ai/config")) {
             return { ok: true, status: 200, json: async () => ({ instances: [{ name: "Fake", model: "fake-model" }] }) } as any;
         }
+        if (url.includes("api/ai/compact")) {
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({ summary: "Earlier: the user asked about errors; records found 3." }),
+            } as any;
+        }
         const frames = framesByCall.length > 0 ? framesByCall.shift()! : [{ t: "done" }];
         return { ok: true, status: 200, body: sseBody(frames) } as any;
     });
@@ -78,6 +88,7 @@ const freshState = () => {
     copilotState.configError = "";
     copilotState.urlNotice = "";
     copilotState.waiting = false;
+    copilotState.compacting = false;
     localStorage.clear();
     // the address bar is part of the browser state the tests reset
     window.history.replaceState(null, "", "/");
@@ -183,6 +194,17 @@ describe("copilot transcript helpers", () => {
         expect(html).not.toContain('href="javascript');
         expect(html).toContain('target="_blank"');
         expect(html).toContain("https://example.com");
+    });
+
+    it("replays a compaction summary as a user turn", () => {
+        const messages: CopilotMessage[] = [
+            { id: "m0", role: "assistant", parts: [{ t: "summary", text: "We found 3 errors.", replaced: 6, at: 1 }], createdAt: 1 },
+            { id: "m1", role: "user", parts: [{ t: "text", text: "and then?" }], createdAt: 2 },
+        ];
+        expect(toWireMessages(messages)).toEqual([
+            { role: "user", text: SUMMARY_LEAD_IN + "We found 3 errors." },
+            { role: "user", text: "and then?" },
+        ]);
     });
 
     it("labels token counts compactly", () => {
@@ -458,6 +480,87 @@ describe("copilot state", () => {
             window: 128000,
         });
         expect(JSON.stringify(toWireMessages(currentSession().messages))).not.toContain("usage");
+    });
+
+    it("compacts the older conversation automatically once a turn fills 30% of the window", async () => {
+        expect(COMPACT_AT).toBe(0.3);
+        expect(shouldCompact(38400, 128000)).toBe(true);
+        expect(shouldCompact(38399, 128000)).toBe(false);
+        expect(shouldCompact(10, 0)).toBe(false);
+
+        const { calls } = stubFetch([
+            [
+                { t: "text", d: "The second answer." },
+                { t: "usage", input: 57600, output: 400, cached: 0, context: 57600, window: 128000 },
+                { t: "done" },
+            ],
+        ]);
+        const session = currentSession();
+        session.messages = [
+            { id: "m0", role: "user", parts: [{ t: "text", text: "first question" }], createdAt: 1 },
+            { id: "m1", role: "assistant", parts: [{ t: "text", text: "first answer" }], createdAt: 2 },
+        ];
+
+        sendMessage("second question");
+        await waitFor(() => !copilotState.running);
+        await waitFor(() => currentSession().messages[0]?.parts.some((part) => part.t === "summary"));
+
+        const messages = currentSession().messages;
+        expect(messages).toHaveLength(3);
+        expect(messages[0].parts[0]).toMatchObject({
+            t: "summary",
+            text: "Earlier: the user asked about errors; records found 3.",
+            replaced: 2,
+        });
+        expect(messages[1].role).toBe("user");
+        expect(messages[2].role).toBe("assistant");
+
+        // the summary replays as a user turn on the next request
+        const wire = toWireMessages(messages);
+        expect(wire[0].role).toBe("user");
+        expect(wire[0].text).toContain("earlier conversation was compacted");
+
+        // the compaction request carried the older messages only
+        const compactions = calls.filter((call) => call.url.includes("api/ai/compact"));
+        expect(compactions).toHaveLength(1);
+        expect(compactions[0].body.messages).toEqual([
+            { role: "user", text: "first question" },
+            { role: "assistant", text: "first answer" },
+        ]);
+    });
+
+    it("does not compact a session that has no older messages to replace", async () => {
+        stubFetch([]);
+        const session = currentSession();
+        session.messages = [
+            { id: "m0", role: "user", parts: [{ t: "text", text: "hi" }], createdAt: 1 },
+            { id: "m1", role: "assistant", parts: [{ t: "text", text: "hello" }], createdAt: 2 },
+        ];
+        await expect(compactSession()).resolves.toBe(false);
+        expect(currentSession().messages).toHaveLength(2);
+        expect(copilotState.compacting).toBe(false);
+    });
+
+    it("leaves the transcript alone when the context stays under 30% of the window", async () => {
+        const { calls } = stubFetch([
+            [
+                { t: "text", d: "The second answer." },
+                { t: "usage", input: 30000, output: 400, cached: 0, context: 30000, window: 128000 },
+                { t: "done" },
+            ],
+        ]);
+        const session = currentSession();
+        session.messages = [
+            { id: "m0", role: "user", parts: [{ t: "text", text: "first question" }], createdAt: 1 },
+            { id: "m1", role: "assistant", parts: [{ t: "text", text: "first answer" }], createdAt: 2 },
+        ];
+
+        sendMessage("second question");
+        await waitFor(() => !copilotState.running);
+        await new Promise((resolve) => setTimeout(resolve, 80));
+        expect(currentSession().messages).toHaveLength(4);
+        expect(currentSession().messages.some((message) => message.parts.some((part) => part.t === "summary"))).toBe(false);
+        expect(calls.filter((call) => call.url.includes("api/ai/compact"))).toHaveLength(0);
     });
 
     it("marks a quiet turn as waiting for the model", async () => {

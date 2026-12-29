@@ -240,6 +240,33 @@ window size is the instance's `contextTokens` (in `--ai-instances`), default
 128000; `GET api/ai/config` publishes it next to the name and model. Using
 tokens is a UI-only part of the message: the wire transcript never carries it.
 
+### Automatic compaction at 30% of the window
+
+After a turn ends, the browser reads the usage line: when the prompt of the
+last model call took at least **30% of the instance's context window**
+(`COMPACT_AT = 0.3`, using `context` / `window` from the `usage` event), the
+older conversation is summarized automatically:
+
+- the oldest messages (everything except the newest exchange) are sent to
+  `POST api/ai/compact` as the same wire transcript;
+- the server renders them as plain text for the summarizer — speaker labels,
+  the text, each tool call with its arguments and its result (each result
+  capped at 1800 bytes, the whole transcript at 320 KiB keeping the newest
+  part) — and asks the configured instance, with no tools, for a dense summary
+  that keeps the facts: goals, queries and results, names, counts, sequences,
+  decisions, open tasks. The answer is `{summary, usage}`;
+- the browser replaces those messages with one summary message and keeps the
+  newest exchange verbatim; the summary is a UI card ("Context compacted · N
+  messages summarized", click for the text) and replays to the model as a user
+  turn (`The earlier conversation was compacted into this summary: …`), so the
+  next request is small again.
+
+While the summarizer runs the composer shows "compacting the conversation…";
+a message typed meanwhile is sent once the compaction finishes. A failed
+compaction leaves the transcript untouched and puts the reason in the notice.
+The trigger is the turn's own usage, so a transcript compacted once does not
+compact again until the next turn fills the threshold again.
+
 ### Sessions: rename, archive
 
 In full screen the session list has a rename (✎, or double-click the title)

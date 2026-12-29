@@ -1,6 +1,6 @@
 import { reactive } from "vue";
 import { useMainStore } from "../store";
-import { fetchCopilotConfig, streamCopilotTurn } from "./api";
+import { fetchCopilotConfig, requestCopilotCompaction, streamCopilotTurn } from "./api";
 import {
     toWireMessages,
     type CopilotEvent,
@@ -68,6 +68,8 @@ export const copilotState = reactive({
     progress: "",
     /** the turn is running and no event has arrived for a moment: waiting for the model */
     waiting: false,
+    /** the older conversation is being summarized (automatic compaction) */
+    compacting: false,
     /** the view an undo snapshot belongs to, by callId */
     undoCallId: "",
 });
@@ -380,6 +382,84 @@ export const unarchiveSession = (id: string) => {
     notify();
 };
 
+/* --- automatic compaction -------------------------------------------------- */
+
+/**
+ * When a turn's prompt fills this share of the model's context window the
+ * older conversation is summarized automatically: the older messages are
+ * replaced by one summary message, so the next turn replays the summary
+ * instead of the whole history. The newest exchange stays verbatim.
+ */
+export const COMPACT_AT = 0.3;
+const COMPACT_KEEP = 2;
+
+let compaction: Promise<boolean> | null = null;
+
+/** True when a usage reading is past the compaction threshold. */
+export const shouldCompact = (context: number, window: number): boolean =>
+    window > 0 && context >= window * COMPACT_AT && context > 0;
+
+/**
+ * Summarizes the older messages of the current session and replaces them with
+ * one summary message. Returns whether the transcript was compacted; a
+ * failure leaves the transcript as it was and says why in the notice.
+ */
+export const compactSession = (): Promise<boolean> => {
+    if (compaction) return compaction;
+    compaction = doCompact().finally(() => {
+        compaction = null;
+    });
+    return compaction;
+};
+
+const doCompact = async (): Promise<boolean> => {
+    if (copilotState.running || !copilotState.instance) return false;
+    const session = currentSession();
+    if (session.messages.length <= COMPACT_KEEP) return false;
+    const keep = session.messages.slice(-COMPACT_KEEP);
+    const older = session.messages.slice(0, session.messages.length - COMPACT_KEEP);
+    const wire = toWireMessages(older);
+    if (wire.length === 0) return false;
+
+    copilotState.compacting = true;
+    notify();
+    try {
+        const main = useMainStore();
+        const { summary } = await requestCopilotCompaction(copilotState.instance, wire, main.getPassword());
+        const message: CopilotMessage = {
+            id: newId("m"),
+            role: "assistant",
+            parts: [{ t: "summary", text: summary, replaced: older.length, at: Date.now() }],
+            createdAt: Date.now(),
+        };
+        session.messages = [message, ...keep];
+        session.updatedAt = Date.now();
+        copilotState.notice = "";
+        persist();
+        return true;
+    } catch (error) {
+        copilotState.notice = `Context compaction failed: ${error instanceof Error ? error.message : String(error)}`;
+        return false;
+    } finally {
+        copilotState.compacting = false;
+        notify();
+    }
+};
+
+/** After a turn: compact when its prompt filled too much of the window. */
+const maybeCompact = (assistant: CopilotMessage) => {
+    let usage: Extract<CopilotPart, { t: "usage" }> | undefined;
+    for (let index = assistant.parts.length - 1; index >= 0; index--) {
+        const part = assistant.parts[index];
+        if (part.t === "usage") {
+            usage = part;
+            break;
+        }
+    }
+    if (!usage || !shouldCompact(usage.context, usage.window)) return;
+    void compactSession();
+};
+
 /* --- the turn -------------------------------------------------------------- */
 
 let abort: AbortController | null = null;
@@ -423,6 +503,11 @@ const stopWaitingWatch = () => {
 export const sendMessage = (text: string) => {
     const content = text.trim();
     if (!content || copilotState.running) return;
+    if (compaction) {
+        // a compaction is rewriting the transcript: send once it is done
+        void compaction.then(() => sendMessage(content));
+        return;
+    }
     const session = currentSession();
     session.messages.push({
         id: newId("m"),
@@ -723,5 +808,8 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
         if (abort === controller) abort = null;
         persist();
         notify();
+        if (!controller.signal.aborted) {
+            maybeCompact(current);
+        }
     }
 };

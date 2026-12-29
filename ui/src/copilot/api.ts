@@ -1,4 +1,4 @@
-import type { CopilotEvent, CopilotInstance, CopilotWireRequest } from "./types";
+import type { CopilotEvent, CopilotInstance, CopilotWireMessage, CopilotWireRequest } from "./types";
 
 /** The copilot's endpoints, under the UI's own prefix. */
 
@@ -76,4 +76,30 @@ export const streamCopilotTurn = async (
         }
     }
     if (buffer.trim()) flushFrame(buffer);
+};
+
+/**
+ * Asks the model for a dense summary of the conversation the browser is about
+ * to replace with it (automatic compaction). The server stays stateless: it
+ * receives the older wire messages, asks the configured instance and answers
+ * with the summary.
+ */
+export const requestCopilotCompaction = async (
+    instance: string,
+    messages: CopilotWireMessage[],
+    password: string,
+    signal?: AbortSignal
+): Promise<{ summary: string; usage?: { input?: number; output?: number; cached?: number } }> => {
+    const res = await fetch(copilotUrl("api/ai/compact", password), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instance, messages }),
+        signal,
+    });
+    if (!res.ok) throw new Error(await errorFrom(res));
+    const body = (await res.json()) as { summary?: string; usage?: { input?: number; output?: number; cached?: number } };
+    if (!body || typeof body.summary !== "string" || !body.summary.trim()) {
+        throw new Error("The copilot endpoint answered without a summary");
+    }
+    return { summary: body.summary, usage: body.usage };
 };
