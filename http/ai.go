@@ -133,6 +133,12 @@ func handleAIChat(config *Config, clients *ClientsStruct) http.HandlerFunc {
 					"tool":     ev.Name,
 					"title":    ev.Title,
 				}).Info("copilot waits for confirmation")
+			case aiEventContinue:
+				utils.Logger.WithFields(logrus.Fields{
+					"instance": inst.Name,
+					"steps":    ev.Steps,
+					"calls":    ev.Calls,
+				}).Info("copilot continues")
 			case aiEventError:
 				utils.Logger.WithFields(logrus.Fields{
 					"instance": inst.Name,

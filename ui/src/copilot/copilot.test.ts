@@ -252,6 +252,40 @@ describe("copilot state", () => {
         expect(after.parts.find((p) => p.t === "confirm")).toMatchObject({ decision: "approved" });
     });
 
+    it("carries a long turn on across segments", async () => {
+        const first = [
+            { t: "text", d: "Working. " },
+            { t: "tool", callId: "c1", name: "records", args: { limit: 1 }, status: "running" },
+            { t: "tool", callId: "c1", status: "ok", summary: "1 rows", result: "{}" },
+            { t: "continue", steps: 16, calls: 1 },
+        ];
+        const second = [
+            { t: "text", d: "Done." },
+            { t: "done", steps: 1 },
+        ];
+        const { calls } = stubFetch([first, second]);
+
+        sendMessage("investigate");
+        expect(copilotState.running).toBe(true);
+        await waitFor(() => !copilotState.running);
+
+        const chat = calls.filter((c) => c.url.includes("api/ai/chat"));
+        expect(chat).toHaveLength(2);
+        // the second segment re-sends the transcript, with the tool result
+        expect(chat[1].body.messages).toHaveLength(2);
+        expect(chat[1].body.messages[1].toolCalls.find((c: any) => c.id === "c1").result).toBe("{}");
+        expect(chat[1].body).not.toHaveProperty("approvals");
+
+        // one assistant message carried the whole turn, no error, no stop
+        const session = currentSession();
+        expect(session.messages).toHaveLength(2);
+        const parts = session.messages[1].parts;
+        expect(parts.filter((p) => p.t === "text").map((p: any) => p.text)).toEqual(["Working. ", "Done."]);
+        expect(parts.find((p) => p.t === "tool")).toMatchObject({ status: "ok" });
+        expect(parts.some((p) => p.t === "error")).toBe(false);
+        expect(copilotState.progress).toBe("");
+    });
+
     it("undo reverts the view and marks the chip", async () => {
         const store = useMainStore();
         store.searchbar = "original";

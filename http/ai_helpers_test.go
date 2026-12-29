@@ -254,7 +254,7 @@ func TestAIChatLoopEdgeCases(t *testing.T) {
 		assert.Contains(t, events[0].Result, "read-only")
 	})
 
-	t.Run("the step cap ends the turn with an error", func(t *testing.T) {
+	t.Run("a spent segment asks for the next one instead of failing", func(t *testing.T) {
 		streams := make([]string, aiMaxSteps+1)
 		for i := range streams {
 			streams[i] = aiSSEStep("", aiProviderToolCall{ID: fmt.Sprintf("c%d", i), Function: aiProviderFunction{Name: "records", Arguments: `{"limit":1}`}})
@@ -268,8 +268,36 @@ func TestAIChatLoopEdgeCases(t *testing.T) {
 			Messages: []aiClientMessage{{Role: "user", Text: "loop"}},
 		})
 		last := events[len(events)-1]
-		assert.Equal(t, aiEventError, last.T)
-		assert.Contains(t, last.Message, "too many tool steps")
+		assert.Equal(t, aiEventContinue, last.T)
+		assert.Equal(t, aiMaxSteps, last.Steps)
+		assert.Equal(t, aiMaxSteps, last.Calls)
+		for _, ev := range events {
+			assert.NotEqual(t, aiEventError, ev.T, "a long turn continues, it does not fail")
+		}
+	})
+
+	t.Run("the next segment replays the transcript and carries on", func(t *testing.T) {
+		provider := newFakeAIProvider(t, aiSSEStep("all done"))
+		f := newHandlersFixture(t)
+
+		calls := make([]aiClientToolCall, 0, aiMaxSteps)
+		for i := 0; i < aiMaxSteps; i++ {
+			result := "{}"
+			calls = append(calls, aiClientToolCall{ID: fmt.Sprintf("c%d", i), Name: "records", Args: json.RawMessage(`{"limit":1}`), Result: &result})
+		}
+		events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+			Instance: "OpenAI",
+			Messages: []aiClientMessage{
+				{Role: "user", Text: "investigate"},
+				{Role: "assistant", ToolCalls: calls},
+			},
+		})
+		assert.Equal(t, []string{"text", "text", "done"}, aiEventTypes(events))
+
+		requests := provider.recorded()
+		require.Len(t, requests, 1)
+		// system + user + the assistant's calls + one tool result each
+		assert.Len(t, requests[0].Messages, 2+1+aiMaxSteps)
 	})
 
 	t.Run("an unparsable provider argument error is reported", func(t *testing.T) {
@@ -452,23 +480,113 @@ func TestAITruncateLog(t *testing.T) {
 	assert.Equal(t, "żżżżż", aiTruncateLog("żżżżż", 20))
 }
 
-func TestAIStepCapMessage(t *testing.T) {
-	provider := newFakeAIProvider(t)
-	streams := make([]string, aiMaxSteps+1)
-	for i := range streams {
-		streams[i] = aiSSEStep("", aiProviderToolCall{ID: fmt.Sprintf("c%d", i), Function: aiProviderFunction{Name: "records", Arguments: `{"limit":1}`}})
+func TestAICallsSinceUser(t *testing.T) {
+	calls := func(n int) []aiClientToolCall {
+		out := make([]aiClientToolCall, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, aiClientToolCall{ID: fmt.Sprintf("c%d", i), Name: "records", Args: json.RawMessage(`{}`)})
+		}
+		return out
 	}
-	provider = newFakeAIProvider(t, streams...)
-	f := newHandlersFixture(t)
-	f.ingest(linesWithLevel()...)
+	messages := []aiClientMessage{
+		{Role: "user", Text: "a"},
+		{Role: "assistant", ToolCalls: calls(3)},
+		{Role: "user", Text: "b"},
+		{Role: "assistant", ToolCalls: calls(2)},
+	}
+	assert.Equal(t, 2, aiCallsSinceUser(messages), "only the calls after the last user message")
+	assert.Equal(t, 3, aiCallsSinceUser(messages[:2]))
+	assert.Equal(t, 0, aiCallsSinceUser(nil))
+}
 
-	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
-		Instance: "OpenAI",
-		Messages: []aiClientMessage{{Role: "user", Text: "loop"}},
+func TestAITrimToolResults(t *testing.T) {
+	msgs := []aiProviderMessage{{Role: "system"}, {Role: "user"}}
+	for i := 0; i < aiKeepToolResults+2; i++ {
+		content := fmt.Sprintf(`{"items":[{},{},{}],"i":%d,"pad":%q}`, i, strings.Repeat("x", 500))
+		msgs = append(msgs, aiProviderMessage{Role: "tool", ToolCallID: fmt.Sprintf("c%d", i), Content: content})
+	}
+	aiTrimToolResults(msgs)
+
+	first := msgs[2].Content
+	assert.Contains(t, first, `"trimmed":true`)
+	assert.Contains(t, first, "3 rows")
+	assert.Contains(t, first, "call the tool again")
+	assert.Contains(t, msgs[3].Content, `"trimmed":true`)
+	// the newest results stay whole
+	assert.Contains(t, msgs[4].Content, `"pad"`)
+	assert.Contains(t, msgs[len(msgs)-1].Content, `"pad"`)
+
+	// an error body is summarized by its message, not as a byte count
+	errorBody, _ := json.Marshal(map[string]any{"error": "unknown argument " + strings.Repeat("x", 200) + " for tool records"})
+	errorsOnly := []aiProviderMessage{{Role: "user"}}
+	for i := 0; i < aiKeepToolResults+1; i++ {
+		errorsOnly = append(errorsOnly, aiProviderMessage{Role: "tool", Content: string(errorBody)})
+	}
+	aiTrimToolResults(errorsOnly)
+	assert.Contains(t, errorsOnly[1].Content, "failed: unknown argument")
+	assert.Contains(t, errorsOnly[1].Content, "trimmed")
+
+	// a short result is not touched
+	short := []aiProviderMessage{{Role: "user"}}
+	for i := 0; i < aiKeepToolResults+3; i++ {
+		short = append(short, aiProviderMessage{Role: "tool", Content: "ok"})
+	}
+	aiTrimToolResults(short)
+	assert.Equal(t, "ok", short[1].Content)
+
+	// running twice changes nothing (the trimmed form is recognized)
+	aiTrimToolResults(msgs)
+	assert.Equal(t, first, msgs[2].Content)
+}
+
+func TestAITurnBudget(t *testing.T) {
+	calls := func(n int) []aiClientToolCall {
+		out := make([]aiClientToolCall, 0, n)
+		for i := 0; i < n; i++ {
+			result := "{}"
+			out = append(out, aiClientToolCall{ID: fmt.Sprintf("c%d", i), Name: "records", Args: json.RawMessage(`{"limit":1}`), Result: &result})
+		}
+		return out
+	}
+
+	t.Run("the transcript's calls since the user message spend the budget", func(t *testing.T) {
+		provider := newFakeAIProvider(t, aiSSEStep("never"))
+		f := newHandlersFixture(t)
+
+		events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+			Instance: "OpenAI",
+			Messages: []aiClientMessage{
+				{Role: "user", Text: "long"},
+				{Role: "assistant", ToolCalls: calls(aiMaxToolCalls)},
+			},
+		})
+		require.Len(t, events, 1)
+		assert.Equal(t, aiEventError, events[0].T)
+		assert.Contains(t, events[0].Message, fmt.Sprintf("%d tool calls", aiMaxToolCalls))
+		assert.Contains(t, events[0].Message, "send another message")
+		assert.Empty(t, provider.recorded(), "the budget stops the turn before another model call")
 	})
-	last := events[len(events)-1]
-	assert.Equal(t, aiEventError, last.T)
-	assert.Contains(t, last.Message, fmt.Sprintf("(%d)", aiMaxSteps))
-	assert.Contains(t, last.Message, "send another message")
-	assert.GreaterOrEqual(t, aiMaxSteps, 16, "a real investigation needs more than 8 round-trips")
+
+	t.Run("a new user message starts a new budget", func(t *testing.T) {
+		provider := newFakeAIProvider(t, aiSSEStep("ok"))
+		f := newHandlersFixture(t)
+
+		events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+			Instance: "OpenAI",
+			Messages: []aiClientMessage{
+				{Role: "user", Text: "long"},
+				{Role: "assistant", ToolCalls: calls(aiMaxToolCalls)},
+				{Role: "user", Text: "carry on"},
+			},
+		})
+		types := aiEventTypes(events)
+		assert.Equal(t, aiEventDone, types[len(types)-1])
+		assert.NotContains(t, types, aiEventError)
+		assert.Len(t, provider.recorded(), 1)
+	})
+
+	t.Run("the budget leaves room for a long investigation", func(t *testing.T) {
+		assert.GreaterOrEqual(t, aiMaxToolCalls, 100)
+		assert.GreaterOrEqual(t, aiMaxSteps, 16)
+	})
 }

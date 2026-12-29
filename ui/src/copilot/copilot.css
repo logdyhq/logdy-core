@@ -741,6 +741,9 @@ body.light .cp-btn-danger {
     font-size: 11px;
     color: var(--amber);
 }
+.cp-progress {
+    color: var(--text-muted);
+}
 
 /* ---------- empty state ---------- */
 .cp-empty {

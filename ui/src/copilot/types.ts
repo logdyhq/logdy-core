@@ -88,6 +88,7 @@ export type CopilotEvent =
     | { t: "view"; callId: string; props?: CopilotViewArgs }
     | { t: "confirm"; callId: string; name: string; args?: Record<string, any>; title?: string; detail?: string }
     | { t: "awaiting" }
+    | { t: "continue"; steps?: number; calls?: number }
     | { t: "done"; steps?: number }
     | { t: "error"; message?: string };
 

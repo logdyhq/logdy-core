@@ -30,12 +30,22 @@ const (
 	// the view changes (ui_view — what the user sees, not what the buffer holds).
 	aiPermissionRead = "read"
 
-	// aiMaxSteps bounds one turn's model round-trips. An investigation takes
-	// several (meta, signatures, records, facets, sources, …): 8 was too few
-	// for a real question about a busy buffer. Hitting the cap ends the turn
-	// with an error; the transcript keeps the work, so the next message can
-	// carry on.
+	// aiMaxSteps bounds one request's model round-trips (one segment of a
+	// turn). A turn that needs more is not cut off: the loop emits a
+	// `continue` event and the browser sends the next segment with the
+	// transcript, so a long-horizon turn runs across as many segments as it
+	// needs — the call budget below is what bounds it.
 	aiMaxSteps = 16
+	// aiMaxToolCalls bounds one user message's tool calls across all its
+	// segments: the cost guard for a long-horizon turn. It is counted from the
+	// transcript (the calls after the last user message), so the server stays
+	// stateless; a new user message starts a new budget.
+	aiMaxToolCalls = 200
+	// aiKeepToolResults is how many of the newest tool results go to the model
+	// in full. Older ones are trimmed to a summary line, or a long turn would
+	// outgrow the model's context; the browser keeps the full results and the
+	// model can call the tool again for detail it lost.
+	aiKeepToolResults = 8
 	// aiMaxToolResultBytes caps a tool result in the provider conversation
 	// and in the SSE stream: a full records page is more than the model needs
 	// to read, and the widget shows the rows itself.
@@ -56,6 +66,7 @@ const (
 	aiEventView     = "view"     // {t, callId, kind, props}    a view change to apply
 	aiEventConfirm  = "confirm"  // {t, callId, name, args, title, detail}
 	aiEventAwaiting = "awaiting" // {t}                         the turn paused on the confirm
+	aiEventContinue = "continue" // {t, steps, calls}           the segment is spent, the next request carries on
 	aiEventDone     = "done"     // {t, steps}
 	aiEventError    = "error"    // {t, message}
 )
@@ -114,6 +125,7 @@ type aiEvent struct {
 	Detail  string          `json:"detail,omitempty"`
 	Message string          `json:"message,omitempty"`
 	Steps   int             `json:"steps,omitempty"`
+	Calls   int             `json:"calls,omitempty"`
 }
 
 // aiWidgetKinds maps the operation whose call renders a widget to the widget
@@ -305,11 +317,19 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 		}
 	}
 
+	callsBefore := aiCallsSinceUser(req.Messages)
+	callsInSegment := 0
+
 	for step := 0; step < aiMaxSteps; step++ {
 		if ctx.Err() != nil {
 			return
 		}
+		if callsBefore+callsInSegment >= aiMaxToolCalls {
+			c.send(aiEvent{T: aiEventError, Message: aiTurnBudgetMessage()})
+			return
+		}
 
+		aiTrimToolResults(msgs)
 		result, err := aiChatCompletion(ctx, c.inst, msgs, c.tools, func(delta string) {
 			c.send(aiEvent{T: aiEventText, D: delta})
 		})
@@ -340,6 +360,7 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 			c.send(aiEvent{T: aiEventDone, Steps: step + 1})
 			return
 		}
+		callsInSegment += len(result.ToolCalls)
 
 		// Announce every call of the step first: the browser records them in
 		// the transcript (id + name + args), so a paused call is replayed in
@@ -363,7 +384,68 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 		}
 	}
 
-	c.send(aiEvent{T: aiEventError, Message: fmt.Sprintf("the copilot stopped: too many tool steps in one turn (%d) — send another message and it can carry on from what it found so far", aiMaxSteps)})
+	if callsBefore+callsInSegment >= aiMaxToolCalls {
+		c.send(aiEvent{T: aiEventError, Message: aiTurnBudgetMessage()})
+		return
+	}
+
+	// The segment is spent and the model still has work: the browser sends the
+	// next segment with the transcript, so the turn carries on without the
+	// user, and each request stays short.
+	c.send(aiEvent{T: aiEventContinue, Steps: aiMaxSteps, Calls: callsBefore + callsInSegment})
+}
+
+// aiTurnBudgetMessage is what a turn says when it used its tool-call budget.
+func aiTurnBudgetMessage() string {
+	return fmt.Sprintf("the copilot stopped: it used its budget of %d tool calls for this message — send another message and it can carry on from what it found so far", aiMaxToolCalls)
+}
+
+// aiCallsSinceUser counts the tool calls of the current user message: the
+// calls after the transcript's last user message. That is the unit the turn
+// budget is spent in — the transcript is the state, so the server needs
+// nothing else to know how far a long turn has come.
+func aiCallsSinceUser(messages []aiClientMessage) int {
+	calls := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].Role == "user" {
+			break
+		}
+		calls += len(messages[i].ToolCalls)
+	}
+	return calls
+}
+
+// aiTrimToolResults keeps the newest aiKeepToolResults tool results verbatim
+// and reduces older ones to a line that says what they were: across segments
+// (and within a long one) the conversation would otherwise outgrow the model's
+// context. The browser keeps the full results; the model can call the tool
+// again for detail it lost.
+func aiTrimToolResults(msgs []aiProviderMessage) {
+	indices := make([]int, 0, len(msgs))
+	for i := range msgs {
+		if msgs[i].Role == "tool" {
+			indices = append(indices, i)
+		}
+	}
+	if len(indices) <= aiKeepToolResults {
+		return
+	}
+
+	for _, i := range indices[:len(indices)-aiKeepToolResults] {
+		content := msgs[i].Content
+		if len(content) <= 160 || strings.HasPrefix(content, `{"trimmed":true`) {
+			continue
+		}
+
+		summary := aiSummarize(200, []byte(content))
+		var obj map[string]any
+		if json.Unmarshal([]byte(content), &obj) == nil {
+			if message, ok := obj["error"].(string); ok && message != "" {
+				summary = "failed: " + aiTruncateLog(message, 120)
+			}
+		}
+		msgs[i].Content = fmt.Sprintf(`{"trimmed":true,"summary":%q,"note":"older tool result trimmed to keep the context small — call the tool again if you need its data"}`, summary)
+	}
 }
 
 // resolveCall applies the permission policy to one call and, when allowed,

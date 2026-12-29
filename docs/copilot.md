@@ -101,8 +101,9 @@ whole transcript; the server is stateless (the transcript is the state):
 | `view` | `callId`, `kind: "ui_view"`, `props` | apply a view change: `q`, `from`/`to` (ms), `order`, `facets` (`Name:value`), `record` (open its drawer), `reset` |
 | `confirm` | `callId`, `name`, `args`, `title`, `detail` | the turn paused on a destructive call — show the card |
 | `awaiting` | — | the stream ends; the next request carries the answer in `approvals` |
+| `continue` | `steps`, `calls` | the request's 16 model round-trips are spent and the model still has work; the stream ends and the next request carries the transcript on (the browser does this automatically) |
 | `done` | `steps` | the turn finished |
-| `error` | `message` | the turn failed (provider error, step cap: 16 model round-trips; the transcript keeps the work, so the next message carries on from it) |
+| `error` | `message` | the turn failed (provider error, or the turn's tool-call budget is spent; the transcript keeps the work, so the next message carries on from it) |
 
 A tool result is capped at 16 KiB in the stream and in the provider
 conversation (`… (truncated at 16384 bytes — narrow the query to see more)`);
@@ -135,11 +136,28 @@ operation table's own flags:
 - mutating operations need Full access,
 - `destructive` operations pause for the user's confirmation (a pending call).
 
-A turn is a model round-trip bounded loop (`aiMaxSteps`, 16): a real
-investigation takes several rounds — meta, signatures, records, facets, sources,
-a view change — so the cap is a runaway guard, not a normal end. Hitting it
-streams an `error` frame that says so; sending another message continues from
-the transcript.
+### Long-horizon turns
+
+A turn is not cut off after one request's worth of steps. A request runs at
+most `aiMaxSteps` (16) model round-trips — one segment — and, if the model
+still has work when the segment is spent, streams a `continue` frame instead of
+an error. The browser sends the next request with the transcript it just
+produced (the server is still stateless) and the turn carries on. The
+transcript accumulates in the same assistant message, the Stop button works
+between and during segments, and the composer shows how far the turn has come
+("continuing — 24 tool calls so far").
+
+What bounds a long turn is the **budget of `aiMaxToolCalls` (200) tool calls
+per user message**, across its segments. The server counts the calls after the
+last user message in the transcript, so no extra state is needed; a new user
+message starts a new budget. Hitting it streams an `error` frame that says so
+and the next message carries on from the transcript.
+
+The prompt stays bounded: of the transcript's tool results the model sees the
+newest `aiKeepToolResults` (8) in full, and older ones are reduced to a short
+summary (`{"trimmed": true, "summary": "3 rows", …}` or `failed: …`). The
+browser keeps the full results (the widgets show them), and the model can call
+the tool again for detail it lost.
 
 Every turn is also in the server's log (`journalctl -u logdy` when it is a
 unit), one line per tool call and one per turn:
@@ -149,7 +167,8 @@ level=info msg="copilot turn" instance="DeepSeek Flash" model=deepseek-flash per
 level=info msg="copilot tool" instance="DeepSeek Flash" tool=records status=ok summary="3 rows" args="{\"limit\":3}"
 level=warn msg="copilot tool" instance="DeepSeek Flash" tool=records status=error summary="failed · 400 · …"
 level=info msg="copilot waits for confirmation" instance=... tool=buffer_reset title="Reset the buffer?"
-level=warn msg="copilot turn stopped" instance=... error="the copilot stopped: too many tool steps in one turn (16) — …"
+level=info msg="copilot continues" instance="DeepSeek Flash" steps=16 calls=31
+level=warn msg="copilot turn stopped" instance=... error="the copilot stopped: it used its budget of 200 tool calls for this message — …"
 level=info msg="copilot turn done" instance=... steps=7 took=4.2s
 ```
 

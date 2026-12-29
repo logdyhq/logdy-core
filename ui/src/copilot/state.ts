@@ -62,6 +62,8 @@ export const copilotState = reactive({
     notice: "",
     /** a request was refused because the server has no instance configured */
     configError: "",
+    /** what a long turn is doing between segments: "continuing — N tool calls so far" */
+    progress: "",
     /** the view an undo snapshot belongs to, by callId */
     undoCallId: "",
 });
@@ -433,6 +435,7 @@ const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
             break;
         }
         case "awaiting":
+        case "continue":
         case "done":
             break;
     }
@@ -449,7 +452,6 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
     }
 
     const session = currentSession();
-    const transcript = toWireMessages(session.messages);
 
     // Answering a confirmation continues the assistant message that holds the
     // pending call: the resumed text belongs under the confirm card, and the
@@ -480,16 +482,43 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
     const main = useMainStore();
 
     const current: CopilotMessage = assistant;
-    const body: CopilotWireRequest = {
-        instance: copilotState.instance,
-        permission: copilotState.permission,
-        messages: transcript,
-        context: main.copilotContext(),
-        ...(approvals ? { approvals } : {}),
-    };
 
+    // A long turn is a chain of segments: the server runs one request's worth
+    // of model round-trips, answers `continue`, and this loop sends the next
+    // request with the transcript it just produced (and the view as it is now),
+    // so the agent can keep working for as long as its tool-call budget allows.
     try {
-        await streamCopilotTurn(body, main.getPassword(), (event) => handleEvent(current, event), controller.signal);
+        let approval = approvals;
+        let carried = true;
+        while (carried && !controller.signal.aborted) {
+            carried = false;
+            const body: CopilotWireRequest = {
+                instance: copilotState.instance,
+                permission: copilotState.permission,
+                messages: toWireMessages(session.messages),
+                context: main.copilotContext(),
+                ...(approval ? { approvals: approval } : {}),
+            };
+            approval = undefined;
+
+            await streamCopilotTurn(
+                body,
+                main.getPassword(),
+                (event) => {
+                    if (event.t === "continue") {
+                        carried = true;
+                        copilotState.progress = `continuing — ${event.calls ?? 0} tool calls so far`;
+                        notify();
+                        return;
+                    }
+                    handleEvent(current, event);
+                },
+                controller.signal
+            );
+        }
+        if (controller.signal.aborted) {
+            current.parts.push({ t: "text", text: "Stopped." });
+        }
     } catch (error) {
         if (controller.signal.aborted) {
             current.parts.push({ t: "text", text: "Stopped." });
@@ -497,6 +526,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
             current.parts.push({ t: "error", message: error instanceof Error ? error.message : String(error) });
         }
     } finally {
+        copilotState.progress = "";
         if (current.parts.length === 0) {
             session.messages = session.messages.filter((message) => message !== current);
         }
