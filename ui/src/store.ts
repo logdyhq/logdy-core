@@ -1909,6 +1909,14 @@ export const useMainStore = defineStore("main", () => {
                 return
             }
 
+            // a page is being read right now (a scroll into the older rows, a
+            // jump): replacing the window under it would reset the rows the
+            // reader is walking to. Wait for the read to land and try again.
+            if (loading.value) {
+                markNewData()
+                return
+            }
+
             void loadPage("replace")
             void loadFacets()
         }, opProgress.value.sources?.running ? 2000 : 500)

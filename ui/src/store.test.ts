@@ -268,6 +268,36 @@ describe("page based view", () => {
         vi.useRealTimers()
     })
 
+    it("a refresh waits for a page that is being read", async () => {
+        vi.useFakeTimers()
+
+        // the older page takes a moment: a refresh landing meanwhile must not
+        // replace the window the reader is paging into
+        let release: (() => void) | null = null
+        const { source, calls } = fakeSource(async query => {
+            if (query.beforeSeq !== undefined) {
+                await new Promise<void>(resolve => { release = resolve })
+                return page({ items: [message(2), message(1)], hasMoreBefore: false })
+            }
+            return page()
+        })
+        store.setDataSource(source)
+        await store.loadPage()
+
+        const older = store.loadOlder()
+        store.markNewData()
+        await vi.advanceTimersByTimeAsync(600)
+        // the refresh did not fire while the page was in flight
+        expect(calls.filter(call => call.beforeSeq === undefined)).toHaveLength(1)
+
+        release!()
+        await older
+        await vi.advanceTimersByTimeAsync(800)
+        // the reader paged away: the follow is off, no replace load follows
+        expect(calls.filter(call => call.beforeSeq === undefined)).toHaveLength(1)
+        vi.useRealTimers()
+    })
+
     it("ignores new data once the user scrolled back", async () => {
         vi.useFakeTimers()
 
