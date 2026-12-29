@@ -6,7 +6,7 @@ import { columnFromField, type ColumnType } from "./rows"
 import { storageLayout } from "./storage"
 import Drawer from "./components/Drawer.vue"
 import CopilotHost from "./copilot/CopilotHost.vue"
-import { copilotState, setOpen as setCopilotOpen, initCopilot } from "./copilot/state"
+import { copilotState, sendMessage as sendCopilotMessage, setOpen as setCopilotOpen, initCopilot } from "./copilot/state"
 import FacetComponent from "./components/Facet.vue"
 import Modal from "./components/Modal.vue"
 import AuthPrompt from "./components/AuthPrompt.vue"
@@ -62,6 +62,31 @@ const columns = ref<Column[]>([])
 const hasMaxWidth = computed(() => columns.value.some(col => col.width === 'max'))
 const traceResolution = ref<number>(20)
 const searchbar = ref<string>("")
+
+// the inline query assistant: the search field's ✦ menu hands the query (and
+// its parse error) to the copilot, which can fix it with ui_view
+const queryCopilotOpen = ref(false)
+const queryCopilotError = computed(() =>
+  store.searchbarValid.length > 0
+    ? `Invalid search query: ${store.searchbarValid}`
+    : store.breserEvalError
+      ? `Query could not be evaluated on every row: ${store.breserEvalError}`
+      : "")
+const askCopilotAboutQuery = (mode: "explain" | "fix") => {
+  queryCopilotOpen.value = false
+  const query = searchbar.value.trim()
+  if (!query) {
+    return
+  }
+  setCopilotOpen(true)
+  if (!copilotState.instance) {
+    // the copilot shows its own "not configured" notice
+    return
+  }
+  sendCopilotMessage(mode === "fix"
+    ? `Fix this query so it parses, then set it in the view with ui_view: \`${query}\`\nThe parser says: ${queryCopilotError.value}`
+    : `Explain this query and how I could refine it: \`${query}\``)
+}
 
 const changeTraceResolution = (delta: number) => {
   if (traceResolution.value + delta <= 0) {
@@ -964,6 +989,15 @@ const changeDemoMode = (mode: "json" | "string") => {
         </button>
         <input type="text" class="searchbar" id="searchbar-query" v-model="searchbar" @keyup.enter="updateSearchbar"
           placeholder="Type query, then hit 'Enter' (Breser syntax)" />
+        <div class="search-copilot">
+          <button class="search-copilot-btn" :class="{ active: queryCopilotOpen }" @click.stop="queryCopilotOpen = !queryCopilotOpen"
+            title="Ask the copilot about this query" aria-label="Ask the copilot about this query">✦</button>
+          <div v-if="queryCopilotOpen" class="search-copilot-menu" @click.stop>
+            <button :disabled="!searchbar.trim()" @click="askCopilotAboutQuery('explain')">Explain this query</button>
+            <button :disabled="!searchbar.trim() || !queryCopilotError" @click="askCopilotAboutQuery('fix')">Fix this query</button>
+            <div class="search-copilot-foot">Runs in the copilot with your current view.</div>
+          </div>
+        </div>
         <!-- <button class="btn clear" @click="updateSearchbar" style="display: flex;align-items: center;">
           Search
           <CornerRightDown
@@ -981,6 +1015,7 @@ const changeDemoMode = (mode: "json" | "string") => {
           }}.
             <br />
             <a :href="BRESER_DOCS_URL" target="_blank">Read the query syntax docs</a>
+            <button class="search-error-copilot" @click="askCopilotAboutQuery('fix')">✦ Fix with copilot</button>
           </span>
           <span class="search-error" v-if="store.breserEvalError.length > 0">
             Query could not be evaluated on every row: {{ store.breserEvalError }}

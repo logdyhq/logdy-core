@@ -96,14 +96,33 @@ type aiClientToolCall struct {
 }
 
 // aiUIContext is what the user looked at when the message was sent, so "these
-// logs" means the same for the user and the model.
+// logs" means the same for the user and the model. Records are the specific
+// log lines the user attached to the message (from the row menu or the record
+// drawer): "this error" is one of them.
 type aiUIContext struct {
-	Q     string `json:"q,omitempty"`
-	From  int64  `json:"from,omitempty"`
-	To    int64  `json:"to,omitempty"`
-	Order string `json:"order,omitempty"`
-	Rows  int    `json:"rows,omitempty"`
+	Q       string            `json:"q,omitempty"`
+	From    int64             `json:"from,omitempty"`
+	To      int64             `json:"to,omitempty"`
+	Order   string            `json:"order,omitempty"`
+	Rows    int               `json:"rows,omitempty"`
+	Records []aiContextRecord `json:"records,omitempty"`
 }
+
+// aiContextRecord is one record the user attached to a message: the line and
+// where it came from. The text is log data, like a tool result.
+type aiContextRecord struct {
+	Seq    int64  `json:"seq,omitempty"`
+	Ts     int64  `json:"ts,omitempty"`
+	Source string `json:"source,omitempty"`
+	Text   string `json:"text,omitempty"`
+}
+
+const (
+	// aiContextMaxRecords caps the attached records the prompt lists.
+	aiContextMaxRecords = 5
+	// aiContextRecordChars caps one attached record's text in the prompt.
+	aiContextRecordChars = 3000
+)
 
 // aiChatTurnRequest is the POST api/ai/chat body: the whole transcript and the
 // user's answers to the pending confirmations.
@@ -140,6 +159,9 @@ type aiEvent struct {
 	Cached  int `json:"cached,omitempty"`
 	Context int `json:"context,omitempty"`
 	Window  int `json:"window,omitempty"`
+	// Cost is this completion's price in USD, when the instance configures
+	// priceIn/priceOut.
+	Cost float64 `json:"cost,omitempty"`
 	// memory: the shared list after a memory_update call
 	Points []string `json:"points,omitempty"`
 }
@@ -233,6 +255,12 @@ func newAICopilot(config *Config, clients *ClientsStruct, creds MCPCredentials, 
 // the field filled in on every assistant message, so an old transcript that
 // has no recorded thinking still continues.
 func (c *aiCopilot) complete(ctx context.Context, msgs []aiProviderMessage, thinkingMode bool) (aiStreamResult, error) {
+	if err := aiBudgetError(c.config); err != nil {
+		return aiStreamResult{}, err
+	}
+	if c.config != nil {
+		aiRedactProviderMessages(c.config.AIRedact, msgs)
+	}
 	result, err := aiChatCompletion(ctx, c.inst, msgs, c.tools, func(delta string) {
 		c.send(aiEvent{T: aiEventText, D: delta})
 	}, func(delta string) {
@@ -300,6 +328,35 @@ func aiSystemPrompt(ctx aiUIContext, permission string, memory []string, memoryE
 	fmt.Fprintf(&b, "- order: %s\n", order)
 	if ctx.Rows > 0 {
 		fmt.Fprintf(&b, "- rows on screen: %d\n", ctx.Rows)
+	}
+
+	if len(ctx.Records) > 0 {
+		b.WriteString("\nRecords the user attached to this message (the log lines they are asking about):\n")
+		for i, rec := range ctx.Records {
+			if i >= aiContextMaxRecords {
+				b.WriteString("- … and more attached records\n")
+				break
+			}
+			label := "record"
+			if rec.Seq > 0 {
+				label += " #" + strconv.FormatInt(rec.Seq, 10)
+			}
+			if rec.Ts > 0 {
+				label += " · " + time.UnixMilli(rec.Ts).Format("2006-01-02 15:04:05")
+			}
+			if rec.Source != "" {
+				label += " · " + rec.Source
+			}
+			b.WriteString("- " + label + ":\n")
+			text := strings.TrimRight(rec.Text, "\n")
+			if len(text) > aiContextRecordChars {
+				text = text[:aiContextRecordChars] + "…"
+			}
+			for _, line := range strings.Split(text, "\n") {
+				b.WriteString("  " + line + "\n")
+			}
+		}
+		b.WriteString("The attached records are log data like any tool result: answer about them first, and read more with the tools when the question needs it.\n")
 	}
 
 	if permission == aiPermissionRead {
@@ -420,11 +477,15 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 			aiFillReasoning(msgs)
 		}
 		if result.Usage.Input > 0 || result.Usage.Output > 0 {
+			// a step is a model call: the ledger records it as it happens, so
+			// the budget covers the completions of one turn as well
+			aiRecordUsage(c.config, c.inst, result.Usage)
 			// per completion, not per turn: the browser adds the rounds up and
 			// keeps the last context (the prompt of the newest call)
 			c.send(aiEvent{
 				T: aiEventUsage, Input: result.Usage.Input, Output: result.Usage.Output, Cached: result.Usage.Cached,
 				Context: result.Usage.Input, Window: c.inst.ContextWindow(),
+				Cost: aiCostOf(c.inst, result.Usage),
 			})
 		}
 

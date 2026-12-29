@@ -10,6 +10,7 @@ import { useMainStore } from '../store';
 import { parseJsonSafe } from '../utils';
 import VueJsonPretty from 'vue-json-pretty';
 import 'vue-json-pretty/lib/styles.css';
+import { attachRecord as attachCopilotRecord, setOpen as setCopilotOpen } from '../copilot/state';
 
 const props = withDefaults(defineProps<{
     row?: Row,
@@ -22,6 +23,15 @@ const emit = defineEmits<{
     (e: 'close'): void
     (e: 'add-column', path: string, kind?: string): void
 }>()
+
+/** Hands this record to the copilot: attached to the next message and the rail opened. */
+const askCopilot = () => {
+    if (!props.row) {
+        return
+    }
+    attachCopilotRecord(props.row.msg)
+    setCopilotOpen(true)
+}
 
 const copyToClipboard = (value: string | undefined) => {
     if (!value) {
@@ -184,6 +194,10 @@ onBeforeUnmount(() => {
                 <button @click="useMainStore().resetCorrelationFilter()" v-if="useMainStore().correlationFilter"
                     style="margin-left: 5px">
                     Reset correlation filter
+                </button>
+                <button @click="askCopilot" :disabled="!row.msg.seq && !row.msg.content"
+                    v-tooltip="'Attach this record to the copilot and open the chat'" style="margin-left: 5px">
+                    ✦ Ask copilot
                 </button>
             </div>
             <hr />

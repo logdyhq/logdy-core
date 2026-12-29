@@ -2,8 +2,8 @@
 import { computed, ref } from "vue";
 import { AuiIf, ComposerPrimitiveCancel, ComposerPrimitiveInput, ComposerPrimitiveSend } from "@assistant-ui/vue";
 import { useMainStore } from "../store";
-import { copilotState, setPermission } from "./state";
-import { clockTime } from "./format";
+import { copilotState, removeAttachment, setPermission } from "./state";
+import { clockTime, usageLabel } from "./format";
 
 const store = useMainStore();
 const accessOpen = ref(false);
@@ -20,6 +20,11 @@ const contextLabel = computed(() => {
 
 const accessLabel = computed(() => (copilotState.permission === "read" ? "Read-only" : "Full access"));
 
+const usageText = computed(() => usageLabel(copilotState.usage));
+const recordLabel = (attachment: { seq?: number }) =>
+    attachment.seq ? `record #${attachment.seq}` : "record";
+const recordPreview = (text: string) => text.replace(/\s+/g, " ").slice(0, 64);
+
 const chooseAccess = (permission: "full" | "read") => {
     setPermission(permission);
     accessOpen.value = false;
@@ -28,6 +33,13 @@ const chooseAccess = (permission: "full" | "read") => {
 
 <template>
     <div class="cp-composer">
+        <div v-if="copilotState.attachments.length" class="cp-attach" aria-label="Attached records">
+            <span v-for="(attachment, index) in copilotState.attachments" :key="index" class="cp-atchip" :title="attachment.text">
+                <span class="cp-atchip-name">{{ recordLabel(attachment) }}</span>
+                <span class="cp-atchip-text">{{ recordPreview(attachment.text) }}</span>
+                <button class="cp-atchip-x" title="Remove this record" aria-label="Remove attached record" @click="removeAttachment(index)">×</button>
+            </span>
+        </div>
         <div class="cp-cbox">
             <ComposerPrimitiveInput class="cp-input" placeholder="Ask about these logs…" aria-label="Message" rows="1" />
             <div class="cp-cfoot">
@@ -64,6 +76,7 @@ const chooseAccess = (permission: "full" | "read") => {
                 </AuiIf>
             </div>
         </div>
+        <div v-if="usageText" class="cp-usage-line">{{ usageText }}</div>
         <div v-if="copilotState.urlNotice" class="cp-notice">{{ copilotState.urlNotice }}</div>
         <div v-if="copilotState.running && copilotState.progress" class="cp-notice cp-progress">{{ copilotState.progress }}</div>
         <div v-if="copilotState.compacting" class="cp-notice cp-progress">compacting the conversation…</div>

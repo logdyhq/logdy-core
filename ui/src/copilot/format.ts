@@ -33,6 +33,30 @@ markdown.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 
 export const renderMarkdown = (text: string): string => markdown.render(text);
 
+/** "$0.0042" / "$1.23": a small USD amount, with enough digits to be visible. */
+export const usageCost = (value: number): string => {
+    const v = Number.isFinite(value) && value > 0 ? value : 0;
+    return v >= 1 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`;
+};
+
+/** "today 1.2M tok · $0.42 / $5.00": today's usage line; "" before the first call. */
+export const usageLabel = (usage: {
+    day: string;
+    input: number;
+    output: number;
+    cached: number;
+    calls: number;
+    cost: number;
+    budget: number;
+}): string => {
+    if (!usage || usage.calls <= 0) return "";
+    let label = `today ${tokensLabel(usage.input + usage.output)} tok`;
+    if (usage.cost > 0) label += ` · ${usageCost(usage.cost)}`;
+    if (usage.budget > 0) label += ` / ${usageCost(usage.budget)}`;
+    if (usage.budget > 0 && usage.cost >= usage.budget) label += " · budget spent";
+    return label;
+};
+
 /** "8", "1.2k", "12k", "128k", "1.3M": a compact token count. */
 export const tokensLabel = (tokens: number): string => {
     if (!Number.isFinite(tokens) || tokens <= 0) return "0";

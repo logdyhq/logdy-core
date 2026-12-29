@@ -68,8 +68,13 @@ func handleAICompact(config *Config) http.HandlerFunc {
 			httpError("there is no conversation to compact", w, http.StatusBadRequest)
 			return
 		}
+		transcript = aiRedactText(config.AIRedact, transcript)
 		if len(transcript) > aiCompactTailBytes {
 			transcript = "(… the earlier part was omitted)\n" + aiCompactTail(transcript, aiCompactTailBytes)
+		}
+		if err := aiBudgetError(config); err != nil {
+			httpError(err.Error(), w, http.StatusPaymentRequired)
+			return
 		}
 
 		utils.Logger.WithFields(logrus.Fields{
@@ -87,6 +92,7 @@ func handleAICompact(config *Config) http.HandlerFunc {
 			httpError(err.Error(), w, http.StatusBadGateway)
 			return
 		}
+		aiRecordUsage(config, inst, result.Usage)
 		summary := strings.TrimSpace(result.Text)
 		if summary == "" {
 			httpError("the model returned an empty summary", w, http.StatusBadGateway)

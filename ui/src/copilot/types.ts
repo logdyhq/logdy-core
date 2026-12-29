@@ -60,9 +60,10 @@ export type CopilotPart =
     /// turn carrying the summary, so the next request is small again.
     | { t: "summary"; text: string; replaced: number; at: number }
     /// What the turn cost: the prompt, the answer, the cached share of the
-    /// prompt (summed over the turn's completions) and the context the latest
-    /// call took out of the instance's window. UI-only, never replayed.
-    | { t: "usage"; input: number; output: number; cached: number; context: number; window: number };
+    /// prompt (summed over the turn's completions), the context the latest
+    /// call took out of the instance's window and the price when the instance
+    /// configures one. UI-only, never replayed.
+    | { t: "usage"; input: number; output: number; cached: number; context: number; window: number; cost?: number };
 
 export type CopilotMessage = {
     id: string;
@@ -83,6 +84,25 @@ export type CopilotSession = {
 
 /** The public half of a server-configured AI instance. */
 export type CopilotInstance = { name: string; model: string; contextTokens?: number };
+
+/** A record the user attached to a message (row menu / record drawer). */
+export type CopilotRecordAttachment = {
+    seq?: number;
+    ts?: number;
+    source?: string;
+    text: string;
+};
+
+/** Today's usage ledger and the daily budget (GET api/ai/config). */
+export type CopilotUsageInfo = {
+    day: string;
+    input: number;
+    output: number;
+    cached: number;
+    calls: number;
+    cost: number;
+    budget: number;
+};
 
 /** The shared memory the agent keeps across conversations (server-side). */
 export type CopilotMemory = {
@@ -112,7 +132,7 @@ export type CopilotEvent =
     | { t: "view"; callId: string; props?: CopilotViewArgs }
     | { t: "confirm"; callId: string; name: string; args?: Record<string, any>; title?: string; detail?: string }
     | { t: "awaiting" }
-    | { t: "usage"; input?: number; output?: number; cached?: number; context?: number; window?: number }
+    | { t: "usage"; input?: number; output?: number; cached?: number; context?: number; window?: number; cost?: number }
     | { t: "memory"; callId?: string; points?: string[] }
     | { t: "continue"; steps?: number; calls?: number }
     | { t: "done"; steps?: number }
@@ -134,7 +154,15 @@ export type CopilotWireMessage = {
     reasoning?: string;
     toolCalls?: CopilotWireToolCall[];
 };
-export type CopilotWireContext = { q?: string; from?: number; to?: number; order?: string; rows?: number };
+export type CopilotWireContext = {
+    q?: string;
+    from?: number;
+    to?: number;
+    order?: string;
+    rows?: number;
+    /** the records the user attached to this message */
+    records?: CopilotRecordAttachment[];
+};
 export type CopilotWireRequest = {
     instance: string;
     permission: "full" | "read";

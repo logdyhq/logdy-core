@@ -26,6 +26,11 @@ type AIInstance struct {
 	// ContextTokens is the model's context window, as the UI reports it. Optional:
 	// DefaultAIContextTokens when the configuration does not name one.
 	ContextTokens int `json:"contextTokens"`
+	// PriceIn and PriceOut are the model's price in USD per million tokens
+	// (prompt and completion). Optional: without them the usage ledger counts
+	// tokens but no cost, and --ai-budget cannot price the day.
+	PriceIn  float64 `json:"priceIn,omitempty"`
+	PriceOut float64 `json:"priceOut,omitempty"`
 }
 
 // DefaultAIBaseURL is the OpenAI-compatible endpoint used when an instance
@@ -110,6 +115,8 @@ type aiInstanceInfo struct {
 
 type aiConfigResponse struct {
 	Instances []aiInstanceInfo `json:"instances"`
+	// Usage is today's ledger and the daily budget (--ai-budget).
+	Usage aiUsageInfo `json:"usage"`
 }
 
 // handleAIConfig answers the copilot picker:
@@ -132,6 +139,7 @@ func handleAIConfig(config *Config) http.HandlerFunc {
 		for _, inst := range config.AIInstances {
 			resp.Instances = append(resp.Instances, aiInstanceInfo{Name: inst.Name, Model: inst.Model, ContextTokens: inst.ContextWindow()})
 		}
+		resp.Usage = aiUsageInfoFor(config)
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(resp)

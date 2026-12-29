@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"os"
 	"runtime/debug"
 	"strconv"
@@ -118,6 +119,22 @@ func getBoolCfgVal(cli string, cmd *cobra.Command) bool {
 // 2. default
 func getIntCfgVal(cli string, cmd *cobra.Command) int64 {
 	return getConfigValue(getFlagInt(cli, cmd, false), getFlagInt(cli, cmd, true))
+}
+
+// getFloatCfgVal reads a non-negative float flag with the usual cli > env >
+// default precedence. An unparseable value keeps the fallback (a typo must not
+// silently change a limit).
+func getFloatCfgVal(cli, env string, cmd *cobra.Command, fallback float64) float64 {
+	raw := strings.TrimSpace(getStringCfgVal(cli, env, cmd))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v < 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		utils.Logger.WithFields(logrus.Fields{"value": raw}).Warn("Invalid " + cli + ", using the default")
+		return fallback
+	}
+	return v
 }
 
 // getSourceShareCfgVal reads --max-source-share (env LOGDY_MAX_SOURCE_SHARE):
@@ -260,6 +277,15 @@ func parseConfig(cmd *cobra.Command) {
 	config.AIDir = getStringCfgVal("ai-dir", prefix+"AI_DIR", cmd)
 	config.AIMemory = getBoolCfgVal("ai-memory", cmd)
 	config.AISessions = getBoolCfgVal("ai-sessions", cmd)
+	if rawRedact := getStringCfgVal("ai-redact", prefix+"AI_REDACT", cmd); rawRedact != "" {
+		rules, err := http.ParseAIRedact(rawRedact)
+		if err != nil {
+			utils.Logger.WithFields(logrus.Fields{"error": err.Error()}).Warn("Invalid ai-redact, redaction is disabled")
+		} else {
+			config.AIRedact = rules
+		}
+	}
+	config.AIBudget = getFloatCfgVal("ai-budget", prefix+"AI_BUDGET", cmd, 0)
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)

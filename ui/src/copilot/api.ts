@@ -1,4 +1,12 @@
-import type { CopilotEvent, CopilotInstance, CopilotMemory, CopilotSession, CopilotWireMessage, CopilotWireRequest } from "./types";
+import type {
+    CopilotEvent,
+    CopilotInstance,
+    CopilotMemory,
+    CopilotSession,
+    CopilotUsageInfo,
+    CopilotWireMessage,
+    CopilotWireRequest,
+} from "./types";
 
 /** The copilot's endpoints, under the UI's own prefix. */
 
@@ -20,11 +28,27 @@ const errorFrom = async (res: Response): Promise<string> => {
 };
 
 /** The instances the server has configured: names and models only. */
-export const fetchCopilotConfig = async (password: string, signal?: AbortSignal): Promise<CopilotInstance[]> => {
+export const normalizeCopilotUsage = (body: any): CopilotUsageInfo => ({
+    day: typeof body?.day === "string" ? body.day : "",
+    input: Number(body?.input) || 0,
+    output: Number(body?.output) || 0,
+    cached: Number(body?.cached) || 0,
+    calls: Number(body?.calls) || 0,
+    cost: Number(body?.cost) || 0,
+    budget: Number(body?.budget) || 0,
+});
+
+export const fetchCopilotConfig = async (
+    password: string,
+    signal?: AbortSignal
+): Promise<{ instances: CopilotInstance[]; usage?: CopilotUsageInfo }> => {
     const res = await fetch(copilotUrl("api/ai/config", password), { signal });
     if (!res.ok) throw new Error(await errorFrom(res));
-    const body = (await res.json()) as { instances?: CopilotInstance[] };
-    return Array.isArray(body.instances) ? body.instances : [];
+    const body = (await res.json()) as { instances?: CopilotInstance[]; usage?: any };
+    return {
+        instances: Array.isArray(body.instances) ? body.instances : [],
+        ...(body.usage ? { usage: normalizeCopilotUsage(body.usage) } : {}),
+    };
 };
 
 /**

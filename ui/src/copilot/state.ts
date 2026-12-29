@@ -17,11 +17,15 @@ import {
     type CopilotMemory,
     type CopilotMessage,
     type CopilotPart,
+    type CopilotRecordAttachment,
     type CopilotSession,
     type CopilotToolStatus,
+    type CopilotUsageInfo,
     type CopilotViewSnapshot,
+    type CopilotWireContext,
     type CopilotWireRequest,
 } from "./types";
+import type { Message } from "../types";
 
 /**
  * The copilot's client state: sessions (the transcript is the state — the
@@ -95,6 +99,18 @@ export const copilotState = reactive({
         maxPoints: 20,
         maxBytes: 16384,
     } as CopilotMemory,
+    /** records attached to the next message (row menu / record drawer) */
+    attachments: [] as CopilotRecordAttachment[],
+    /** today's usage ledger and the daily budget (api/ai/config) */
+    usage: {
+        day: "",
+        input: 0,
+        output: 0,
+        cached: 0,
+        calls: 0,
+        cost: 0,
+        budget: 0,
+    } as CopilotUsageInfo,
     /** the view an undo snapshot belongs to, by callId */
     undoCallId: "",
 });
@@ -384,8 +400,10 @@ export const initCopilot = () => {
 export const refreshInstances = async () => {
     const main = useMainStore();
     try {
-        const instances = await fetchCopilotConfig(main.getPassword());
+        const config = await fetchCopilotConfig(main.getPassword());
+        const instances = config.instances;
         copilotState.instances = instances;
+        if (config.usage) copilotState.usage = config.usage;
         if (!instances.some((instance) => instance.name === copilotState.instance)) {
             copilotState.instance = instances[0]?.name ?? "";
         }
@@ -640,6 +658,80 @@ const stopWaitingWatch = () => {
     copilotState.waiting = false;
 };
 
+/* --- attached records ------------------------------------------------------ */
+
+const MAX_ATTACHMENTS = 5;
+// The records attached when the current message was sent: replayed with
+// every segment of that turn (and the confirmation resumes) so "this record"
+// keeps meaning the same thing.
+let pendingRecords: CopilotRecordAttachment[] = [];
+
+/** The attachment the wire carries for a record: its text and where it came from. */
+export const recordAttachment = (msg: Message): CopilotRecordAttachment => {
+    const origin = msg.origin;
+    const source = origin?.file || origin?.source || origin?.service || origin?.unit || origin?.container || "";
+    const content = msg.content || "";
+    const text = content.length > 4000 ? content.slice(0, 3999) + "…" : content;
+    return {
+        ...(msg.seq ? { seq: msg.seq } : {}),
+        ...(msg.ts ? { ts: msg.ts } : {}),
+        ...(source ? { source } : {}),
+        text,
+    };
+};
+
+/** Attaches a record to the next message (from the row menu or the drawer). */
+export const attachRecord = (msg: Message): boolean => {
+    const attachment = recordAttachment(msg);
+    if (!attachment.text) return false;
+    const duplicate = copilotState.attachments.some(
+        (item) => item.text === attachment.text && (item.seq ?? 0) === (attachment.seq ?? 0)
+    );
+    if (duplicate) return false;
+    if (copilotState.attachments.length >= MAX_ATTACHMENTS) {
+        copilotState.attachments.shift();
+    }
+    copilotState.attachments.push(attachment);
+    notify();
+    return true;
+};
+
+export const removeAttachment = (index: number) => {
+    copilotState.attachments.splice(index, 1);
+    notify();
+};
+
+/** The request context: the current view plus the records attached to this message. */
+const requestContext = (): CopilotWireContext => {
+    const context = useMainStore().copilotContext() as CopilotWireContext;
+    if (pendingRecords.length > 0) {
+        context.records = pendingRecords.map((item) => ({ ...item }));
+    }
+    return context;
+};
+
+/* --- today's usage --------------------------------------------------------- */
+
+/** The local calendar day, the key the ledger uses. */
+const todayKey = (): string => {
+    const now = new Date();
+    const pad = (value: number) => String(value).padStart(2, "0");
+    return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+};
+
+/** Adds one completion to today's counter; the server keeps the ledger too. */
+const addUsage = (input: number, output: number, cached: number, cost: number) => {
+    const day = todayKey();
+    if (copilotState.usage.day !== day) {
+        copilotState.usage = { day, input: 0, output: 0, cached: 0, calls: 0, cost: 0, budget: copilotState.usage.budget };
+    }
+    copilotState.usage.input += input;
+    copilotState.usage.output += output;
+    copilotState.usage.cached += cached;
+    copilotState.usage.calls += 1;
+    copilotState.usage.cost += cost;
+};
+
 export const sendMessage = (text: string) => {
     const content = text.trim();
     if (!content || copilotState.running) return;
@@ -648,6 +740,10 @@ export const sendMessage = (text: string) => {
         void compaction.then(() => sendMessage(content));
         return;
     }
+    // the attachments belong to this message: snapshot them for the turn and
+    // clear the composer for the next one
+    pendingRecords = copilotState.attachments.slice();
+    copilotState.attachments = [];
     const session = currentSession();
     session.messages.push({
         id: newId("m"),
@@ -831,6 +927,9 @@ const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
             const cached = event.cached ?? 0;
             const context = event.context ?? 0;
             const window = event.window ?? 0;
+            const cost = event.cost ?? 0;
+            addUsage(input, output, cached, cost);
+            const totalCost = (existing?.t === "usage" ? existing.cost ?? 0 : 0) + cost;
             const next: CopilotPart =
                 existing && existing.t === "usage"
                     ? {
@@ -840,8 +939,9 @@ const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
                           cached: existing.cached + cached,
                           context: context || existing.context,
                           window: window || existing.window,
+                          ...(totalCost > 0 ? { cost: totalCost } : {}),
                       }
-                    : { t: "usage", input, output, cached, context, window };
+                    : { t: "usage", input, output, cached, context, window, ...(totalCost > 0 ? { cost: totalCost } : {}) };
             if (index >= 0) assistant.parts.splice(index, 1);
             assistant.parts.push(next);
             break;
@@ -915,7 +1015,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
                 instance: copilotState.instance,
                 permission: copilotState.permission,
                 messages: toWireMessages(session.messages),
-                context: main.copilotContext(),
+                context: requestContext(),
                 ...(approval ? { approvals: approval } : {}),
             };
             approval = undefined;

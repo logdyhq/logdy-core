@@ -2,6 +2,7 @@ import { defineStore } from "pinia"
 import { globalEventBus } from "../event_bus";
 import { ref } from "vue";
 import { useMainStore } from "../store";
+import { attachRecord as attachCopilotRecord, setOpen as setCopilotOpen } from "../copilot/state";
 
 interface Action {
     label: string
@@ -37,6 +38,19 @@ export const useContextMenuStore = defineStore("context_menu", () => {
                             useMainStore().showContext(type.seq)
                             hide()
                         }
+                    })
+                }
+                {
+                    const row = type.seq ? useMainStore().displayRows.find(row => row.msg.seq === type.seq) : undefined
+                    actions.value?.push({
+                        label: "Ask copilot about this record",
+                        fn: () => {
+                            if (row && attachCopilotRecord(row.msg)) {
+                                setCopilotOpen(true)
+                            }
+                            hide()
+                        },
+                        disabled: () => !row
                     })
                 }
                 if (type.correlationId) {

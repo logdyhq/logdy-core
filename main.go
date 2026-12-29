@@ -238,6 +238,8 @@ func init() {
 	rootCmd.PersistentFlags().StringP("ai-dir", "", "logdy-ai", "Directory for the copilot's server-side state: the conversations (sessions/) and the shared memory (memory.json) (env: LOGDY_AI_DIR)")
 	rootCmd.PersistentFlags().BoolP("ai-memory", "", true, "Let the copilot keep a shared, agent-managed memory across conversations (default on; false disables the prompt appendix, the memory_update tool and api/ai/memory)")
 	rootCmd.PersistentFlags().BoolP("ai-sessions", "", true, "Keep the copilot's conversations on the server, under --ai-dir (default on; false keeps them in the browser tab's memory only)")
+	rootCmd.PersistentFlags().StringP("ai-redact", "", "", "Redact secrets before the copilot sends log data to the model: comma-separated presets (aws, basic, bearer, email, jwt, keyvalue, privatekey) and/or a JSON array of \"name\" preset strings and {name, pattern} regex objects (env: LOGDY_AI_REDACT)")
+	rootCmd.PersistentFlags().StringP("ai-budget", "", "0", "Daily copilot budget in USD (0 = no limit); priced from the instances' priceIn/priceOut (USD per 1M tokens) in --ai-instances (env: LOGDY_AI_BUDGET)")
 
 	rootCmd.PersistentFlags().Int64P("bulk-window", "", 100, "A time window during which log messages are gathered and send in a bulk to a client. Decreasing this window will improve the 'real-time' feeling of messages presented on the screen but could decrease UI performance")
 	rootCmd.PersistentFlags().Int("gogc", 100, "Go GC target percentage. Lower keeps less heap slack (a busy buffer at 100 keeps roughly 2x the live heap) at the cost of more GC work during loads. (env: LOGDY_GOGC)")

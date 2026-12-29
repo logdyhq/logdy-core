@@ -30,11 +30,13 @@ import {
     setInstance,
     setPermission,
     setRailWidth,
+    attachRecord,
+    removeAttachment,
     undoView,
 } from "./state";
 import { SUMMARY_LEAD_IN, messageText, toWireMessages, type CopilotMessage } from "./types";
 import { describeView, hasView, viewFromArgs } from "./view";
-import { prettyValue, renderInlineMarkdown, renderMarkdown, tokensLabel } from "./format";
+import { prettyValue, renderInlineMarkdown, renderMarkdown, tokensLabel, usageCost, usageLabel } from "./format";
 
 const encoder = new TextEncoder();
 
@@ -58,6 +60,7 @@ type StubOptions = {
     sessions?: any[];
     sessionsEnabled?: boolean;
     memory?: { enabled?: boolean; points?: string[] };
+    usage?: any;
 };
 
 const memoryFromContent = (body: any, previous: string[] = []) => {
@@ -90,7 +93,14 @@ const stubFetch = (
         const method = String(init?.method || "GET").toUpperCase();
         calls.push({ url, method, body: init?.body ? JSON.parse(init.body) : undefined });
         if (url.includes("api/ai/config")) {
-            return { ok: true, status: 200, json: async () => ({ instances: [{ name: "Fake", model: "fake-model" }] }) } as any;
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    instances: [{ name: "Fake", model: "fake-model" }],
+                    ...(options.usage ? { usage: options.usage } : {}),
+                }),
+            } as any;
         }
         if (url.includes("api/ai/sessions")) {
             if (method === "GET") {
@@ -142,6 +152,8 @@ const freshState = () => {
     copilotState.sessionsLoaded = false;
     copilotState.sessionsEnabled = true;
     copilotState.memory = { enabled: false, points: [], text: "", updatedAt: 0, maxPoints: 20, maxBytes: 16384 };
+    copilotState.attachments = [];
+    copilotState.usage = { day: "", input: 0, output: 0, cached: 0, calls: 0, cost: 0, budget: 0 };
     localStorage.clear();
     // the address bar is part of the browser state the tests reset
     window.history.replaceState(null, "", "/");
@@ -292,6 +304,18 @@ describe("copilot transcript helpers", () => {
         expect(tokensLabel(45300)).toBe("45k");
         expect(tokensLabel(128000)).toBe("128k");
         expect(tokensLabel(1300000)).toBe("1.3M");
+    });
+
+    it("labels today's usage and the budget", () => {
+        expect(usageCost(0)).toBe("$0.0000");
+        expect(usageCost(0.0042)).toBe("$0.0042");
+        expect(usageCost(2.5)).toBe("$2.50");
+        const base = { day: "2026-12-29", input: 1_200_000, output: 30_000, cached: 0, calls: 3, cost: 0.42, budget: 0 };
+        expect(usageLabel({ ...base, calls: 0 })).toBe("");
+        expect(usageLabel(base)).toBe("today 1.2M tok · $0.4200");
+        expect(usageLabel({ ...base, cost: 1.5, budget: 5 })).toBe("today 1.2M tok · $1.50 / $5.00");
+        expect(usageLabel({ ...base, cost: 5, budget: 5 })).toContain("budget spent");
+        expect(usageLabel({ ...base, cost: 0, budget: 0 })).toBe("today 1.2M tok");
     });
 });
 
@@ -925,5 +949,120 @@ describe("copilot server storage", () => {
         await waitFor(() => !copilotState.running);
         expect(copilotState.memory.points).toEqual(["agent note"]);
         expect(copilotState.memory.text).toBe("- agent note");
+    });
+});
+
+describe("copilot record context", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+        vi.restoreAllMocks();
+    });
+
+    it("attaches a record (text, seq, time and source) to the next message", async () => {
+        const { calls } = stubFetch([[{ t: "text", d: "ok" }, { t: "done" }], [{ t: "text", d: "again" }, { t: "done" }]]);
+        const msg: any = {
+            id: "m-1",
+            seq: 42,
+            log_type: 1,
+            content: "level=error boom",
+            ts: 1700000000000,
+            origin: { file: "/var/log/app.log" },
+        };
+        expect(attachRecord(msg)).toBe(true);
+        expect(attachRecord(msg)).toBe(false); // the same record is not attached twice
+        expect(copilotState.attachments).toHaveLength(1);
+
+        attachRecord({ id: "m-2", log_type: 1, content: "other", seq: 43 } as any);
+        expect(copilotState.attachments).toHaveLength(2);
+        removeAttachment(1);
+        expect(copilotState.attachments.map((a) => a.seq)).toEqual([42]);
+        attachRecord({ id: "m-2", log_type: 1, content: "other", seq: 43 } as any);
+
+        sendMessage("what is this?");
+        expect(copilotState.attachments).toHaveLength(0); // the attachments belong to the message sent
+        await waitFor(() => !copilotState.running);
+        const chat = calls.filter((c) => c.url.includes("api/ai/chat"));
+        expect(chat).toHaveLength(1);
+        expect(chat[0].body.context.records).toEqual([
+            { seq: 42, ts: 1700000000000, source: "/var/log/app.log", text: "level=error boom" },
+            { seq: 43, text: "other" },
+        ]);
+
+        // the next message carries no records
+        sendMessage("and now?");
+        await waitFor(() => !copilotState.running);
+        const after = calls.filter((c) => c.url.includes("api/ai/chat"));
+        expect(after).toHaveLength(2);
+        expect(after[1].body.context.records).toBeUndefined();
+    });
+
+    it("keeps the attached records across a confirmation resume", async () => {
+        const frames = [
+            { t: "tool", callId: "c1", name: "buffer_reset", args: {}, status: "running" },
+            { t: "confirm", callId: "c1", name: "buffer_reset", title: "Reset?", detail: "" },
+            { t: "awaiting" },
+        ];
+        const resumed = [{ t: "text", d: "Done." }, { t: "done" }];
+        const { calls } = stubFetch([frames, resumed]);
+        attachRecord({ id: "m1", log_type: 1, content: "boom", seq: 7 } as any);
+        sendMessage("reset after reading this record");
+        await waitFor(() => !copilotState.running);
+
+        resumeToolCall("c1", true);
+        await waitFor(() => !copilotState.running);
+        const chat = calls.filter((c) => c.url.includes("api/ai/chat"));
+        expect(chat).toHaveLength(2);
+        expect(chat[0].body.context.records).toEqual([{ seq: 7, text: "boom" }]);
+        expect(chat[1].body.context.records).toEqual([{ seq: 7, text: "boom" }]);
+    });
+
+    it("keeps at most five attachments and refuses an empty record", () => {
+        for (let i = 1; i <= 6; i++) {
+            attachRecord({ id: `m${i}`, log_type: 1, content: `line ${i}`, seq: i } as any);
+        }
+        expect(copilotState.attachments).toHaveLength(5);
+        expect(copilotState.attachments[0].seq).toBe(2); // the oldest dropped off
+        expect(copilotState.attachments[4].seq).toBe(6);
+        expect(attachRecord({ id: "e", log_type: 1, content: "", seq: 99 } as any)).toBe(false);
+    });
+});
+
+describe("copilot usage", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+        vi.restoreAllMocks();
+    });
+
+    it("adds each completion to today's counter and shows the cost in the turn's usage part", async () => {
+        stubFetch([
+            [
+                { t: "text", d: "hi" },
+                { t: "usage", input: 1000, output: 200, cached: 0, context: 1000, window: 128000, cost: 0.02 },
+                { t: "usage", input: 500, output: 100, cached: 50, context: 500, window: 128000, cost: 0.01 },
+                { t: "done" },
+            ],
+        ]);
+        sendMessage("hi");
+        await waitFor(() => !copilotState.running);
+
+        expect(copilotState.usage.input).toBe(1500);
+        expect(copilotState.usage.output).toBe(300);
+        expect(copilotState.usage.cached).toBe(50);
+        expect(copilotState.usage.calls).toBe(2);
+        expect(copilotState.usage.cost).toBeCloseTo(0.03, 9);
+        expect(copilotState.usage.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+        const part = currentSession().messages[1].parts.find((p) => p.t === "usage");
+        expect(part).toMatchObject({ input: 1500, output: 300, cached: 50 });
+        expect((part as any).cost).toBeCloseTo(0.03, 9);
+    });
+
+    it("loads today's ledger and the budget from the config endpoint", async () => {
+        const usage = { day: "2026-12-29", input: 5000, output: 400, cached: 100, calls: 2, cost: 0.5, budget: 5 };
+        stubFetch([], { usage });
+        await refreshInstances();
+        expect(copilotState.usage).toEqual(usage);
     });
 });

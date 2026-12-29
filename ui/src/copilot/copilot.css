@@ -469,6 +469,67 @@ body.dark .cp-text code {
     border-top: 1px solid var(--line);
 }
 
+/* ---------- attached records and today's usage in the composer ---------- */
+.cp-attach {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin: 0 0 6px;
+}
+.cp-atchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 2px 4px 2px 7px;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    background: var(--info-soft);
+    color: var(--text-secondary);
+    font-size: 10.5px;
+    line-height: 1.5;
+}
+.cp-atchip-name {
+    flex: 0 0 auto;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10px;
+    color: var(--info-strong);
+    white-space: nowrap;
+}
+.cp-atchip-text {
+    overflow: hidden;
+    min-width: 0;
+    color: var(--text-muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.cp-atchip-x {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+}
+.cp-atchip-x:hover {
+    background: var(--hl-bg);
+    color: var(--font);
+}
+.cp-usage-line {
+    margin-top: 5px;
+    color: var(--text-muted);
+    font-size: 10px;
+    text-align: right;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 /* ---------- the shared memory panel ---------- */
 .cp-memory {
     margin-top: 10px;
@@ -1468,6 +1529,7 @@ body.light .cp-btn-danger {
 .cp-full .cp-thread-inner,
 .cp-full .cp-empty,
 .cp-full .cp-composer .cp-cbox,
+.cp-full .cp-composer .cp-usage-line,
 .cp-full .cp-composer .cp-notice {
     max-width: 860px;
     margin-left: auto;

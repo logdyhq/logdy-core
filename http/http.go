@@ -304,6 +304,16 @@ type Config struct {
 	// hold the transcript in memory only).
 	AISessions bool
 
+	// AIRedact scrubs secrets out of the conversation before it goes to the
+	// model (--ai-redact / LOGDY_AI_REDACT): presets and custom regexes. The
+	// UI, the transcript and the session files keep the raw logs.
+	AIRedact []aiRedactRule
+
+	// AIBudget is the daily cap in USD for the copilot's model calls
+	// (--ai-budget / LOGDY_AI_BUDGET, 0 = none). It prices the tokens with the
+	// instances' priceIn/priceOut from the ledger under AIDir.
+	AIBudget float64
+
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor
 	// GoGC is the Go GC target percentage (0 = runtime default).

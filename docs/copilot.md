@@ -22,22 +22,29 @@ logdy follow app.log \
 ```
 
 `--ai-instances` takes a JSON array (or one object) of `{name, baseURL, model,
-apiKey}`; env `LOGDY_AI_INSTANCES` works the same way in a unit file/container.
-`baseURL` defaults to `https://api.openai.com/v1`, `name` defaults to the model,
-`apiKey` is optional (a local server). Names must be unique. Without any
-instance the copilot is disabled: `api/ai/config` answers an empty list and
-`api/ai/chat` answers 503 with an explanation.
+apiKey, contextTokens, priceIn, priceOut}`; env `LOGDY_AI_INSTANCES` works the
+same way in a unit file/container. `baseURL` defaults to
+`https://api.openai.com/v1`, `name` defaults to the model, `apiKey` is optional
+(a local server). `contextTokens` is the window the indicator divides by
+(default 128000); `priceIn`/`priceOut` are the model's USD per million tokens
+(optional — they price the usage ledger and the daily budget). Names must be
+unique. Without any instance the copilot is disabled: `api/ai/config` answers
+an empty list and `api/ai/chat` answers 503 with an explanation.
 
 The UI's picker chooses by name. `GET api/ai/config` returns only
-`{name, model, contextTokens}` per instance — no key, no base URL.
+`{name, model, contextTokens}` per instance — no key, no base URL — plus
+`usage`: today's ledger and the budget (see "Usage, cost and the daily
+budget").
 
-The copilot's server-side state (the conversations and the shared memory) lives
-under `--ai-dir` (default `logdy-ai`, env `LOGDY_AI_DIR`):
+The copilot's server-side state (the conversations, the shared memory and the
+usage ledger) lives under `--ai-dir` (default `logdy-ai`, env `LOGDY_AI_DIR`):
 
 | flag | default | what |
 | --- | --- | --- |
 | `--ai-sessions` | on | keep the conversations on the server (`sessions/<id>.json`); `--ai-sessions=false` makes the browser keep the transcript in memory only |
 | `--ai-memory` | on | the shared, agent-managed memory across conversations (`memory.json`, `api/ai/memory`, the `memory_update` tool, the prompt appendix); `--ai-memory=false` disables all of it |
+| `--ai-redact` | off | redact secrets before log data goes to the model: `email`, `bearer`, `basic`, `jwt`, `aws`, `keyvalue`, `privatekey`, or a JSON array of preset names and `{name, pattern}` regexes (env `LOGDY_AI_REDACT`); see "Redacting secrets" |
+| `--ai-budget` | 0 | daily cap in USD (`0` = no limit); the token ledger is priced from the instances' `priceIn`/`priceOut` (env `LOGDY_AI_BUDGET`); see "Usage, cost and the daily budget" |
 
 ## The UI
 
@@ -51,7 +58,19 @@ under `--ai-dir` (default `logdy-ai`, env `LOGDY_AI_DIR`):
 - **The composer**: the current view is attached as a context chip ("view ·
   window · rows · q …"), and the **access picker** sets what the copilot may do
   for this conversation — **Full access** (everything the user can; destructive
-  operations still ask) or **Read-only** (reads and view changes only).
+  operations still ask) or **Read-only** (reads and view changes only). Under
+  the box today's usage line appears ("today 1.2M tok · $0.42 / $5.00") when
+  the server keeps a ledger; records attached to the message show as chips
+  above it with an × to remove.
+- **Per-record context**: the record drawer's **✦ Ask copilot** button (and
+  the row menu's "Ask copilot about this record") attaches that record to the
+  next message and opens the rail — the line's text, sequence number, time and
+  source go in the request's `context.records` and into the system prompt, so
+  "why does this fail?" is about that record.
+- **The search bar's ✦ menu**: *Explain this query* / *Fix this query* hand the
+  search query (and its parse error) to the copilot, which explains it or
+  fixes it and sets it with `ui_view`; the parse-error bubble carries the same
+  *✦ Fix with copilot* action.
 - **Full screen** replaces the app chrome with the same thread, the session list
   on the left, the **Memory** panel under it, the context chips under the header
   and a composer. The conversations are kept on the server (`api/ai/sessions`,
@@ -100,14 +119,17 @@ whole transcript; the server is stateless (the transcript is the state):
   table marks read-only, plus `ui_view`; mutating calls answer a tool-level
   error.
 - `context` is what the user was looking at when the message was sent; it goes
-  into the system prompt.
+  into the system prompt. `records` is an optional array of attached records
+  `{seq, ts, source, text}` (at most 5 are listed, each text capped to 3000
+  characters): the lines the user attached with the drawer button or the row
+  menu, listed under "Records the user attached to this message".
 - The answer is `text/event-stream` of `data: <json>` frames:
 
 | `t` | fields | meaning |
 | --- | --- | --- |
 | `text` | `d` | a text delta |
 | `thinking` | `d` | a reasoning delta (the model's `reasoning_content`) — shown in the chat as a live thinking block; it is progress for the user and is never replayed to the model |
-| `usage` | `input`, `output`, `cached`, `context`, `window` | one completion's token usage (the provider's `usage` chunk: prompt, completion, cached part of the prompt) and the context the latest call took out of the instance's window |
+| `usage` | `input`, `output`, `cached`, `context`, `window`, `cost` | one completion's token usage (the provider's `usage` chunk: prompt, completion, cached part of the prompt), the context the latest call took out of the instance's window and its price in USD when the instance has `priceIn`/`priceOut` |
 | `tool` | `callId`, `name`, `args`, `status`, `summary`, `result`, `isError` | a tool call: `running`, then `ok` / `error` / `denied` / `blocked` |
 | `widget` | `callId`, `kind`, `props` | render a widget: the closed catalog `records`, `histogram`, `signatures`, `facets`, `sources`, `link` — a live view of the tool's query, rendered by the UI from the read API |
 | `view` | `callId`, `kind: "ui_view"`, `props` | apply a view change: `q`, `from`/`to` (ms), `order`, `facets` (`Name:value`), `record` (open its drawer), `reset` |
@@ -253,6 +275,55 @@ window size is the instance's `contextTokens` (in `--ai-instances`), default
 128000; `GET api/ai/config` publishes it next to the name and model. Using
 tokens is a UI-only part of the message: the wire transcript never carries it.
 
+### Usage, cost and the daily budget
+
+Every completion is recorded in a ledger under `--ai-dir/usage.json`:
+`{days: {"YYYY-MM-DD": {input, output, cached, calls, cost, instances: {name:
+{…}}}}}` — the day's tokens, how many completions they came from, the estimated
+cost and the same tally per instance. The cost is priced from the instance's
+`priceIn`/`priceOut` (USD per million tokens: prompt tokens × priceIn +
+completion tokens × priceOut); an instance without prices still counts tokens
+and contributes 0 to the cost. The ledger keeps 31 days.
+
+- The day's numbers show under the composer ("today 1.2M tok · $0.42 /
+  $5.00"), updated by each `usage` event and refetched with
+  `GET api/ai/config` (`usage: {day, input, output, cached, calls, cost,
+  budget}`).
+- `--ai-budget <USD>` (env `LOGDY_AI_BUDGET`, default 0 = no limit) caps a
+  day's spend: once today's cost reaches the budget the turn stops with an
+  error ("the copilot's daily budget of $X is spent (today: $Y) — it resets at
+  midnight") before the next model call, and compaction answers 402 with the
+  same message. A budget can only be priced from instances that configure
+  `priceIn`/`priceOut`.
+
+### Redacting secrets before the model sees them
+
+Logs are where tokens, passwords and customer data live, and the copilot sends
+the tool results (and the attached records, the view context and the
+conversation) to a model provider. `--ai-redact` (env `LOGDY_AI_REDACT`)
+scrubs them on the way out:
+
+```bash
+--ai-redact 'email,bearer,jwt,keyvalue'
+# or a JSON array of presets and custom regexes:
+--ai-redact '["email",{"name":"token","pattern":"tok_[a-z0-9]{6}"}]'
+```
+
+Presets: `email`, `bearer` (`Bearer <token>`), `basic` (`Basic <b64>`), `jwt`,
+`aws` (access key ids), `keyvalue` (password/secret/token/api-key/authorization
+`key=value` or `"key": "value"`) and `privatekey` (PEM blocks). Every rule
+replaces what it matches with `[REDACTED:<name>]` (a custom rule's name defaults
+to `custom`); a custom rule's name is inserted verbatim (not as a regexp
+replacement), and the value class of `keyvalue` skips `[` so an already
+redacted placeholder is not swallowed by a later rule.
+
+The scrubbing happens when the provider conversation is built (system prompt,
+user/assistant text, replayed reasoning and tool-call arguments) and on the
+compaction transcript; **the raw logs stay in the UI events, the stored
+sessions and the tool results the user sees** — they are the user's own data on
+the user's own server. An invalid `--ai-redact` (unknown preset, bad regex)
+logs a warning and leaves redaction off.
+
 ### Automatic compaction at 30% of the window
 
 After a turn ends, the browser reads the usage line: when the prompt of the
@@ -392,6 +463,10 @@ destructive action happened before its result says so.
 - Tool output is data: the system prompt says so, destructive operations always
   ask, and the read-only permission exists for models that should not change the
   buffer, the sources, docker or the configuration.
+- `--ai-redact` scrubs secrets out of everything sent to the model while the
+  transcript and the UI keep the raw logs; `--ai-budget` caps the daily spend
+  and the usage ledger under `--ai-dir` records the tokens and the estimated
+  cost.
 
 ## Code map
 
@@ -404,4 +479,6 @@ destructive action happened before its result says so.
 | `http/ai_store.go` | the server-side store: `sessions/<id>.json`, `memory.json`, the bounds and the atomic writes |
 | `http/ai_sessions.go` | `api/ai/sessions` (list, store, delete) |
 | `http/ai_memory.go` | `api/ai/memory`, the `memory_update` tool and the prompt appendix |
+| `http/ai_redact.go` | `--ai-redact`: the presets, custom regexes and the outbound scrubbing |
+| `http/ai_usage.go` | the usage ledger (`usage.json`), cost pricing and the `--ai-budget` cap |
 | `ui/src/copilot/` | state/sessions, SSE client, assistant-ui external-store runtime, rail/full-screen components, widgets |
