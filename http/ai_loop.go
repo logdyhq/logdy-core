@@ -74,10 +74,14 @@ const (
 	aiEventError    = "error"    // {t, message}
 )
 
-// aiClientMessage is one message of the browser's transcript.
+// aiClientMessage is one message of the browser's transcript. Reasoning is
+// the assistant message's thinking, replayed to the provider as its
+// reasoning_content (DeepSeek's thinking mode requires it back when tools are
+// in the request).
 type aiClientMessage struct {
 	Role      string             `json:"role"` // user | assistant
 	Text      string             `json:"text,omitempty"`
+	Reasoning string             `json:"reasoning,omitempty"`
 	ToolCalls []aiClientToolCall `json:"toolCalls,omitempty"`
 }
 
@@ -224,6 +228,29 @@ func newAICopilot(config *Config, clients *ClientsStruct, creds MCPCredentials, 
 	return c
 }
 
+// complete runs one model call. A provider that rejects the replayed history
+// for missing reasoning_content (DeepSeek's thinking mode) gets one retry with
+// the field filled in on every assistant message, so an old transcript that
+// has no recorded thinking still continues.
+func (c *aiCopilot) complete(ctx context.Context, msgs []aiProviderMessage, thinkingMode bool) (aiStreamResult, error) {
+	result, err := aiChatCompletion(ctx, c.inst, msgs, c.tools, func(delta string) {
+		c.send(aiEvent{T: aiEventText, D: delta})
+	}, func(delta string) {
+		// the model's reasoning is progress for the user; it is also kept on
+		// the transcript so the next request can replay it to the provider
+		c.send(aiEvent{T: aiEventThinking, D: delta})
+	})
+	if err != nil && !thinkingMode && aiReasoningError(err) && ctx.Err() == nil {
+		aiFillReasoning(msgs)
+		return aiChatCompletion(ctx, c.inst, msgs, c.tools, func(delta string) {
+			c.send(aiEvent{T: aiEventText, D: delta})
+		}, func(delta string) {
+			c.send(aiEvent{T: aiEventThinking, D: delta})
+		})
+	}
+	return result, err
+}
+
 // aiSystemPrompt is the copilot's instruction: the tool policy, the untrusted
 // data rule and the current view. The transcript is the only memory.
 func aiSystemPrompt(ctx aiUIContext, permission string, memory []string, memoryEnabled bool) string {
@@ -305,12 +332,26 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 	}
 	msgs := []aiProviderMessage{{Role: "system", Content: aiSystemPrompt(req.Context, c.permission, memoryPoints, memoryEnabled)}}
 
+	// The transcript carries each assistant message's reasoning; once any of
+	// it is there, the conversation is in thinking mode: every replayed
+	// assistant message gets the field, empty when nothing was recorded.
+	thinkingMode := false
+	for _, msg := range req.Messages {
+		if msg.Role == "assistant" && strings.TrimSpace(msg.Reasoning) != "" {
+			thinkingMode = true
+		}
+	}
+
 	for _, msg := range req.Messages {
 		switch msg.Role {
 		case "user":
 			msgs = append(msgs, aiProviderMessage{Role: "user", Content: msg.Text})
 		case "assistant":
+			reasoning := msg.Reasoning
 			assistant := aiProviderMessage{Role: "assistant", Content: msg.Text}
+			if reasoning != "" || thinkingMode {
+				assistant.ReasoningContent = &reasoning
+			}
 			for _, call := range msg.ToolCalls {
 				assistant.ToolCalls = append(assistant.ToolCalls, aiProviderToolCall{
 					ID:   call.ID,
@@ -364,19 +405,19 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 		}
 
 		aiTrimToolResults(msgs)
-		result, err := aiChatCompletion(ctx, c.inst, msgs, c.tools, func(delta string) {
-			c.send(aiEvent{T: aiEventText, D: delta})
-		}, func(delta string) {
-			// the model's reasoning is progress for the user, not part of the
-			// answer or the transcript the next turn replays
-			c.send(aiEvent{T: aiEventThinking, D: delta})
-		})
+		result, err := c.complete(ctx, msgs, thinkingMode)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
 			c.send(aiEvent{T: aiEventError, Message: err.Error()})
 			return
+		}
+		if result.HasReasoning && !thinkingMode {
+			// a thinking provider answered: the messages replayed so far get
+			// the reasoning_content field too (empty, the turn had none yet)
+			thinkingMode = true
+			aiFillReasoning(msgs)
 		}
 		if result.Usage.Input > 0 || result.Usage.Output > 0 {
 			// per completion, not per turn: the browser adds the rounds up and
@@ -396,11 +437,16 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 			normalized.Function.Arguments = string(aiEventArgs(call.Function.Arguments))
 			assistantCalls = append(assistantCalls, normalized)
 		}
-		msgs = append(msgs, aiProviderMessage{
+		assistantMsg := aiProviderMessage{
 			Role:      "assistant",
 			Content:   result.Text,
 			ToolCalls: assistantCalls,
-		})
+		}
+		if thinkingMode || result.HasReasoning {
+			reasoning := result.Reasoning
+			assistantMsg.ReasoningContent = &reasoning
+		}
+		msgs = append(msgs, assistantMsg)
 
 		if len(result.ToolCalls) == 0 {
 			c.send(aiEvent{T: aiEventDone, Steps: step + 1})

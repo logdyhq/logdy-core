@@ -19,11 +19,15 @@ import (
 // assembled from their deltas and handed back whole.
 
 // aiProviderMessage is one message of the chat-completions conversation.
+// ReasoningContent carries the model's reasoning back (DeepSeek's thinking
+// mode requires it on replayed assistant messages when tools are in the
+// request); nil leaves the field out for providers that never send one.
 type aiProviderMessage struct {
-	Role       string               `json:"role"`
-	Content    string               `json:"content"`
-	ToolCalls  []aiProviderToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string               `json:"tool_call_id,omitempty"`
+	Role             string               `json:"role"`
+	Content          string               `json:"content"`
+	ReasoningContent *string              `json:"reasoning_content,omitempty"`
+	ToolCalls        []aiProviderToolCall `json:"tool_calls,omitempty"`
+	ToolCallID       string               `json:"tool_call_id,omitempty"`
 }
 
 // aiProviderToolCall is a function call the model asked for, or one replayed
@@ -51,10 +55,14 @@ type aiProviderToolDef struct {
 	Parameters  map[string]any `json:"parameters,omitempty"`
 }
 
-// aiStreamResult is what one completion call produced.
+// aiStreamResult is what one completion call produced. HasReasoning says the
+// provider's answer carried a reasoning_content field at all (even empty) —
+// the signal that this is a thinking-mode model whose reasoning has to be
+// replayed with its history.
 type aiStreamResult struct {
 	Text         string
 	Reasoning    string
+	HasReasoning bool
 	ToolCalls    []aiProviderToolCall
 	FinishReason string
 	Usage        aiUsage
@@ -281,7 +289,7 @@ func aiReadWhole(raw []byte, onText, onThinking func(string)) (aiStreamResult, e
 		Choices []struct {
 			Message struct {
 				Content          string          `json:"content"`
-				ReasoningContent string          `json:"reasoning_content"`
+				ReasoningContent *string         `json:"reasoning_content"`
 				Reasoning        json.RawMessage `json:"reasoning"`
 				ToolCalls        []struct {
 					ID       string `json:"id"`
@@ -310,7 +318,12 @@ func aiReadWhole(raw []byte, onText, onThinking func(string)) (aiStreamResult, e
 	}
 
 	out := aiStreamResult{FinishReason: resp.Choices[0].FinishReason, Usage: resp.Usage.usage()}
-	out.Reasoning = aiReasoningText(resp.Choices[0].Message.ReasoningContent, resp.Choices[0].Message.Reasoning)
+	reasoningContent := ""
+	if resp.Choices[0].Message.ReasoningContent != nil {
+		reasoningContent = *resp.Choices[0].Message.ReasoningContent
+		out.HasReasoning = true
+	}
+	out.Reasoning = aiReasoningText(reasoningContent, resp.Choices[0].Message.Reasoning)
 	if out.Reasoning != "" && onThinking != nil {
 		onThinking(out.Reasoning)
 	}
@@ -356,6 +369,7 @@ type aiChatAccumulator struct {
 	byIndex      map[int]int
 	finishReason string
 	hasFinish    bool
+	hasReasoning bool
 	selfIndex    int
 	usage        aiUsage
 }
@@ -365,7 +379,7 @@ func (a *aiChatAccumulator) consumeChunk(data string, onText, onThinking func(st
 		Choices []struct {
 			Delta struct {
 				Content          string          `json:"content"`
-				ReasoningContent string          `json:"reasoning_content"`
+				ReasoningContent *string         `json:"reasoning_content"`
 				Reasoning        json.RawMessage `json:"reasoning"`
 				ToolCalls        []struct {
 					Index    int    `json:"index"`
@@ -393,7 +407,12 @@ func (a *aiChatAccumulator) consumeChunk(data string, onText, onThinking func(st
 		return fmt.Errorf("the model endpoint reported an error: %s", chunk.Error.Message)
 	}
 	for _, choice := range chunk.Choices {
-		if reasoning := aiReasoningText(choice.Delta.ReasoningContent, choice.Delta.Reasoning); reasoning != "" {
+		reasoningContent := ""
+		if choice.Delta.ReasoningContent != nil {
+			reasoningContent = *choice.Delta.ReasoningContent
+			a.hasReasoning = true
+		}
+		if reasoning := aiReasoningText(reasoningContent, choice.Delta.Reasoning); reasoning != "" {
 			a.reasoning.WriteString(reasoning)
 			if onThinking != nil {
 				onThinking(reasoning)
@@ -435,9 +454,28 @@ func (a *aiChatAccumulator) addToolDelta(index int, id, name, args string) {
 }
 
 func (a *aiChatAccumulator) result() aiStreamResult {
-	out := aiStreamResult{Text: a.text.String(), Reasoning: a.reasoning.String(), ToolCalls: a.calls, Usage: a.usage}
+	out := aiStreamResult{Text: a.text.String(), Reasoning: a.reasoning.String(), HasReasoning: a.hasReasoning, ToolCalls: a.calls, Usage: a.usage}
 	if a.hasFinish {
 		out.FinishReason = a.finishReason
 	}
 	return out
+}
+
+// aiFillReasoning gives every replayed assistant message without a
+// reasoning_content value an empty one: DeepSeek's thinking mode rejects a
+// request whose assistant history omits the field once tools are involved,
+// even when the field is empty.
+func aiFillReasoning(msgs []aiProviderMessage) {
+	for i := range msgs {
+		if msgs[i].Role == "assistant" && msgs[i].ReasoningContent == nil {
+			empty := ""
+			msgs[i].ReasoningContent = &empty
+		}
+	}
+}
+
+// aiReasoningError reports whether a provider error is the thinking-mode
+// rejection of a history without reasoning_content.
+func aiReasoningError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "reasoning_content")
 }

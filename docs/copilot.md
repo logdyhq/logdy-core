@@ -338,9 +338,18 @@ The copilot's SSE stream carries the model's reasoning as `thinking` frames,
 between the tool events and the answer. The chat renders each round's reasoning
 as its own block, **collapsed by default**: the header reads "Thinking…" while
 it streams and "Thought" when the round is done; click it to read the
-reasoning. The reasoning is a UI-only part of the transcript — it is kept in
-the stored session like the rest of the chat, and the wire transcript the
-server receives never includes it.
+reasoning. The reasoning is kept in the stored session like the rest of the
+chat, and it is replayed to the provider: the wire transcript carries each
+assistant message's reasoning, the server sends it as `reasoning_content`, and
+DeepSeek's thinking mode requires exactly that — with `tools` in the request,
+a history whose assistant messages omit `reasoning_content` is rejected with a
+400 ("The `reasoning_content` in the thinking mode must be passed back to the
+API."). Once any reasoning is present the conversation counts as thinking
+mode and every replayed assistant message gets the field (empty when nothing
+was recorded); the round the model is in the middle of carries its own
+reasoning to the next call. If a provider still rejects the history for
+missing reasoning, the call is retried once with an empty
+`reasoning_content` on every assistant message.
 
 While a turn runs and no event has arrived for a moment (the provider is being
 asked, the next round has not streamed its first delta yet), the chat shows a

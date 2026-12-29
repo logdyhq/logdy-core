@@ -180,6 +180,31 @@ describe("copilot transcript helpers", () => {
         expect(messageText(messages[1])).toBe("Mostly ");
     });
 
+    it("replays an assistant message's reasoning as the wire reasoning", () => {
+        const messages: CopilotMessage[] = [
+            {
+                id: "a",
+                role: "assistant",
+                createdAt: 1,
+                parts: [
+                    { t: "thinking", text: "first I look", done: true },
+                    { t: "tool", callId: "c1", name: "meta", args: {}, status: "ok", result: "{}" },
+                    { t: "thinking", text: "then I answer", done: true },
+                    { t: "text", text: "Done." },
+                ],
+            },
+        ];
+        const wire = toWireMessages(messages);
+        expect(wire[0].reasoning).toBe("first I look\nthen I answer");
+        expect(wire[0].text).toBe("Done.");
+        expect(wire[0].toolCalls).toHaveLength(1);
+
+        const plain = toWireMessages([
+            { id: "b", role: "assistant", createdAt: 1, parts: [{ t: "text", text: "hi" }] },
+        ]);
+        expect(plain[0]).not.toHaveProperty("reasoning");
+    });
+
     it("reads the view out of a tool's arguments", () => {
         expect(viewFromArgs({ q: "level == 1", limit: 3 })).toEqual({ q: "level == 1" });
         expect(viewFromArgs({ q: "x", from: 10, to: 20, order: "asc", facet: ["Level:error"] })).toEqual({
@@ -464,7 +489,7 @@ describe("copilot state", () => {
         expect(copilotState.progress).toBe("");
     });
 
-    it("streams the model's reasoning as a thinking part the transcript never replays", async () => {
+    it("streams the model's reasoning as a thinking part and replays it as the wire reasoning", async () => {
         stubFetch([
             [
                 { t: "thinking", d: "Let me " },
@@ -480,10 +505,11 @@ describe("copilot state", () => {
         expect(parts.filter((p) => p.t === "thinking")).toEqual([
             { t: "thinking", text: "Let me look at the buffer. ", done: true },
         ]);
-        // the wire transcript carries the answer only — the reasoning is progress
+        // the wire transcript carries the answer and the reasoning it came
+        // with — DeepSeek's thinking mode rejects a history without it
         expect(toWireMessages(currentSession().messages)).toEqual([
             { role: "user", text: "anything wrong?" },
-            { role: "assistant", text: "All good." },
+            { role: "assistant", text: "All good.", reasoning: "Let me look at the buffer. " },
         ]);
     });
 

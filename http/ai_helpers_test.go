@@ -2,10 +2,13 @@ package http
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/logdyhq/logdy-core/sources"
@@ -1142,3 +1145,185 @@ func TestAIUsageWireShapes(t *testing.T) {
 	inst.ContextTokens = 32000
 	assert.Equal(t, 32000, inst.ContextWindow())
 }
+
+// aiSSEStepThinkingCall is aiSSEStepThinking plus tool calls: reasoning deltas,
+// then the call deltas, then the finish.
+func aiSSEStepThinkingCall(reasoning string, calls ...aiProviderToolCall) string {
+	var b strings.Builder
+	if reasoning != "" {
+		raw, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": reasoning}}}})
+		b.WriteString("data: " + string(raw) + "\n\n")
+	}
+	for _, call := range calls {
+		args := call.Function.Arguments
+		first, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{
+			map[string]any{"index": 0, "id": call.ID, "type": "function", "function": map[string]any{"name": call.Function.Name, "arguments": args[:1]}},
+		}}}}})
+		b.WriteString("data: " + string(first) + "\n\n")
+		rest, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{"tool_calls": []any{
+			map[string]any{"index": 0, "function": map[string]any{"arguments": args[1:]}},
+		}}}}})
+		b.WriteString("data: " + string(rest) + "\n\n")
+	}
+	finish, _ := json.Marshal(map[string]any{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}})
+	b.WriteString("data: " + string(finish) + "\n\ndata: [DONE]\n\n")
+	return b.String()
+}
+
+func aiPointerText(t *testing.T, msg aiProviderMessage) string {
+	t.Helper()
+	require.NotNil(t, msg.ReasoningContent, "the assistant message carries reasoning_content")
+	return *msg.ReasoningContent
+}
+
+func TestAIChatReplaysTranscriptReasoning(t *testing.T) {
+	provider := newFakeAIProvider(t, aiSSEStep("ok"))
+	f := newHandlersFixture(t)
+	config := aiChatConfig(provider.instance("OpenAI"))
+	meta := `{"records":0}`
+	chatEvents(t, config, f.clients, aiChatTurnRequest{Instance: "OpenAI", Messages: []aiClientMessage{
+		{Role: "user", Text: "what failed?"},
+		{Role: "assistant", Text: "Checking.", Reasoning: "I should read meta first.", ToolCalls: []aiClientToolCall{
+			{ID: "c1", Name: "meta", Args: json.RawMessage(`{}`), Result: &meta},
+		}},
+		{Role: "user", Text: "and then?"},
+	}})
+	requests := provider.recorded()
+	require.Len(t, requests, 1)
+	var assistant *aiProviderMessage
+	for i := range requests[0].Messages {
+		if requests[0].Messages[i].Role == "assistant" {
+			assistant = &requests[0].Messages[i]
+		}
+	}
+	require.NotNil(t, assistant)
+	assert.Equal(t, "I should read meta first.", aiPointerText(t, *assistant))
+	assert.Equal(t, "Checking.", assistant.Content)
+}
+
+func TestAIChatThinkingModeFillsEmptyReasoning(t *testing.T) {
+	provider := newFakeAIProvider(t, aiSSEStep("ok"))
+	f := newHandlersFixture(t)
+	config := aiChatConfig(provider.instance("OpenAI"))
+	meta := `{}`
+	chatEvents(t, config, f.clients, aiChatTurnRequest{Instance: "OpenAI", Messages: []aiClientMessage{
+		{Role: "user", Text: "q"},
+		{Role: "assistant", Text: "a", ToolCalls: []aiClientToolCall{{ID: "c1", Name: "meta", Result: &meta}}},
+		{Role: "assistant", Text: "b", Reasoning: "thought", ToolCalls: []aiClientToolCall{{ID: "c2", Name: "meta", Result: &meta}}},
+		{Role: "user", Text: "q2"},
+	}})
+	requests := provider.recorded()
+	require.Len(t, requests, 1)
+	var assistants []aiProviderMessage
+	for _, msg := range requests[0].Messages {
+		if msg.Role == "assistant" {
+			assistants = append(assistants, msg)
+		}
+	}
+	require.Len(t, assistants, 2)
+	assert.Equal(t, "", aiPointerText(t, assistants[0]), "a thinking-mode conversation fills the empty reasoning")
+	assert.Equal(t, "thought", aiPointerText(t, assistants[1]))
+}
+
+func TestAIChatReplaysInTurnReasoning(t *testing.T) {
+	provider := newFakeAIProvider(t,
+		aiSSEStepThinkingCall("let me read meta", aiProviderToolCall{ID: "c1", Function: aiProviderFunction{Name: "meta", Arguments: "{}"}}),
+		aiSSEStep("All done."),
+	)
+	f := newHandlersFixture(t)
+	config := aiChatConfig(provider.instance("OpenAI"))
+	events := chatEvents(t, config, f.clients, aiChatTurnRequest{Instance: "OpenAI", Messages: []aiClientMessage{{Role: "user", Text: "q"}}})
+	assert.Equal(t, aiEventDone, events[len(events)-1].T)
+	requests := provider.recorded()
+	require.Len(t, requests, 2)
+	var assistant *aiProviderMessage
+	for i := range requests[1].Messages {
+		if requests[1].Messages[i].Role == "assistant" {
+			assistant = &requests[1].Messages[i]
+		}
+	}
+	require.NotNil(t, assistant)
+	assert.Equal(t, "let me read meta", aiPointerText(t, *assistant))
+}
+
+func TestAIChatRetriesReasoningRejection(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(raw))
+		n := len(bodies)
+		mu.Unlock()
+		if n == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"The ` + "`reasoning_content`" + ` in the thinking mode must be passed back to the API."}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte(aiSSEStep("ok")))
+	}))
+	defer server.Close()
+
+	f := newHandlersFixture(t)
+	config := aiChatConfig(AIInstance{Name: "x", BaseURL: server.URL, Model: "m"})
+	meta := `{}`
+	events := chatEvents(t, config, f.clients, aiChatTurnRequest{Instance: "x", Messages: []aiClientMessage{
+		{Role: "user", Text: "q"},
+		{Role: "assistant", Text: "a", ToolCalls: []aiClientToolCall{{ID: "c1", Name: "meta", Result: &meta}}},
+		{Role: "user", Text: "q2"},
+	}})
+	assert.Equal(t, aiEventDone, events[len(events)-1].T)
+	mu.Lock()
+	defer mu.Unlock()
+	require.Len(t, bodies, 2, "the rejection was retried once")
+	var first, second struct {
+		Messages []aiProviderMessage `json:"messages"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(bodies[0]), &first))
+	require.NoError(t, json.Unmarshal([]byte(bodies[1]), &second))
+	for _, msg := range first.Messages {
+		if msg.Role == "assistant" {
+			assert.Nil(t, msg.ReasoningContent, "the first attempt had no reasoning to send")
+		}
+	}
+	found := false
+	for _, msg := range second.Messages {
+		if msg.Role == "assistant" {
+			found = true
+			require.NotNil(t, msg.ReasoningContent)
+			assert.Equal(t, "", *msg.ReasoningContent)
+		}
+	}
+	assert.True(t, found)
+}
+
+func TestAIStreamHasReasoningFlag(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\",\"reasoning_content\":\"\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
+	require.NoError(t, err)
+	assert.True(t, result.HasReasoning, "an empty reasoning_content field still marks thinking mode")
+
+	server2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server2.Close()
+	result, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server2.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
+	require.NoError(t, err)
+	assert.False(t, result.HasReasoning)
+
+	msgs := []aiProviderMessage{{Role: "system"}, {Role: "assistant", Content: "a"}, {Role: "user"}, {Role: "assistant", Content: "b", ReasoningContent: strPtr("keep")}}
+	aiFillReasoning(msgs)
+	assert.Equal(t, "", *msgs[1].ReasoningContent)
+	assert.Equal(t, "keep", *msgs[3].ReasoningContent)
+	assert.Nil(t, msgs[0].ReasoningContent, "only assistant messages get the field")
+	assert.True(t, aiReasoningError(errors.New(`400: The reasoning_content in the thinking mode must be passed back`)))
+	assert.False(t, aiReasoningError(errors.New("500: boom")))
+}
+
+func strPtr(s string) *string { return &s }

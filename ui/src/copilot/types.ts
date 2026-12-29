@@ -129,6 +129,9 @@ export type CopilotWireToolCall = {
 export type CopilotWireMessage = {
     role: "user" | "assistant";
     text?: string;
+    /** the assistant message's reasoning (its thinking parts) — the provider
+     * gets it back as reasoning_content, which DeepSeek's thinking mode needs */
+    reasoning?: string;
     toolCalls?: CopilotWireToolCall[];
 };
 export type CopilotWireContext = { q?: string; from?: number; to?: number; order?: string; rows?: number };
@@ -150,6 +153,13 @@ export const messageText = (message: CopilotMessage): string =>
         .filter((part): part is Extract<CopilotPart, { t: "text" }> => part.t === "text")
         .map((part) => part.text)
         .join("");
+
+/** The reasoning an assistant message carries: its thinking parts, in order. */
+export const messageReasoning = (message: CopilotMessage): string =>
+    message.parts
+        .filter((part): part is Extract<CopilotPart, { t: "thinking" }> => part.t === "thinking")
+        .map((part) => part.text)
+        .join("\n");
 
 /** The summary a compaction message carries ("" when it is not one). */
 export const messageSummary = (message: CopilotMessage): string =>
@@ -182,6 +192,7 @@ export const toWireMessages = (messages: CopilotMessage[]): CopilotWireMessage[]
             continue;
         }
         const text = messageText(message);
+        const reasoning = messageReasoning(message);
         const toolCalls: CopilotWireToolCall[] = [];
         for (const part of message.parts) {
             if (part.t !== "tool") continue;
@@ -193,7 +204,12 @@ export const toWireMessages = (messages: CopilotMessage[]): CopilotWireMessage[]
             toolCalls.push(call);
         }
         if (!text && toolCalls.length === 0) continue;
-        out.push({ role: "assistant", text, ...(toolCalls.length > 0 ? { toolCalls } : {}) });
+        out.push({
+            role: "assistant",
+            text,
+            ...(reasoning ? { reasoning } : {}),
+            ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        });
     }
     return out;
 };
