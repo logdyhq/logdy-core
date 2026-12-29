@@ -30,7 +30,6 @@ type staticAsset struct {
 	raw    []byte
 	etag   string
 	gz     []byte
-	gzErr  error
 	gzOnce sync.Once
 }
 
@@ -135,21 +134,15 @@ func (s *staticAssets) get(name string) (*staticAsset, error) {
 	return asset, nil
 }
 
-func (a *staticAsset) gzipped() ([]byte, error) {
+func (a *staticAsset) gzipped() []byte {
 	a.gzOnce.Do(func() {
 		var buf bytes.Buffer
 		w := gzip.NewWriter(&buf)
-		if _, err := w.Write(a.raw); err != nil {
-			a.gzErr = err
-			return
-		}
-		if err := w.Close(); err != nil {
-			a.gzErr = err
-			return
-		}
+		_, _ = w.Write(a.raw)
+		_ = w.Close()
 		a.gz = buf.Bytes()
 	})
-	return a.gz, a.gzErr
+	return a.gz
 }
 
 // warm compresses the big compressible files in the background so the first
@@ -160,11 +153,9 @@ func (s *staticAssets) warm() {
 			if err != nil || entry.IsDir() || !staticCompressible(name) {
 				return nil
 			}
-			asset, err := s.get(name)
-			if err != nil {
-				return nil
+			if asset, err := s.get(name); err == nil {
+				asset.gzipped()
 			}
-			_, _ = asset.gzipped()
 			return nil
 		})
 	}()
@@ -182,11 +173,7 @@ func (s *staticAssets) handler() http.Handler {
 		if name == "" || name == "." {
 			name = "index.html"
 		}
-		info, err := fs.Stat(s.fsys, name)
-		if err != nil || info.IsDir() {
-			http.NotFound(w, r)
-			return
-		}
+		// a missing file or a directory both fail here (a directory is not a file)
 		asset, err := s.get(name)
 		if err != nil {
 			http.NotFound(w, r)
@@ -198,10 +185,8 @@ func (s *staticAssets) handler() http.Handler {
 		payload := asset.raw
 		useGzip := compressible && acceptsGzip(r.Header.Get("Accept-Encoding"))
 		if useGzip {
-			if gz, err := asset.gzipped(); err == nil {
-				payload = gz
-				etag = strings.TrimSuffix(asset.etag, `"`) + `-gz"`
-			}
+			payload = asset.gzipped()
+			etag = strings.TrimSuffix(asset.etag, `"`) + `-gz"`
 		}
 
 		h := w.Header()

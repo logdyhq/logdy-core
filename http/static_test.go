@@ -25,6 +25,7 @@ func staticTestFS() fs.FS {
 		"main.wasm":            {Data: []byte("\x00asm\x01\x00\x00\x00" + strings.Repeat("wasm", 100))},
 		"icon.ico":             {Data: []byte{0, 1, 2, 3}},
 		"fonts/ui.ttf":         {Data: []byte{0, 1, 2, 3}},
+		"manual.pdf":           {Data: []byte("%PDF-1.4")},
 	}
 }
 
@@ -190,6 +191,22 @@ func TestStaticHelpers(t *testing.T) {
 	assert.Equal(t, "application/wasm", staticContentType("main.wasm"))
 	assert.Equal(t, "image/png", staticContentType("a.PNG"))
 	assert.Equal(t, "application/octet-stream", staticContentType("noext"))
+	// the mime table answers types the UI does not ship
+	assert.Equal(t, "application/pdf", staticContentType("manual.pdf"))
+}
+
+func TestStaticStarETag(t *testing.T) {
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/manual.pdf", nil)
+	req.Header.Set("If-None-Match", "*")
+	staticTestHandler().ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusNotModified, rec.Code)
+
+	rec = httptest.NewRecorder()
+	staticTestHandler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/manual.pdf", nil))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "application/pdf", rec.Header().Get("Content-Type"))
+	assert.Empty(t, rec.Header().Get("Content-Encoding"), "pdf is not compressed")
 }
 
 func TestStaticWarmCompressesInBackground(t *testing.T) {
