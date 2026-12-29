@@ -107,7 +107,15 @@ whole transcript; the server is stateless (the transcript is the state):
 
 A tool result is capped at 16 KiB in the stream and in the provider
 conversation (`… (truncated at 16384 bytes — narrow the query to see more)`);
-the widget shows the rows themselves. The model never receives the widget
+the widget shows the rows themselves. `sources_list` is the exception: the API
+answer carries probe hits, candidates, sizes and dates — 40+ KB on a host with
+pm2 and journald, which the cap cut before the pm2 items, so the model believed
+there were none. The model gets the same list compacted to `sources` (source,
+matched, readable, attached, hint, item ids) and `attachments` (source, items,
+lines, follow), with every item id it can hand to `sources_sample` /
+`sources_attach`; the sources widget still shows the full API data. The copy
+in the transcript is what the model saw, so the expandable tool chip in the UI
+shows it as well. The model never receives the widget
 payload — it receives the tool result, and the browser fetches the widget
 through the read API.
 

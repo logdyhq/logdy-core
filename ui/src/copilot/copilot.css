@@ -323,23 +323,68 @@ body.dark .cp-text code {
 
 /* ---------- tool chip ---------- */
 .cp-tool {
+    width: 100%;
+    min-width: 0;
+    margin: 0 0 6px;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    background: var(--panel);
+    overflow: hidden;
+    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 10.5px;
+    color: var(--text-muted);
+}
+.cp-tool-head {
     display: flex;
     align-items: center;
     gap: 6px;
     width: 100%;
     min-width: 0;
     padding: 4px 8px;
-    margin: 0 0 6px;
-    border: 1px solid var(--line-soft);
-    border-radius: 6px;
-    background: var(--panel);
-    font-family: 'Roboto Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 10.5px;
-    color: var(--text-muted);
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.cp-tool-head:hover {
+    background: var(--hl-bg);
 }
 .cp-tool-chev {
     flex: 0 0 auto;
     font-size: 9px;
+    transition: transform 0.12s ease;
+}
+.cp-tool-open .cp-tool-chev {
+    transform: rotate(90deg);
+}
+.cp-tool-body {
+    padding: 0 8px 8px;
+    border-top: 1px solid var(--line-soft);
+}
+.cp-tool-label {
+    margin: 7px 0 3px;
+    font-size: 9px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+.cp-tool-pre {
+    margin: 0;
+    padding: 6px 7px;
+    max-height: 220px;
+    overflow: auto;
+    border: 1px solid var(--line-soft);
+    border-radius: 5px;
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 10px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
 }
 .cp-tool-name {
     flex: 0 0 auto;

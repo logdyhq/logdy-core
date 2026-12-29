@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/logdyhq/logdy-core/sources"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -589,4 +590,136 @@ func TestAITurnBudget(t *testing.T) {
 		assert.GreaterOrEqual(t, aiMaxToolCalls, 100)
 		assert.GreaterOrEqual(t, aiMaxSteps, 16)
 	})
+}
+
+func TestAICompactSourcesList(t *testing.T) {
+	body := `{
+		"detections": [
+			{"source":"journald","matched":true,"readable":true,"hits":[{"target":"/run/log/journal"}],"candidates":["/run/log/journal"],
+			 "items":[{"id":"nginx.service","kind":"unit","label":"nginx.service"},{"id":"pm2-trader.service","kind":"unit","label":"pm2-trader.service"}]},
+			{"source":"pm2","matched":true,"readable":true,
+			 "items":[{"id":"/root/.pm2/logs/trader-out.log","kind":"file","label":"trader-out.log","size":1234},
+			          {"id":"/root/.pm2/logs/trader-out__2026-12-28_00-00-00.log","kind":"file","label":"trader-out__2026-12-28_00-00-00.log","size":99}]}
+		],
+		"attachments": [{"source":"pm2","items":["/root/.pm2/logs/trader-out.log"],"lines":20416,"follow":true}]
+	}`
+
+	out, ok := aiCompactSourcesList([]byte(body))
+	require.True(t, ok)
+
+	var got struct {
+		Sources []struct {
+			Source   string   `json:"source"`
+			Matched  bool     `json:"matched"`
+			Readable bool     `json:"readable"`
+			Attached bool     `json:"attached"`
+			Items    []string `json:"items"`
+		} `json:"sources"`
+		Attachments []struct {
+			Source string   `json:"source"`
+			Items  []string `json:"items"`
+			Lines  uint64   `json:"lines"`
+		} `json:"attachments"`
+	}
+	require.NoError(t, json.Unmarshal(out, &got))
+	require.Len(t, got.Sources, 2)
+	assert.Equal(t, "journald", got.Sources[0].Source)
+	assert.Equal(t, []string{"nginx.service", "pm2-trader.service"}, got.Sources[0].Items)
+	assert.False(t, got.Sources[0].Attached)
+	assert.Equal(t, "pm2", got.Sources[1].Source)
+	assert.True(t, got.Sources[1].Attached)
+	assert.Equal(t, []string{
+		"/root/.pm2/logs/trader-out.log",
+		"/root/.pm2/logs/trader-out__2026-12-28_00-00-00.log",
+	}, got.Sources[1].Items)
+	require.Len(t, got.Attachments, 1)
+	assert.Equal(t, []string{"/root/.pm2/logs/trader-out.log"}, got.Attachments[0].Items)
+	assert.Equal(t, uint64(20416), got.Attachments[0].Lines)
+
+	// the bulk is gone
+	assert.NotContains(t, string(out), "candidates")
+	assert.NotContains(t, string(out), "hits")
+	assert.NotContains(t, string(out), `"size"`)
+
+	_, ok = aiCompactSourcesList([]byte(`{"items":[]}`))
+	assert.False(t, ok)
+	_, ok = aiCompactSourcesList([]byte(`not json`))
+	assert.False(t, ok)
+}
+
+type fixedSources struct {
+	detections []sources.Detection
+	attached   []sources.AttachmentInfo
+}
+
+func (f fixedSources) Detect() []sources.Detection           { return f.detections }
+func (f fixedSources) Attachments() []sources.AttachmentInfo { return f.attached }
+func (f fixedSources) Attach(string) (*sources.AttachmentInfo, error) {
+	return nil, fmt.Errorf("not in this test")
+}
+func (f fixedSources) AttachItems(string, []string, bool) (*sources.AttachmentInfo, error) {
+	return nil, fmt.Errorf("not in this test")
+}
+func (f fixedSources) AttachWithOptions(string, []string, sources.AttachOptions) (*sources.AttachmentInfo, error) {
+	return nil, fmt.Errorf("not in this test")
+}
+func (f fixedSources) Detach(string) bool { return false }
+func (f fixedSources) DetachAll()         {}
+func (f fixedSources) FieldStats(string, string) sources.FieldStats {
+	return sources.FieldStats{}
+}
+func (f fixedSources) LoadProgress() sources.LoadProgress { return sources.LoadProgress{} }
+
+func TestAIChatSeesEverySourcesItem(t *testing.T) {
+	// The raw API answer is over the 16 KiB tool-result cap, so before the
+	// compact form the model never saw the later items (pm2's rotated files).
+	items := make([]sources.Item, 0, 100)
+	for i := 0; i < 100; i++ {
+		id := fmt.Sprintf("/root/.pm2/logs/data-ingestion-worker-out-%03d__2026-12-28_00-00-00.log", i)
+		items = append(items, sources.Item{ID: id, Kind: "file", Label: fmt.Sprintf("data-ingestion-worker-out-%03d__2026-12-28_00-00-00.log", i), Size: 12345678})
+	}
+	last := items[len(items)-1].ID
+
+	src := fixedSources{
+		detections: []sources.Detection{
+			{Source: "journald", Matched: true, Readable: true, Items: []sources.Item{{ID: "nginx.service", Kind: "unit", Label: "nginx.service"}}},
+			{Source: "pm2", Matched: true, Readable: true, Items: items, Candidates: []string{"/root/.pm2/logs/*-out.log"}},
+		},
+		attached: []sources.AttachmentInfo{{Source: "pm2", Items: []string{items[0].ID}, Lines: 20416, Follow: true}},
+	}
+
+	provider := newFakeAIProvider(t,
+		aiSSEStep("", aiProviderToolCall{ID: "c1", Function: aiProviderFunction{Name: "sources_list", Arguments: `{}`}}),
+		aiSSEStep("listing"),
+	)
+	f := newHandlersFixture(t)
+	config := aiChatConfig(provider.instance("OpenAI"))
+	config.Sources = src
+
+	events := chatEvents(t, config, f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "which pm2 files are there?"}},
+	})
+
+	var tool aiEvent
+	for _, ev := range events {
+		if ev.T == aiEventTool && ev.Status == "ok" {
+			tool = ev
+		}
+	}
+	require.NotEmpty(t, tool.Result)
+	assert.Less(t, len(tool.Result), aiMaxToolResultBytes, "the compact list fits the cap")
+	assert.Contains(t, tool.Result, last, "the last item is in the result the model sees")
+	assert.Contains(t, tool.Result, `"attached":true`)
+	assert.Contains(t, tool.Summary, "2 sources")
+
+	requests := provider.recorded()
+	require.Len(t, requests, 2)
+	var toolMessage string
+	for _, msg := range requests[1].Messages {
+		if msg.Role == "tool" {
+			toolMessage = msg.Content
+		}
+	}
+	assert.Contains(t, toolMessage, last, "the model's conversation carries the whole list")
 }

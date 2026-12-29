@@ -21,7 +21,7 @@ import {
 } from "./state";
 import { messageText, toWireMessages, type CopilotMessage } from "./types";
 import { describeView, hasView, viewFromArgs } from "./view";
-import { renderInlineMarkdown } from "./format";
+import { prettyValue, renderInlineMarkdown } from "./format";
 
 const encoder = new TextEncoder();
 
@@ -124,6 +124,15 @@ describe("copilot transcript helpers", () => {
         expect(describeView({ q: "", reset: true })).toBe("reset filters · query cleared");
         expect(describeView({ record: 12 })).toBe("record #12");
         expect(describeView({})).toBe("view");
+    });
+
+    it("pretty-prints a tool's arguments and response", () => {
+        expect(prettyValue(`{"items":[{"id":"/root/.pm2/logs/trader-out.log"}],"attached":true}`)).toBe(
+            `{\n  "items": [\n    {\n      "id": "/root/.pm2/logs/trader-out.log"\n    }\n  ],\n  "attached": true\n}`
+        );
+        expect(prettyValue({ limit: 3 })).toBe(`{\n  "limit": 3\n}`);
+        expect(prettyValue("not json — a plain error")).toBe("not json — a plain error");
+        expect(prettyValue('"quoted"')).toBe('"quoted"');
     });
 
     it("escapes HTML in model text before applying inline markdown", () => {

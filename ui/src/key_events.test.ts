@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 
 import { useMainStore } from "./store";
-import { initKeyEventListeners, isTextEntryTarget } from "./key_events";
+import { initKeyEventListeners, isControlTarget, isTextEntryTarget } from "./key_events";
 import { globalEventBus } from "./event_bus";
 
 const press = (target: EventTarget, init: KeyboardEventInit) =>
@@ -56,6 +56,31 @@ describe("keyboard shortcuts", () => {
         expect(store.receiveStatus).toBe("following");
 
         // the shortcut still works when the focus is not in a field
+        press(document.body, { code: "Space", key: " " });
+        expect(store.receiveStatus).toBe("paused");
+    });
+
+    it("leaves space to a focused control", () => {
+        const store = useMainStore();
+        store.receiveStatus = "following";
+        stop = initKeyEventListeners();
+
+        const button = document.createElement("button");
+        const label = document.createElement("span");
+        button.appendChild(label);
+        const chip = document.createElement("div");
+        chip.setAttribute("role", "button");
+        document.body.append(button, chip);
+
+        expect(isControlTarget(button)).toBe(true);
+        expect(isControlTarget(label)).toBe(true);
+        expect(isControlTarget(chip)).toBe(true);
+        expect(isControlTarget(document.body)).toBe(false);
+
+        press(button, { code: "Space", key: " " });
+        press(chip, { code: "Space", key: " " });
+        expect(store.receiveStatus).toBe("following");
+
         press(document.body, { code: "Space", key: " " });
         expect(store.receiveStatus).toBe("paused");
     });

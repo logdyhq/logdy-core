@@ -41,3 +41,26 @@ export const argsPreview = (args: unknown, max = 140): string => {
     if (typeof text !== "string") text = String(text);
     return text.length > max ? text.slice(0, max - 1) + "…" : text;
 };
+
+/**
+ * A tool's arguments or response as indented text for the expanded chip: the
+ * response is the JSON string the server sent, so it is parsed and indented
+ * when it parses, and shown as it came otherwise (plain text, an error).
+ */
+export const prettyValue = (value: unknown): string => {
+    const asText = (input: unknown): string => {
+        if (typeof input === "string") {
+            try {
+                return JSON.stringify(JSON.parse(input), null, 2);
+            } catch {
+                return input;
+            }
+        }
+        try {
+            return JSON.stringify(input, null, 2) ?? String(input);
+        } catch {
+            return String(input);
+        }
+    };
+    return asText(value);
+};

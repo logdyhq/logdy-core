@@ -448,6 +448,78 @@ func aiTrimToolResults(msgs []aiProviderMessage) {
 	}
 }
 
+// aiCompactSourcesList reduces the sources_list answer for the model. The
+// API response carries every probe hit, candidate path, size and date; with
+// the pm2 and journald items that is over 40 KB, so the 16 KiB tool-result cap
+// cut it before the pm2 items and the model concluded there were none. The
+// model needs which sources exist, whether they can be loaded, which are
+// attached, and the item ids it can hand to sources_sample / sources_attach.
+func aiCompactSourcesList(body []byte) ([]byte, bool) {
+	var full struct {
+		Detections []struct {
+			Source   string `json:"source"`
+			Matched  bool   `json:"matched"`
+			Readable bool   `json:"readable"`
+			Hint     string `json:"hint,omitempty"`
+			Items    []struct {
+				ID string `json:"id"`
+			} `json:"items"`
+		} `json:"detections"`
+		Attachments []struct {
+			Source string   `json:"source"`
+			Items  []string `json:"items"`
+			Lines  uint64   `json:"lines"`
+			Follow bool     `json:"follow"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal(body, &full); err != nil || (full.Detections == nil && full.Attachments == nil) {
+		return nil, false
+	}
+
+	type compactSource struct {
+		Source   string   `json:"source"`
+		Matched  bool     `json:"matched"`
+		Readable bool     `json:"readable"`
+		Attached bool     `json:"attached,omitempty"`
+		Hint     string   `json:"hint,omitempty"`
+		Items    []string `json:"items,omitempty"`
+	}
+	type compactAttachment struct {
+		Source string   `json:"source"`
+		Items  []string `json:"items,omitempty"`
+		Lines  uint64   `json:"lines,omitempty"`
+		Follow bool     `json:"follow,omitempty"`
+	}
+	compact := struct {
+		Sources     []compactSource     `json:"sources"`
+		Attachments []compactAttachment `json:"attachments"`
+	}{
+		Sources:     make([]compactSource, 0, len(full.Detections)),
+		Attachments: make([]compactAttachment, 0, len(full.Attachments)),
+	}
+
+	attached := map[string]bool{}
+	for _, a := range full.Attachments {
+		compact.Attachments = append(compact.Attachments, compactAttachment{Source: a.Source, Items: a.Items, Lines: a.Lines, Follow: a.Follow})
+		attached[a.Source] = true
+	}
+	for _, d := range full.Detections {
+		source := compactSource{Source: d.Source, Matched: d.Matched, Readable: d.Readable, Attached: attached[d.Source], Hint: d.Hint}
+		for _, item := range d.Items {
+			if item.ID != "" {
+				source.Items = append(source.Items, item.ID)
+			}
+		}
+		compact.Sources = append(compact.Sources, source)
+	}
+
+	out, err := json.Marshal(compact)
+	if err != nil {
+		return nil, false
+	}
+	return out, true
+}
+
 // resolveCall applies the permission policy to one call and, when allowed,
 // runs it. It returns false when the turn paused for the user's confirmation
 // (the confirm and awaiting events are already sent).
@@ -508,8 +580,17 @@ func (c *aiCopilot) resolveCall(call aiProviderToolCall, approvals map[string]bo
 
 	status, body := c.dispatch(tool, args)
 	isError := status < 200 || status >= 300
-	content := aiTruncateResult(string(body), aiMaxToolResultBytes)
 	summary := aiSummarize(status, body)
+	result := body
+	if !isError && name == "sources_list" {
+		// the API answer is 40+ KB on a host with pm2 and journald, so the
+		// result cap cut it before the pm2 items and the model believed there
+		// were none; the model gets the same list, compactly
+		if compact, ok := aiCompactSourcesList(body); ok {
+			result = compact
+		}
+	}
+	content := aiTruncateResult(string(result), aiMaxToolResultBytes)
 
 	c.send(aiEvent{T: aiEventTool, CallID: call.ID, Name: name, Args: aiEventArgs(argsJSON), Status: aiStatusOf(status, isError), Summary: summary, Result: content, IsError: isError})
 

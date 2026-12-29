@@ -16,6 +16,14 @@ export const isTextEntryTarget = (target: EventTarget | null): boolean => {
   return Boolean(target.closest("input, textarea, select, [contenteditable=''], [contenteditable='true'], [role='textbox']"))
 }
 
+/** A focused control (a button, a link, a summary) activates on space itself. */
+export const isControlTarget = (target: EventTarget | null): boolean => {
+  if (!(target instanceof HTMLElement)) {
+    return false
+  }
+  return Boolean(target.closest("button, a[href], summary, [role='button'], [role='switch'], [role='tab']"))
+}
+
 export const initKeyEventListeners = () => {
 
   const store = useMainStore()
@@ -26,6 +34,11 @@ export const initKeyEventListeners = () => {
     }
 
     if (isTextEntryTarget(event.target)) {
+      return
+    }
+
+    // space on a focused button (a tool chip, say) is that button's, not the stream's
+    if (event.code === 'Space' && isControlTarget(event.target)) {
       return
     }
 
