@@ -84,6 +84,16 @@ export type CopilotSession = {
 /** The public half of a server-configured AI instance. */
 export type CopilotInstance = { name: string; model: string; contextTokens?: number };
 
+/** The shared memory the agent keeps across conversations (server-side). */
+export type CopilotMemory = {
+    enabled: boolean;
+    points: string[];
+    text: string;
+    updatedAt: number;
+    maxPoints: number;
+    maxBytes: number;
+};
+
 /** One frame of the chat stream (POST api/ai/chat). */
 export type CopilotEvent =
     | { t: "text"; d?: string }
@@ -103,6 +113,7 @@ export type CopilotEvent =
     | { t: "confirm"; callId: string; name: string; args?: Record<string, any>; title?: string; detail?: string }
     | { t: "awaiting" }
     | { t: "usage"; input?: number; output?: number; cached?: number; context?: number; window?: number }
+    | { t: "memory"; callId?: string; points?: string[] }
     | { t: "continue"; steps?: number; calls?: number }
     | { t: "done"; steps?: number }
     | { t: "error"; message?: string };

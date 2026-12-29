@@ -617,14 +617,14 @@ func TestAIChatViewToolBadJSON(t *testing.T) {
 }
 
 func TestAISystemPrompt(t *testing.T) {
-	prompt := aiSystemPrompt(aiUIContext{Q: `level == "error"`, From: 1700000000000, To: 1700003600000, Order: "asc", Rows: 12}, aiPermissionRead)
+	prompt := aiSystemPrompt(aiUIContext{Q: `level == "error"`, From: 1700000000000, To: 1700003600000, Order: "asc", Rows: 12}, aiPermissionRead, nil, false)
 	assert.Contains(t, prompt, "`level == \"error\"`")
 	assert.Contains(t, prompt, "window:")
 	assert.Contains(t, prompt, "- order: asc")
 	assert.Contains(t, prompt, "rows on screen: 12")
 	assert.Contains(t, prompt, "READ-ONLY")
 
-	prompt = aiSystemPrompt(aiUIContext{}, aiPermissionFull)
+	prompt = aiSystemPrompt(aiUIContext{}, aiPermissionFull, nil, false)
 	assert.Contains(t, prompt, "(no query — the whole buffer)")
 	assert.Contains(t, prompt, "the whole buffer")
 	assert.Contains(t, prompt, "- order: desc")
@@ -1066,7 +1066,7 @@ func TestAIPageEmptyText(t *testing.T) {
 }
 
 func TestAISystemPromptTeachesTheQueryLanguage(t *testing.T) {
-	prompt := aiSystemPrompt(aiUIContext{}, aiPermissionFull)
+	prompt := aiSystemPrompt(aiUIContext{}, aiPermissionFull, nil, false)
 	assert.Contains(t, prompt, "Query language (Breser)")
 	assert.Contains(t, prompt, "origin.file")
 	assert.Contains(t, prompt, "origin.service")

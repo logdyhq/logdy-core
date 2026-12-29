@@ -9,7 +9,10 @@ import {
     RAIL_WIDTH_MIN,
     COMPACT_AT,
     archiveSession,
+    clearMemory,
+    deleteSession,
     clampCopilotRailWidth,
+    saveMemoryText,
     compactSession,
     shouldCompact,
     copilotState,
@@ -51,13 +54,60 @@ const waitFor = async (condition: () => boolean, attempts = 100): Promise<void> 
     throw new Error("condition was not met in time");
 };
 
-const stubFetch = (framesByCall: any[][]): { fetchMock: any; calls: { url: string; body?: any }[] } => {
-    const calls: { url: string; body?: any }[] = [];
+type StubOptions = {
+    sessions?: any[];
+    sessionsEnabled?: boolean;
+    memory?: { enabled?: boolean; points?: string[] };
+};
+
+const memoryFromContent = (body: any, previous: string[] = []) => {
+    const parse = (text: string) =>
+        String(text || "")
+            .split("\n")
+            .map((line) => line.trim())
+            .map((line) => line.replace(/^[-*•]\s*/, "").trim())
+            .filter(Boolean);
+    const points = body?.mode === "append" ? [...previous, ...parse(body?.content)] : parse(body?.content);
+    return {
+        enabled: true,
+        points,
+        text: points.map((point: string) => `- ${point}`).join("\n"),
+        updatedAt: 1,
+        maxPoints: 20,
+        maxBytes: 16384,
+    };
+};
+
+const stubFetch = (
+    framesByCall: any[][],
+    options: StubOptions = {}
+): { fetchMock: any; calls: { url: string; method: string; body?: any }[] } => {
+    const calls: { url: string; method: string; body?: any }[] = [];
+    let memory = memoryFromContent({ mode: "replace", content: (options.memory?.points ?? []).map((p) => `- ${p}`).join("\n") });
+    memory.enabled = options.memory?.enabled ?? true;
     const fetchMock = vi.fn(async (input: any, init?: any) => {
         const url = String(input);
-        calls.push({ url, body: init?.body ? JSON.parse(init.body) : undefined });
+        const method = String(init?.method || "GET").toUpperCase();
+        calls.push({ url, method, body: init?.body ? JSON.parse(init.body) : undefined });
         if (url.includes("api/ai/config")) {
             return { ok: true, status: 200, json: async () => ({ instances: [{ name: "Fake", model: "fake-model" }] }) } as any;
+        }
+        if (url.includes("api/ai/sessions")) {
+            if (method === "GET") {
+                return {
+                    ok: true,
+                    status: 200,
+                    json: async () => ({ enabled: options.sessionsEnabled ?? true, sessions: options.sessions ?? [] }),
+                } as any;
+            }
+            return { ok: true, status: 200, json: async () => ({ ok: true }) } as any;
+        }
+        if (url.includes("api/ai/memory")) {
+            if (method === "GET") {
+                return { ok: true, status: 200, json: async () => memory } as any;
+            }
+            memory = memoryFromContent(init?.body ? JSON.parse(init.body) : {}, memory.points);
+            return { ok: true, status: 200, json: async () => memory } as any;
         }
         if (url.includes("api/ai/compact")) {
             return {
@@ -89,6 +139,9 @@ const freshState = () => {
     copilotState.urlNotice = "";
     copilotState.waiting = false;
     copilotState.compacting = false;
+    copilotState.sessionsLoaded = false;
+    copilotState.sessionsEnabled = true;
+    copilotState.memory = { enabled: false, points: [], text: "", updatedAt: 0, maxPoints: 20, maxBytes: 16384 };
     localStorage.clear();
     // the address bar is part of the browser state the tests reset
     window.history.replaceState(null, "", "/");
@@ -712,15 +765,14 @@ describe("copilot URL", () => {
         expect(params().get("copilot_full")).toBeNull();
     });
 
-    it("opens the conversation a ?copilot=<id> link names", () => {
-        localStorage.setItem(
-            "logdy.copilot.sessions",
-            JSON.stringify([{ id: "s-known", title: "saved chat", messages: [], createdAt: 1, updatedAt: 1 }])
-        );
+    it("opens the conversation a ?copilot=<id> link names", async () => {
+        stubFetch([], {
+            sessions: [{ id: "s-known", title: "saved chat", messages: [], createdAt: 1, updatedAt: 1 }],
+        });
         window.history.replaceState(null, "", "/?copilot=s-known&copilot_full=1");
         copilotState.loaded = false;
-        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
         initCopilot();
+        await waitFor(() => copilotState.sessionsLoaded);
 
         expect(copilotState.currentId).toBe("s-known");
         expect(copilotState.open).toBe(true);
@@ -729,18 +781,123 @@ describe("copilot URL", () => {
         expect(copilotState.urlNotice).toBe("");
     });
 
-    it("starts an empty conversation, and says why, for a session this browser does not have", () => {
+    it("starts an empty conversation, and says why, for a session the server does not have", async () => {
+        stubFetch([], { sessions: [] });
         window.history.replaceState(null, "", "/?copilot=s-elsewhere");
         copilotState.loaded = false;
-        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
         initCopilot();
+        await waitFor(() => copilotState.sessionsLoaded);
 
         expect(copilotState.currentId).toBe("s-elsewhere");
         expect(copilotState.open).toBe(true);
         expect(copilotState.full).toBe(false);
         expect(copilotState.sessions[0].id).toBe("s-elsewhere");
         expect(copilotState.sessions[0].messages).toEqual([]);
-        expect(copilotState.urlNotice).toContain("not in this browser");
+        expect(copilotState.urlNotice).toContain("not on the server");
         expect(params().get("copilot")).toBe("s-elsewhere");
+    });
+});
+
+describe("copilot server storage", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+    });
+
+    it("loads the conversations from the server and writes changes back there, not to localStorage", async () => {
+        const { calls } = stubFetch([], {
+            sessions: [
+                {
+                    id: "s-server",
+                    title: "server chat",
+                    messages: [{ id: "m1", role: "user", parts: [{ t: "text", text: "hello" }], createdAt: 1 }],
+                    createdAt: 1,
+                    updatedAt: 2,
+                },
+            ],
+        });
+        copilotState.loaded = false;
+        initCopilot();
+        await waitFor(() => copilotState.sessionsLoaded);
+
+        expect(copilotState.currentId).toBe("s-server");
+        expect(copilotState.sessions[0].title).toBe("server chat");
+        expect(copilotState.sessionsEnabled).toBe(true);
+        expect(localStorage.getItem("logdy.copilot.sessions")).toBeNull();
+
+        renameSession("s-server", "renamed chat");
+        await waitFor(() => calls.some((call) => call.method === "PUT" && call.url.includes("api/ai/sessions/s-server")));
+        const put = calls.filter((call) => call.method === "PUT").pop()!;
+        expect(put.body.title).toBe("renamed chat");
+        expect(put.body.id).toBe("s-server");
+
+        deleteSession("s-server");
+        await waitFor(() => calls.some((call) => call.method === "DELETE" && call.url.includes("api/ai/sessions/s-server")));
+    });
+
+    it("uploads the old browser-stored conversations to the server once", async () => {
+        localStorage.setItem(
+            "logdy.copilot.sessions",
+            JSON.stringify([
+                {
+                    id: "s-legacy",
+                    title: "old chat",
+                    messages: [{ id: "m1", role: "user", parts: [{ t: "text", text: "legacy" }], createdAt: 1 }],
+                    createdAt: 1,
+                    updatedAt: 2,
+                },
+            ])
+        );
+        const { calls } = stubFetch([], { sessions: [] });
+        copilotState.loaded = false;
+        initCopilot();
+        await waitFor(() => copilotState.sessionsLoaded);
+        await waitFor(() => calls.some((call) => call.method === "PUT" && call.url.includes("api/ai/sessions/s-legacy")));
+
+        expect(copilotState.sessions[0].id).toBe("s-legacy");
+        expect(localStorage.getItem("logdy.copilot.sessions")).toBeNull();
+        const put = calls.filter((call) => call.method === "PUT").pop()!;
+        expect(put.body.title).toBe("old chat");
+    });
+
+    it("keeps the transcript in memory only when the server disables conversation storage", async () => {
+        const { calls } = stubFetch([], { sessionsEnabled: false, sessions: [] });
+        copilotState.loaded = false;
+        initCopilot();
+        await waitFor(() => copilotState.sessionsLoaded);
+
+        expect(copilotState.sessionsEnabled).toBe(false);
+        renameSession(copilotState.currentId, "local only");
+        await new Promise((resolve) => setTimeout(resolve, 320));
+        expect(calls.filter((call) => call.method === "PUT")).toHaveLength(0);
+        expect(localStorage.getItem("logdy.copilot.sessions")).toBeNull();
+    });
+
+    it("keeps the memory in step with the server list and the agent's updates", async () => {
+        const { calls } = stubFetch([], { memory: { points: ["prefers desc", "host trader"] } });
+        copilotState.loaded = false;
+        initCopilot();
+        await waitFor(() => copilotState.memory.points.length === 2);
+
+        expect(copilotState.memory.enabled).toBe(true);
+        expect(copilotState.memory.text).toBe("- prefers desc\n- host trader");
+
+        // the user's edit (replace) goes to the server
+        const error = await saveMemoryText("- one\n- two");
+        expect(error).toBe("");
+        expect(copilotState.memory.points).toEqual(["one", "two"]);
+        const post = calls.filter((call) => call.method === "POST" && call.url.includes("api/ai/memory")).pop()!;
+        expect(post.body).toEqual({ mode: "replace", content: "- one\n- two" });
+
+        const cleared = await clearMemory();
+        expect(cleared).toBe("");
+        expect(copilotState.memory.points).toEqual([]);
+
+        // the agent's memory_update arrives as a memory event
+        stubFetch([[{ t: "memory", callId: "c1", points: ["agent note"] }, { t: "text", d: "saved." }, { t: "done" }]]);
+        sendMessage("remember this");
+        await waitFor(() => !copilotState.running);
+        expect(copilotState.memory.points).toEqual(["agent note"]);
+        expect(copilotState.memory.text).toBe("- agent note");
     });
 });

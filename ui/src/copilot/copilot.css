@@ -460,6 +460,52 @@ body.dark .cp-text code {
     border-top: 1px solid var(--line);
 }
 
+/* ---------- the shared memory panel ---------- */
+.cp-memory {
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line-soft);
+}
+.cp-memory-count {
+    float: right;
+    color: var(--text-muted);
+    font-size: 10px;
+}
+.cp-memory-text {
+    margin: 4px 0 6px;
+    max-height: 120px;
+    overflow: auto;
+    color: var(--text-muted);
+    font-size: 10.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.cp-memory-input {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 72px;
+    padding: 5px 6px;
+    border: 1px solid var(--info);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--font);
+    font: inherit;
+    font-size: 10.5px;
+    line-height: 1.45;
+    resize: vertical;
+}
+.cp-memory-error {
+    margin: 4px 0 0;
+    color: var(--danger);
+    font-size: 10px;
+}
+.cp-memory-actions {
+    display: flex;
+    gap: 6px;
+    margin-top: 6px;
+}
+
 /* ---------- compaction summary ---------- */
 .cp-summary {
     min-width: 0;

@@ -1,10 +1,20 @@
 import { reactive } from "vue";
 import { useMainStore } from "../store";
-import { fetchCopilotConfig, requestCopilotCompaction, streamCopilotTurn } from "./api";
+import {
+    deleteCopilotSession,
+    fetchCopilotConfig,
+    fetchCopilotMemory,
+    fetchCopilotSessions,
+    requestCopilotCompaction,
+    saveCopilotMemory,
+    saveCopilotSession,
+    streamCopilotTurn,
+} from "./api";
 import {
     toWireMessages,
     type CopilotEvent,
     type CopilotInstance,
+    type CopilotMemory,
     type CopilotMessage,
     type CopilotPart,
     type CopilotSession,
@@ -20,8 +30,10 @@ import {
  * conversation is replayed from the transcript on every request.
  */
 
-const STORAGE_SESSIONS = "logdy.copilot.sessions";
 const STORAGE_PREFS = "logdy.copilot.prefs";
+// the conversations used to live here; they are on the server now and this
+// key is only read once to carry an old browser's history over
+const LEGACY_SESSIONS_KEY = "logdy.copilot.sessions";
 const MAX_SESSIONS = 30;
 const MAX_MESSAGES = 400;
 
@@ -70,6 +82,19 @@ export const copilotState = reactive({
     waiting: false,
     /** the older conversation is being summarized (automatic compaction) */
     compacting: false,
+    /** the server answered the conversations request (or it failed): the initial load is done */
+    sessionsLoaded: false,
+    /** conversations are kept on the server (--ai-sessions); false = this tab's memory only */
+    sessionsEnabled: true,
+    /** the shared memory the agent keeps across conversations (api/ai/memory) */
+    memory: {
+        enabled: false,
+        points: [],
+        text: "",
+        updatedAt: 0,
+        maxPoints: 20,
+        maxBytes: 16384,
+    } as CopilotMemory,
     /** the view an undo snapshot belongs to, by callId */
     undoCallId: "",
 });
@@ -152,13 +177,57 @@ const persistPrefs = () => {
     }
 };
 
-const persist = () => {
-    try {
-        localStorage.setItem(STORAGE_SESSIONS, JSON.stringify(copilotState.sessions.slice(0, MAX_SESSIONS)));
-    } catch {
-        // storage may be unavailable (private mode, quota): the session is still in memory
-    }
+// The conversations live on the server (api/ai/sessions): a change is written
+// through per session, debounced, one write after another so the last write
+// always carries the latest transcript. With --ai-sessions=false the server
+// says so and the transcript stays in this tab's memory only.
+const SAVE_DELAY_MS = 250;
+const saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let saveChain: Promise<void> = Promise.resolve();
+
+const snapshot = (value: unknown): any => JSON.parse(JSON.stringify(value));
+
+const writeSessionRemote = (session: CopilotSession) => {
+    const payload = snapshot({ ...session, messages: session.messages.slice(-MAX_MESSAGES) }) as CopilotSession;
+    saveChain = saveChain.then(async () => {
+        try {
+            await saveCopilotSession(payload, useMainStore().getPassword());
+        } catch (error) {
+            copilotState.notice = `Could not save the conversation: ${error instanceof Error ? error.message : String(error)}`;
+            notify();
+        }
+    });
+};
+
+/** Persists the transcript of one session to the server (debounced per session). */
+const persistSession = (session?: CopilotSession) => {
     persistPrefs();
+    if (!copilotState.sessionsEnabled) return;
+    const target = session ?? currentSession();
+    if (!target) return;
+    const pending = saveTimers.get(target.id);
+    if (pending) clearTimeout(pending);
+    saveTimers.set(target.id, setTimeout(() => {
+        saveTimers.delete(target.id);
+        writeSessionRemote(target);
+    }, SAVE_DELAY_MS));
+};
+
+const removeSessionRemote = (id: string) => {
+    if (!copilotState.sessionsEnabled) return;
+    const pending = saveTimers.get(id);
+    if (pending) {
+        clearTimeout(pending);
+        saveTimers.delete(id);
+    }
+    saveChain = saveChain.then(async () => {
+        try {
+            await deleteCopilotSession(id, useMainStore().getPassword());
+        } catch (error) {
+            copilotState.notice = `Could not delete the conversation: ${error instanceof Error ? error.message : String(error)}`;
+            notify();
+        }
+    });
 };
 
 const looksLikeSession = (value: any): value is CopilotSession =>
@@ -198,15 +267,90 @@ const applyCopilotUrl = () => {
     if (!session) {
         session = { ...createSession(), id };
         copilotState.sessions.unshift(session);
-        copilotState.urlNotice =
-            "This conversation is not in this browser — the transcript lives in the browser that wrote it, so this one starts empty.";
+        copilotState.urlNotice = "This conversation is not on the server — it may have been deleted or come from another Logdy instance, so this one starts empty.";
     }
     copilotState.currentId = id;
     copilotState.open = true;
     copilotState.full = params.get("copilot_full") === "1";
 };
 
-/** Reads the persisted sessions and preferences; then asks the server for its instances. */
+/**
+ * One-time migration: a browser that still has the old localStorage
+ * conversations (the server has none yet) uploads them once and forgets the
+ * key. The transcript is the server's now.
+ */
+const migrateLegacySessions = (): CopilotSession[] => {
+    try {
+        const raw = localStorage.getItem(LEGACY_SESSIONS_KEY);
+        if (!raw) return [];
+        localStorage.removeItem(LEGACY_SESSIONS_KEY);
+        const stored = JSON.parse(raw);
+        if (!Array.isArray(stored)) return [];
+        const sessions = stored
+            .filter(looksLikeSession)
+            .slice(0, MAX_SESSIONS)
+            .map((session) => ({ ...session, messages: (session.messages || []).slice(-MAX_MESSAGES) }));
+        for (const session of sessions) writeSessionRemote(session);
+        return sessions;
+    } catch {
+        return [];
+    }
+};
+
+/** Loads the conversations the server keeps (api/ai/sessions). */
+const loadSessions = async () => {
+    const main = useMainStore();
+    try {
+        const result = await fetchCopilotSessions(main.getPassword());
+        copilotState.sessionsEnabled = result.enabled;
+        if (result.enabled) {
+            const loaded = result.sessions.filter(looksLikeSession).slice(0, MAX_SESSIONS);
+            for (const session of loaded) {
+                session.messages = (session.messages || []).slice(-MAX_MESSAGES);
+            }
+            if (loaded.length > 0) copilotState.sessions = loaded;
+            else {
+                const migrated = migrateLegacySessions();
+                if (migrated.length > 0) copilotState.sessions = migrated;
+            }
+        }
+    } catch (error) {
+        copilotState.notice = `Could not load the conversations: ${error instanceof Error ? error.message : String(error)}`;
+    }
+    applyCopilotUrl();
+    if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
+    const current = copilotState.sessions.find((session) => session.id === copilotState.currentId);
+    if (!current || current.archived) copilotState.currentId = nextActiveSession();
+    copilotState.sessionsLoaded = true;
+    syncCopilotUrl();
+    notify();
+};
+
+/** Loads the shared memory (api/ai/memory) — the agent edits the same list. */
+export const loadMemory = async () => {
+    const main = useMainStore();
+    try {
+        copilotState.memory = await fetchCopilotMemory(main.getPassword());
+        notify();
+    } catch {
+        // the panel shows the feature as unavailable; a turn still works
+    }
+};
+
+/** Saves the memory text (the user's edit): returns "" or the error. */
+export const saveMemoryText = async (content: string): Promise<string> => {
+    try {
+        copilotState.memory = await saveCopilotMemory("replace", content, useMainStore().getPassword());
+        notify();
+        return "";
+    } catch (error) {
+        return error instanceof Error ? error.message : String(error);
+    }
+};
+
+export const clearMemory = async (): Promise<string> => saveMemoryText("");
+
+/** Reads the saved preferences, then loads the server's sessions, memory and instances. */
 export const initCopilot = () => {
     if (copilotState.loaded) return;
     copilotState.loaded = true;
@@ -222,25 +366,17 @@ export const initCopilot = () => {
                 copilotState.railWidth = clampCopilotRailWidth(prefs.railWidth);
             }
         }
-        const sessions = JSON.parse(localStorage.getItem(STORAGE_SESSIONS) || "null");
-        if (Array.isArray(sessions)) {
-            copilotState.sessions = sessions.filter(looksLikeSession).slice(0, MAX_SESSIONS);
-            for (const session of copilotState.sessions) {
-                session.messages = (session.messages || []).slice(-MAX_MESSAGES);
-            }
-        }
     } catch {
         // corrupt storage: start clean
     }
 
     if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
-    applyCopilotUrl();
-    const current = copilotState.sessions.find((session) => session.id === copilotState.currentId);
-    if (!current || current.archived) {
-        copilotState.currentId = nextActiveSession();
+    if (!copilotState.sessions.some((session) => session.id === copilotState.currentId)) {
+        copilotState.currentId = copilotState.sessions[0].id;
     }
-    syncCopilotUrl();
     notify();
+    void loadSessions();
+    void loadMemory();
     void refreshInstances();
 };
 
@@ -268,20 +404,20 @@ export const refreshInstances = async () => {
 
 export const setInstance = (name: string) => {
     copilotState.instance = name;
-    persist();
+    persistPrefs();
     notify();
 };
 
 export const setPermission = (permission: "full" | "read") => {
     copilotState.permission = permission;
-    persist();
+    persistPrefs();
     notify();
 };
 
 export const setOpen = (open: boolean) => {
     copilotState.open = open;
     if (!open) copilotState.full = false;
-    persist();
+    persistPrefs();
     syncCopilotUrl();
     notify();
 };
@@ -289,7 +425,7 @@ export const setOpen = (open: boolean) => {
 export const setFull = (full: boolean) => {
     copilotState.full = full;
     if (full) copilotState.open = true;
-    persist();
+    persistPrefs();
     syncCopilotUrl();
     notify();
 };
@@ -316,9 +452,12 @@ export const newSession = () => {
     const session = createSession();
     copilotState.sessions.unshift(session);
     copilotState.currentId = session.id;
+    // the cap drops the oldest: the server keeps the files, so delete them too
+    const dropped = copilotState.sessions.slice(MAX_SESSIONS);
     copilotState.sessions = copilotState.sessions.slice(0, MAX_SESSIONS);
+    for (const old of dropped) removeSessionRemote(old.id);
     copilotState.urlNotice = "";
-    persist();
+    persistPrefs();
     syncCopilotUrl();
     notify();
 };
@@ -327,7 +466,7 @@ export const selectSession = (id: string) => {
     if (!copilotState.sessions.some((session) => session.id === id)) return;
     copilotState.currentId = id;
     copilotState.urlNotice = "";
-    persist();
+    persistPrefs();
     syncCopilotUrl();
     notify();
 };
@@ -346,7 +485,8 @@ export const deleteSession = (id: string) => {
     if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
     if (copilotState.currentId === id) copilotState.currentId = nextActiveSession();
     copilotState.urlNotice = "";
-    persist();
+    removeSessionRemote(id);
+    persistPrefs();
     syncCopilotUrl();
     notify();
 };
@@ -357,7 +497,7 @@ export const renameSession = (id: string, title: string) => {
     if (!session) return;
     session.title = title.trim().replace(/\s+/g, " ").slice(0, 80);
     session.updatedAt = Date.now();
-    persist();
+    persistSession(session);
     notify();
 };
 
@@ -370,7 +510,7 @@ export const archiveSession = (id: string) => {
         copilotState.currentId = nextActiveSession();
         syncCopilotUrl();
     }
-    persist();
+    persistSession(session);
     notify();
 };
 
@@ -378,7 +518,7 @@ export const unarchiveSession = (id: string) => {
     const session = copilotState.sessions.find((item) => item.id === id);
     if (!session || !session.archived) return;
     session.archived = false;
-    persist();
+    persistSession(session);
     notify();
 };
 
@@ -435,7 +575,7 @@ const doCompact = async (): Promise<boolean> => {
         session.messages = [message, ...keep];
         session.updatedAt = Date.now();
         copilotState.notice = "";
-        persist();
+        persistSession(session);
         return true;
     } catch (error) {
         copilotState.notice = `Context compaction failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -518,7 +658,7 @@ export const sendMessage = (text: string) => {
     if (!session.title) session.title = content.slice(0, 48);
     session.updatedAt = Date.now();
     copilotState.urlNotice = "";
-    persist();
+    persistSession(session);
     notify();
     void runTurn();
 };
@@ -670,6 +810,16 @@ const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
             });
             break;
         }
+        case "memory": {
+            // the agent rewrote the shared memory: the panel shows the new list
+            const points = Array.isArray(event.points) ? event.points : [];
+            copilotState.memory = {
+                ...copilotState.memory,
+                points,
+                text: points.map((point) => `- ${point}`).join("\n"),
+            };
+            break;
+        }
         case "usage": {
             // one completion's numbers: the turn adds the rounds up, the
             // context is the prompt of the newest call. The part always stays
@@ -806,7 +956,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
         session.updatedAt = Date.now();
         copilotState.running = false;
         if (abort === controller) abort = null;
-        persist();
+        persistSession(session);
         notify();
         if (!controller.signal.aborted) {
             maybeCompact(current);

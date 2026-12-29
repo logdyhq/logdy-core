@@ -63,6 +63,7 @@ const (
 	aiEventText     = "text"     // {t, d}                      a text delta
 	aiEventThinking = "thinking" // {t, d}                      a reasoning delta (the model's thinking)
 	aiEventUsage    = "usage"    // {t, input, output, cached, context, window}  one completion's token usage
+	aiEventMemory   = "memory"   // {t, points}                 the shared memory after memory_update
 	aiEventTool     = "tool"     // {t, callId, name, args, status, summary, result, isError}
 	aiEventWidget   = "widget"   // {t, callId, kind, props}    a widget to render (a view of the tool's query)
 	aiEventView     = "view"     // {t, callId, kind, props}    a view change to apply
@@ -135,6 +136,8 @@ type aiEvent struct {
 	Cached  int `json:"cached,omitempty"`
 	Context int `json:"context,omitempty"`
 	Window  int `json:"window,omitempty"`
+	// memory: the shared list after a memory_update call
+	Points []string `json:"points,omitempty"`
 }
 
 // aiWidgetKinds maps the operation whose call renders a widget to the widget
@@ -215,12 +218,15 @@ func newAICopilot(config *Config, clients *ClientsStruct, creds MCPCredentials, 
 		})
 	}
 	c.tools = append(c.tools, aiViewTool, aiPageTool)
+	if config != nil && config.AIMemory {
+		c.tools = append(c.tools, aiMemoryTool)
+	}
 	return c
 }
 
 // aiSystemPrompt is the copilot's instruction: the tool policy, the untrusted
 // data rule and the current view. The transcript is the only memory.
-func aiSystemPrompt(ctx aiUIContext, permission string) string {
+func aiSystemPrompt(ctx aiUIContext, permission string, memory []string, memoryEnabled bool) string {
 	var b strings.Builder
 	b.WriteString("You are Logdy Copilot, the assistant inside the Logdy log viewer.\n")
 	b.WriteString("You read the log buffer through the tools: records, facets, histogram, signatures, meta, status, the sources, the docker containers, the buffer controls and ui_link. ")
@@ -239,6 +245,11 @@ func aiSystemPrompt(ctx aiUIContext, permission string) string {
 	b.WriteString("- Operators: == != > < >= <=, and, or, not / !, starts, ends, includes, match (regular expression), in [...] / not in [...]; functions start with @: @contains(s, x), @startsWith, @endsWith, @lower, @upper, @trim, @length, @isNumber, @isString, @toNumber, @now.\n")
 	b.WriteString("- There is no field:value syntax — origin:trader-out.log does not parse. Write origin.file == \"/root/.pm2/logs/trader-out.log\" or raw includes \"trader-out.log\".\n")
 	b.WriteString("- \"query error: parsing errors\" means the query is malformed: fix it and call the tool again.\n\n")
+
+	if memoryEnabled {
+		b.WriteString(aiMemoryPromptSection(memory))
+		b.WriteString("\n")
+	}
 
 	b.WriteString("Today is " + time.Now().Format("2006-01-02") + ".\n")
 
@@ -285,7 +296,14 @@ func aiFormatMillis(ms int64) string {
 // model/tool loop. Every frame of the answer goes through c.send; the events
 // themselves are the contract with the browser.
 func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
-	msgs := []aiProviderMessage{{Role: "system", Content: aiSystemPrompt(req.Context, c.permission)}}
+	// the shared memory is read once per turn: what the user or another
+	// browser saved before this request is what the model sees
+	var memoryPoints []string
+	memoryEnabled := c.config != nil && c.config.AIMemory
+	if memoryEnabled {
+		memoryPoints = aiStoreFor(c.config).readMemory().Points
+	}
+	msgs := []aiProviderMessage{{Role: "system", Content: aiSystemPrompt(req.Context, c.permission, memoryPoints, memoryEnabled)}}
 
 	for _, msg := range req.Messages {
 		switch msg.Role {
@@ -573,6 +591,10 @@ func (c *aiCopilot) resolveCall(call aiProviderToolCall, approvals map[string]bo
 
 	if name == aiPageToolName {
 		return c.resolvePageCall(call, args, argsJSON, decoded)
+	}
+
+	if name == aiMemoryToolName {
+		return c.resolveMemoryCall(call, args, argsJSON, decoded)
 	}
 
 	tool, known := c.byName[name]

@@ -257,6 +257,9 @@ func parseConfig(cmd *cobra.Command) {
 	config.Reaper = getBoolCfgVal("source-reaper", cmd)
 	config.ReaperIdle = getReaperIdleCfgVal(cmd, prefix+"SOURCE_REAPER_IDLE")
 	config.ContentDir = getStringCfgVal("content-dir", prefix+"CONTENT_DIR", cmd)
+	config.AIDir = getStringCfgVal("ai-dir", prefix+"AI_DIR", cmd)
+	config.AIMemory = getBoolCfgVal("ai-memory", cmd)
+	config.AISessions = getBoolCfgVal("ai-sessions", cmd)
 
 	config.AppendToFileRaw = getBoolCfgVal("append-to-file-raw", cmd)
 	config.AnalyticsDisabled = getBoolCfgVal("no-analytics", cmd)

@@ -121,6 +121,9 @@ func HandleHttp(config *Config, clients *ClientsStruct, serveMux hand) {
 		register(config.HttpPathPrefix+"api/ai/config", corsMiddleware(handleAIConfig(config)))
 		register(config.HttpPathPrefix+"api/ai/chat", corsMiddleware(handleAIChat(config, clients)))
 		register(config.HttpPathPrefix+"api/ai/compact", corsMiddleware(handleAICompact(config)))
+		register(config.HttpPathPrefix+"api/ai/memory", corsMiddleware(handleAIMemory(config)))
+		register(config.HttpPathPrefix+"api/ai/sessions", corsMiddleware(handleAISessions(config)))
+		register(config.HttpPathPrefix+"api/ai/sessions/", corsMiddleware(handleAISessions(config)))
 	}
 
 	v := reflect.ValueOf(serveMux)
@@ -281,6 +284,21 @@ type Config struct {
 	// --ai-instances / LOGDY_AI_INSTANCES. Empty disables the copilot; the
 	// picker only ever sees the names and models, never the keys.
 	AIInstances []AIInstance
+
+	// AIDir is where the copilot keeps its server-side state: the conversations
+	// (sessions/<id>.json) and the shared memory (memory.json). Empty means
+	// ./logdy-ai (--ai-dir / LOGDY_AI_DIR).
+	AIDir string
+
+	// AIMemory enables the shared, agent-managed memory across conversations:
+	// the prompt appendix, the memory_update tool and api/ai/memory
+	// (--ai-memory, on by default; false turns the feature off).
+	AIMemory bool
+
+	// AISessions enables keeping the conversations on the server
+	// (api/ai/sessions, --ai-sessions, on by default; false makes the browser
+	// hold the transcript in memory only).
+	AISessions bool
 
 	LogLevel       utils.LOG_LEVEL
 	LogInterceptor utils.LogInterceptor

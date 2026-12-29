@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onMounted, ref } from "vue";
 import { useMainStore } from "../store";
 import { clockTime } from "./format";
 import CopilotThread from "./CopilotThread.vue";
@@ -7,11 +7,14 @@ import CopilotComposer from "./CopilotComposer.vue";
 import type { CopilotSession } from "./types";
 import {
     archiveSession,
+    clearMemory,
     copilotState,
     deleteSession,
+    loadMemory,
     newSession,
     refreshInstances,
     renameSession,
+    saveMemoryText,
     selectSession,
     setFull,
     setInstance,
@@ -44,6 +47,29 @@ const commitRename = (item: CopilotSession) => {
 const cancelRename = () => {
     editingId.value = "";
 };
+
+// The shared memory panel: the agent's notes, readable and editable by the
+// user (the same list the mode's memory_update tool writes).
+const editingMemory = ref(false);
+const memoryDraft = ref("");
+const memoryError = ref("");
+
+const startMemoryEdit = () => {
+    memoryDraft.value = copilotState.memory.text;
+    memoryError.value = "";
+    editingMemory.value = true;
+};
+const commitMemory = async () => {
+    memoryError.value = await saveMemoryText(memoryDraft.value);
+    if (!memoryError.value) editingMemory.value = false;
+};
+const clearMemoryNow = async () => {
+    memoryError.value = await clearMemory();
+};
+
+onMounted(() => {
+    void loadMemory();
+});
 const modelLabel = computed(() => {
     const instance = copilotState.instances.find((item) => item.name === copilotState.instance);
     return instance ? `${instance.name} · ${instance.model}` : copilotState.instance || "no instance";
@@ -154,7 +180,46 @@ const pick = (name: string) => {
                         <button class="cp-thr-del" title="Delete this session" aria-label="Delete this session" @click.stop="deleteSession(item.id)">×</button>
                     </div>
                 </template>
-                <div class="cp-fs-side-foot">Sessions live in this browser.</div>
+                <div class="cp-memory">
+                    <div class="cp-slabel">
+                        Memory
+                        <span v-if="copilotState.memory.enabled" class="cp-memory-count">
+                            {{ copilotState.memory.points.length }} / {{ copilotState.memory.maxPoints }}
+                        </span>
+                    </div>
+                    <template v-if="copilotState.memory.enabled">
+                        <textarea
+                            v-if="editingMemory"
+                            v-model="memoryDraft"
+                            class="cp-memory-input"
+                            rows="6"
+                            spellcheck="false"
+                            aria-label="Memory notes"
+                        ></textarea>
+                        <p v-else class="cp-memory-text">
+                            {{ copilotState.memory.text || "Nothing saved yet — the assistant keeps durable notes here across conversations." }}
+                        </p>
+                        <div v-if="memoryError" class="cp-memory-error">{{ memoryError }}</div>
+                        <div class="cp-memory-actions">
+                            <template v-if="editingMemory">
+                                <button class="cp-btn cp-btn-sm" @click="commitMemory()">Save</button>
+                                <button class="cp-btn cp-btn-sm" @click="editingMemory = false">Cancel</button>
+                            </template>
+                            <template v-else>
+                                <button class="cp-btn cp-btn-sm" @click="startMemoryEdit()">Edit</button>
+                                <button v-if="copilotState.memory.points.length" class="cp-btn cp-btn-sm" @click="clearMemoryNow()">Clear</button>
+                            </template>
+                        </div>
+                    </template>
+                    <p v-else class="cp-memory-text">Memory is disabled on this server (--ai-memory=false).</p>
+                </div>
+                <div class="cp-fs-side-foot">
+                    {{
+                        copilotState.sessionsEnabled
+                            ? "Conversations are kept on the server."
+                            : "Server storage is off (--ai-sessions=false) — conversations live in this tab only."
+                    }}
+                </div>
             </aside>
             <div class="cp-fs-main">
                 <div class="cp-fs-context">

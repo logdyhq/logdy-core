@@ -1,4 +1,4 @@
-import type { CopilotEvent, CopilotInstance, CopilotWireMessage, CopilotWireRequest } from "./types";
+import type { CopilotEvent, CopilotInstance, CopilotMemory, CopilotSession, CopilotWireMessage, CopilotWireRequest } from "./types";
 
 /** The copilot's endpoints, under the UI's own prefix. */
 
@@ -102,4 +102,55 @@ export const requestCopilotCompaction = async (
         throw new Error("The copilot endpoint answered without a summary");
     }
     return { summary: body.summary, usage: body.usage };
+};
+
+/** The copilot's conversations, kept on the server (api/ai/sessions). */
+export const fetchCopilotSessions = async (
+    password: string,
+    signal?: AbortSignal
+): Promise<{ enabled: boolean; sessions: CopilotSession[] }> => {
+    const res = await fetch(copilotUrl("api/ai/sessions", password), { signal });
+    if (!res.ok) throw new Error(await errorFrom(res));
+    const body = (await res.json()) as { enabled?: boolean; sessions?: CopilotSession[] };
+    return { enabled: Boolean(body.enabled), sessions: Array.isArray(body.sessions) ? body.sessions : [] };
+};
+
+export const saveCopilotSession = async (session: CopilotSession, password: string): Promise<void> => {
+    const res = await fetch(copilotUrl(`api/ai/sessions/${encodeURIComponent(session.id)}`, password), {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(session),
+    });
+    if (!res.ok) throw new Error(await errorFrom(res));
+};
+
+export const deleteCopilotSession = async (id: string, password: string): Promise<void> => {
+    const res = await fetch(copilotUrl(`api/ai/sessions/${encodeURIComponent(id)}`, password), { method: "DELETE" });
+    if (!res.ok) throw new Error(await errorFrom(res));
+};
+
+export const normalizeCopilotMemory = (body: any): CopilotMemory => ({
+    enabled: Boolean(body?.enabled),
+    points: Array.isArray(body?.points) ? body.points.map(String) : [],
+    text: typeof body?.text === "string" ? body.text : "",
+    updatedAt: Number(body?.updatedAt) || 0,
+    maxPoints: Number(body?.maxPoints) || 20,
+    maxBytes: Number(body?.maxBytes) || 16384,
+});
+
+/** The shared memory the agent keeps across conversations (api/ai/memory). */
+export const fetchCopilotMemory = async (password: string, signal?: AbortSignal): Promise<CopilotMemory> => {
+    const res = await fetch(copilotUrl("api/ai/memory", password), { signal });
+    if (!res.ok) throw new Error(await errorFrom(res));
+    return normalizeCopilotMemory(await res.json());
+};
+
+export const saveCopilotMemory = async (mode: "replace" | "append", content: string, password: string): Promise<CopilotMemory> => {
+    const res = await fetch(copilotUrl("api/ai/memory", password), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode, content }),
+    });
+    if (!res.ok) throw new Error(await errorFrom(res));
+    return normalizeCopilotMemory(await res.json());
 };
