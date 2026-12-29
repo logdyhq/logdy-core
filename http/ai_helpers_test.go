@@ -131,7 +131,7 @@ func TestAIChatProviderShapes(t *testing.T) {
 	defer server.Close()
 
 	var streamed []string
-	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, func(delta string) { streamed = append(streamed, delta) })
+	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, func(delta string) { streamed = append(streamed, delta) }, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "wait", result.Text)
 	assert.Equal(t, []string{"wait"}, streamed)
@@ -148,19 +148,19 @@ func TestAIChatProviderErrorShapes(t *testing.T) {
 	}
 
 	server := bad(`{"error":{"message":"quota exceeded"}}`)
-	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "quota exceeded")
 	server.Close()
 
 	server = bad(`{"choices":[]}`)
-	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no choices")
 	server.Close()
 
 	server = bad(`not json`)
-	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not a completion")
 	server.Close()
@@ -170,7 +170,7 @@ func TestAIChatProviderErrorShapes(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"overloaded\"}}\n\n"))
 	}))
-	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: stream.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: stream.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "overloaded")
 	stream.Close()
@@ -180,7 +180,7 @@ func TestAIChatProviderErrorShapes(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = w.Write([]byte("data: {oops\n\n"))
 	}))
-	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: stream.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: stream.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unreadable stream chunk")
 	stream.Close()
@@ -562,14 +562,14 @@ func TestAIChatPageRefusals(t *testing.T) {
 
 func TestAIChatProviderTransportErrors(t *testing.T) {
 	// an endpoint that is not reachable
-	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: "http://127.0.0.1:1", Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: "http://127.0.0.1:1", Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 
 	// a success status whose error body is empty
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err = aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Internal Server Error")
 	server.Close()
@@ -579,7 +579,7 @@ func TestAIChatProviderTransportErrors(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n"))
 	}))
-	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "hi", result.Text)
 	server.Close()
@@ -687,7 +687,7 @@ func TestAIChatRequestErrors(t *testing.T) {
 }
 
 func TestAIChatProviderBadURL(t *testing.T) {
-	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: "http://[::1", Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: "http://[::1", Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 }
 
@@ -940,4 +940,137 @@ func TestAIChatSeesEverySourcesItem(t *testing.T) {
 		}
 	}
 	assert.Contains(t, toolMessage, last, "the model's conversation carries the whole list")
+}
+
+// aiSSEStepThinking renders a step that streams reasoning_content first (in
+// two deltas) and then the text.
+func aiSSEStepThinking(reasoning, text string) string {
+	half := len(reasoning) / 2
+	chunks := []map[string]any{
+		{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": reasoning[:half]}}}},
+		{"choices": []any{map[string]any{"delta": map[string]any{"reasoning_content": reasoning[half:]}}}},
+		{"choices": []any{map[string]any{"delta": map[string]any{"content": text}}}},
+		{"choices": []any{map[string]any{"delta": map[string]any{}, "finish_reason": "stop"}}},
+	}
+	var b strings.Builder
+	for _, chunk := range chunks {
+		raw, _ := json.Marshal(chunk)
+		b.WriteString("data: " + string(raw) + "\n\n")
+	}
+	b.WriteString("data: [DONE]\n\n")
+	return b.String()
+}
+
+func TestAIChatStreamsReasoningAsThinking(t *testing.T) {
+	provider := newFakeAIProvider(t, aiSSEStepThinking("Let me check the buffer first.", "Nothing is failing."))
+	f := newHandlersFixture(t)
+
+	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "anything wrong?"}},
+	})
+	types := aiEventTypes(events)
+	assert.Equal(t, []string{aiEventThinking, aiEventThinking, aiEventText, aiEventDone}, types)
+
+	var thinking, text string
+	for _, ev := range events {
+		switch ev.T {
+		case aiEventThinking:
+			thinking += ev.D
+		case aiEventText:
+			text += ev.D
+		}
+	}
+	assert.Equal(t, "Let me check the buffer first.", thinking)
+	assert.Equal(t, "Nothing is failing.", text)
+
+	// the reasoning is progress for the user, never replayed to the model
+	requests := provider.recorded()
+	require.Len(t, requests, 1)
+	raw, _ := json.Marshal(requests[0].Messages)
+	assert.NotContains(t, string(raw), "reasoning")
+	assert.NotContains(t, string(raw), "Let me check")
+}
+
+func TestAIChatRetriesTransientProviderFailures(t *testing.T) {
+	provider := newFakeAIProvider(t, aiSSEStep("All good."))
+	provider.failFirst = 1
+	f := newHandlersFixture(t)
+
+	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "hi"}},
+	})
+	types := aiEventTypes(events)
+	assert.Equal(t, aiEventDone, types[len(types)-1])
+	assert.NotContains(t, types, aiEventError)
+	assert.Len(t, provider.recorded(), 2, "the 500 was retried once")
+
+	// when every attempt fails the turn reports the last error
+	failing := newFakeAIProvider(t, aiSSEStep("never"))
+	failing.failFirst = aiProviderAttempts
+	events = chatEvents(t, aiChatConfig(failing.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "hi"}},
+	})
+	last := events[len(events)-1]
+	assert.Equal(t, aiEventError, last.T)
+	assert.Contains(t, last.Message, "500")
+	assert.Len(t, failing.recorded(), aiProviderAttempts, "no more than aiProviderAttempts tries")
+}
+
+func TestAIChatCompletionShapesReasoning(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"hi","reasoning_content":"a thought","tool_calls":[]},"finish_reason":"stop"}]}`))
+	}))
+	defer server.Close()
+
+	var thinking []string
+	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, func(delta string) { thinking = append(thinking, delta) })
+	require.NoError(t, err)
+	assert.Equal(t, "hi", result.Text)
+	assert.Equal(t, "a thought", result.Reasoning)
+	assert.Equal(t, []string{"a thought"}, thinking)
+}
+
+func TestAIReasoningVariants(t *testing.T) {
+	// some providers send "reasoning" (a string) instead of reasoning_content
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"reasoning\":\"a thought\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"done\"}}]}\n\ndata: [DONE]\n\n"))
+	}))
+	defer server.Close()
+	var thinking []string
+	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, func(delta string) { thinking = append(thinking, delta) })
+	require.NoError(t, err)
+	assert.Equal(t, "done", result.Text)
+	assert.Equal(t, "a thought", result.Reasoning)
+	assert.Equal(t, []string{"a thought"}, thinking)
+
+	assert.Equal(t, "", aiReasoningText("", json.RawMessage(`{"x":1}`)), "an object in reasoning is ignored")
+	assert.Equal(t, "", aiReasoningText("", nil))
+	assert.Equal(t, "t", aiReasoningText("", json.RawMessage(`"t"`)))
+	assert.Equal(t, "c", aiReasoningText("c", json.RawMessage(`"r"`)), "reasoning_content wins")
+}
+
+func TestAIPageEmptyText(t *testing.T) {
+	content, info, err := aiPageResult("log_download", nil, nil, 1)
+	require.NoError(t, err)
+	assert.Equal(t, 1, info.Pages)
+	assert.Equal(t, 0, info.TotalBytes)
+	assert.Contains(t, content, `"pages":1`)
+	assert.Contains(t, content, `"tool":"log_download"`)
+	_, _, err = aiPageResult("log_download", nil, nil, 2)
+	require.Error(t, err)
+}
+
+func TestAISystemPromptTeachesTheQueryLanguage(t *testing.T) {
+	prompt := aiSystemPrompt(aiUIContext{}, aiPermissionFull)
+	assert.Contains(t, prompt, "Query language (Breser)")
+	assert.Contains(t, prompt, "origin.file")
+	assert.Contains(t, prompt, "origin.service")
+	assert.Contains(t, prompt, "There is no field:value syntax")
+	assert.Contains(t, prompt, "@contains")
+	assert.Contains(t, prompt, "query error: parsing errors")
 }

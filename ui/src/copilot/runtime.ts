@@ -43,6 +43,13 @@ const toThreadMessage = (message: CopilotMessage) => {
             case "text":
                 content.push({ type: "text", text: part.text });
                 break;
+            case "thinking":
+                content.push({
+                    type: "data",
+                    name: "thinking",
+                    data: { text: part.text, done: Boolean(part.done) },
+                });
+                break;
             case "tool":
                 content.push({
                     type: "tool-call",

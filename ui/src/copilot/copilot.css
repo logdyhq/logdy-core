@@ -411,6 +411,49 @@ body.dark .cp-text code {
     color: var(--amber);
 }
 
+/* ---------- reasoning (the model's thinking) ---------- */
+.cp-think {
+    min-width: 0;
+    margin: 0 0 6px;
+    padding: 2px 0 2px 9px;
+    border-left: 2px solid var(--line);
+}
+.cp-think-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+.cp-think-head:hover {
+    color: var(--text-secondary);
+}
+.cp-think-chev {
+    font-size: 9px;
+    transition: transform 0.12s ease;
+}
+.cp-think.open .cp-think-chev {
+    transform: rotate(90deg);
+}
+.cp-think:not(.done) .cp-think-label {
+    color: var(--info-strong);
+}
+.cp-think-body {
+    margin-top: 4px;
+    max-height: 220px;
+    overflow: auto;
+    color: var(--text-muted);
+    font-size: 11px;
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
 /* ---------- widgets (the closed catalog) ---------- */
 .cp-widget {
     border: 1px solid var(--line);

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,14 @@ type fakeAIProvider struct {
 	requests []aiRecordedRequest
 	server   *httptest.Server
 	status   int
+	// failFirst makes the first N requests answer status (a transient
+	// provider outage to retry through).
+	failFirst int
+}
+
+// the tests must not wait out the provider backoff
+func init() {
+	aiProviderRetryDelay = func(int) time.Duration { return 0 }
 }
 
 func newFakeAIProvider(t *testing.T, streams ...string) *fakeAIProvider {
@@ -109,12 +118,16 @@ func newFakeAIProvider(t *testing.T, streams ...string) *fakeAIProvider {
 
 		p.mu.Lock()
 		p.requests = append(p.requests, req)
+		status := p.status
+		if p.failFirst > 0 {
+			p.failFirst--
+			status = http.StatusInternalServerError
+		}
 		next := "data: [DONE]\n\n"
-		if len(p.streams) > 0 {
+		if status == 0 && len(p.streams) > 0 {
 			next = p.streams[0]
 			p.streams = p.streams[1:]
 		}
-		status := p.status
 		p.mu.Unlock()
 
 		if status != 0 {
@@ -198,7 +211,7 @@ func TestAIChatCompletionStreamsText(t *testing.T) {
 		{Role: "user", Content: "hi"},
 	}, []aiProviderTool{{Type: "function", Function: aiProviderToolDef{Name: "records", Parameters: map[string]any{"type": "object"}}}}, func(delta string) {
 		deltas = append(deltas, delta)
-	})
+	}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "Hello from the model", result.Text)
 	assert.Empty(t, result.ToolCalls)
@@ -221,7 +234,7 @@ func TestAIChatCompletionAssemblesToolCallDeltas(t *testing.T) {
 	}))
 	inst := provider.instance("OpenAI")
 
-	result, err := aiChatCompletion(t.Context(), inst, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	result, err := aiChatCompletion(t.Context(), inst, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.NoError(t, err)
 	require.Len(t, result.ToolCalls, 1)
 	assert.Equal(t, "call_1", result.ToolCalls[0].ID)
@@ -234,7 +247,7 @@ func TestAIChatCompletionErrorStatus(t *testing.T) {
 	provider.status = http.StatusUnauthorized
 	inst := provider.instance("OpenAI")
 
-	_, err := aiChatCompletion(t.Context(), inst, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	_, err := aiChatCompletion(t.Context(), inst, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "401")
 	assert.Contains(t, err.Error(), "boom")
@@ -247,7 +260,7 @@ func TestAIChatCompletionAcceptsPlainJSON(t *testing.T) {
 	}))
 	defer server.Close()
 
-	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
+	result, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: server.URL, Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, "whole answer", result.Text)
 }

@@ -64,6 +64,7 @@ const chooseAccess = (permission: "full" | "read") => {
                 </AuiIf>
             </div>
         </div>
+        <div v-if="copilotState.urlNotice" class="cp-notice">{{ copilotState.urlNotice }}</div>
         <div v-if="copilotState.running && copilotState.progress" class="cp-notice cp-progress">{{ copilotState.progress }}</div>
         <div v-if="copilotState.notice" class="cp-notice">{{ copilotState.notice }}</div>
     </div>

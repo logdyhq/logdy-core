@@ -9,6 +9,9 @@ import {
     RAIL_WIDTH_MIN,
     clampCopilotRailWidth,
     copilotState,
+    newSession,
+    setFull,
+    setOpen,
     currentSession,
     initCopilot,
     refreshInstances,
@@ -69,7 +72,10 @@ const freshState = () => {
     copilotState.running = false;
     copilotState.notice = "";
     copilotState.configError = "";
+    copilotState.urlNotice = "";
     localStorage.clear();
+    // the address bar is part of the browser state the tests reset
+    window.history.replaceState(null, "", "/");
 };
 
 describe("copilot transcript helpers", () => {
@@ -295,6 +301,50 @@ describe("copilot state", () => {
         expect(copilotState.progress).toBe("");
     });
 
+    it("streams the model's reasoning as a thinking part the transcript never replays", async () => {
+        stubFetch([
+            [
+                { t: "thinking", d: "Let me " },
+                { t: "thinking", d: "look at the buffer. " },
+                { t: "text", d: "All good." },
+                { t: "done" },
+            ],
+        ]);
+
+        sendMessage("anything wrong?");
+        await waitFor(() => !copilotState.running);
+        const parts = currentSession().messages[1].parts;
+        expect(parts.filter((p) => p.t === "thinking")).toEqual([
+            { t: "thinking", text: "Let me look at the buffer. ", done: true },
+        ]);
+        // the wire transcript carries the answer only — the reasoning is progress
+        expect(toWireMessages(currentSession().messages)).toEqual([
+            { role: "user", text: "anything wrong?" },
+            { role: "assistant", text: "All good." },
+        ]);
+    });
+
+    it("keeps separate thinking blocks for separate rounds", async () => {
+        stubFetch([
+            [
+                { t: "thinking", d: "First thought." },
+                { t: "tool", callId: "c1", name: "meta", args: {}, status: "running" },
+                { t: "tool", callId: "c1", status: "ok", summary: "0 records", result: "{}" },
+                { t: "thinking", d: "Second thought." },
+                { t: "text", d: "Done." },
+                { t: "done" },
+            ],
+        ]);
+
+        sendMessage("how many?");
+        await waitFor(() => !copilotState.running);
+        const thinking = currentSession().messages[1].parts.filter((p) => p.t === "thinking");
+        expect(thinking).toEqual([
+            { t: "thinking", text: "First thought.", done: true },
+            { t: "thinking", text: "Second thought.", done: true },
+        ]);
+    });
+
     it("undo reverts the view and marks the chip", async () => {
         const store = useMainStore();
         store.searchbar = "original";
@@ -382,5 +432,66 @@ describe("copilot rail width", () => {
         (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
         initCopilot();
         expect(copilotState.railWidth).toBe(RAIL_WIDTH_DEFAULT);
+    });
+});
+
+describe("copilot URL", () => {
+    const params = () => new URLSearchParams(window.location.search);
+
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        freshState();
+    });
+
+    it("puts the open conversation in the address bar", () => {
+        copilotState.currentId = "s-test";
+        setOpen(true);
+        expect(params().get("copilot")).toBe(copilotState.currentId);
+        expect(params().get("copilot_full")).toBeNull();
+
+        setFull(true);
+        expect(params().get("copilot_full")).toBe("1");
+
+        setFull(false);
+        expect(params().get("copilot_full")).toBeNull();
+
+        newSession();
+        expect(params().get("copilot")).toBe(copilotState.currentId);
+
+        setOpen(false);
+        expect(params().get("copilot")).toBeNull();
+        expect(params().get("copilot_full")).toBeNull();
+    });
+
+    it("opens the conversation a ?copilot=<id> link names", () => {
+        localStorage.setItem(
+            "logdy.copilot.sessions",
+            JSON.stringify([{ id: "s-known", title: "saved chat", messages: [], createdAt: 1, updatedAt: 1 }])
+        );
+        window.history.replaceState(null, "", "/?copilot=s-known&copilot_full=1");
+        copilotState.loaded = false;
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
+        initCopilot();
+
+        expect(copilotState.currentId).toBe("s-known");
+        expect(copilotState.open).toBe(true);
+        expect(copilotState.full).toBe(true);
+        expect(copilotState.sessions[0].title).toBe("saved chat");
+        expect(copilotState.urlNotice).toBe("");
+    });
+
+    it("starts an empty conversation, and says why, for a session this browser does not have", () => {
+        window.history.replaceState(null, "", "/?copilot=s-elsewhere");
+        copilotState.loaded = false;
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ instances: [] }) }));
+        initCopilot();
+
+        expect(copilotState.currentId).toBe("s-elsewhere");
+        expect(copilotState.open).toBe(true);
+        expect(copilotState.full).toBe(false);
+        expect(copilotState.sessions[0].id).toBe("s-elsewhere");
+        expect(copilotState.sessions[0].messages).toEqual([]);
+        expect(copilotState.urlNotice).toContain("not in this browser");
+        expect(params().get("copilot")).toBe("s-elsewhere");
     });
 });

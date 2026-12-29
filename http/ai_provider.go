@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -53,6 +54,7 @@ type aiProviderToolDef struct {
 // aiStreamResult is what one completion call produced.
 type aiStreamResult struct {
 	Text         string
+	Reasoning    string
 	ToolCalls    []aiProviderToolCall
 	FinishReason string
 }
@@ -69,10 +71,29 @@ var aiProviderClient = &http.Client{
 
 const aiMaxProviderErrorBytes = 4 << 10
 
+// How many times one completion is tried. A provider does fail transiently — a
+// 429, a 5xx, a connection dropped before the first token — and a retry is
+// invisible to the user; once text or reasoning has reached the browser a
+// retry would repeat it, so that attempt is final.
+const aiProviderAttempts = 3
+
+// aiProviderRetryDelay is the wait before the next attempt (a variable so the
+// tests do not wait it out).
+var aiProviderRetryDelay = func(attempt int) time.Duration {
+	return time.Duration(attempt) * 300 * time.Millisecond
+}
+
+// aiRetryable marks a provider failure worth another attempt.
+type aiRetryable struct{ err error }
+
+func (e aiRetryable) Error() string { return e.err.Error() }
+func (e aiRetryable) Unwrap() error { return e.err }
+
 // aiChatCompletion runs one streamed chat-completions call. Text deltas go to
-// onText as they arrive; the complete text, the assembled tool calls and the
-// finish reason are returned when the stream ends.
-func aiChatCompletion(ctx context.Context, inst AIInstance, messages []aiProviderMessage, tools []aiProviderTool, onText func(string)) (aiStreamResult, error) {
+// onText and the model's reasoning (when it streams reasoning_content) to
+// onThinking as they arrive; the complete text, the reasoning, the assembled
+// tool calls and the finish reason are returned when the stream ends.
+func aiChatCompletion(ctx context.Context, inst AIInstance, messages []aiProviderMessage, tools []aiProviderTool, onText func(string), onThinking func(string)) (aiStreamResult, error) {
 	payload, err := json.Marshal(struct {
 		Model    string              `json:"model"`
 		Messages []aiProviderMessage `json:"messages"`
@@ -83,9 +104,46 @@ func aiChatCompletion(ctx context.Context, inst AIInstance, messages []aiProvide
 		return aiStreamResult{}, err
 	}
 
+	for attempt := 1; attempt <= aiProviderAttempts; attempt++ {
+		result, emitted, err := aiChatAttempt(ctx, inst, payload, onText, onThinking)
+		if err == nil {
+			return result, nil
+		}
+		var retryable aiRetryable
+		if emitted || !errors.As(err, &retryable) || ctx.Err() != nil || attempt == aiProviderAttempts {
+			return aiStreamResult{}, err
+		}
+		if delay := aiProviderRetryDelay(attempt); delay > 0 {
+			select {
+			case <-ctx.Done():
+				return aiStreamResult{}, ctx.Err()
+			case <-time.After(delay):
+			}
+		}
+	}
+	return aiStreamResult{}, errors.New("the model endpoint failed")
+}
+
+// aiChatAttempt is one HTTP attempt. emitted reports whether any text or
+// reasoning reached the caller (a retry would show it twice).
+func aiChatAttempt(ctx context.Context, inst AIInstance, payload []byte, onText, onThinking func(string)) (aiStreamResult, bool, error) {
+	emitted := false
+	text := func(delta string) {
+		emitted = true
+		if onText != nil {
+			onText(delta)
+		}
+	}
+	thinking := func(delta string) {
+		emitted = true
+		if onThinking != nil {
+			onThinking(delta)
+		}
+	}
+
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, inst.BaseURL+"/chat/completions", bytes.NewReader(payload))
 	if err != nil {
-		return aiStreamResult{}, err
+		return aiStreamResult{}, false, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -95,7 +153,10 @@ func aiChatCompletion(ctx context.Context, inst AIInstance, messages []aiProvide
 
 	res, err := aiProviderClient.Do(req)
 	if err != nil {
-		return aiStreamResult{}, err
+		if ctx.Err() != nil {
+			return aiStreamResult{}, false, err
+		}
+		return aiStreamResult{}, false, aiRetryable{err}
 	}
 	defer res.Body.Close()
 
@@ -105,27 +166,46 @@ func aiChatCompletion(ctx context.Context, inst AIInstance, messages []aiProvide
 		if msg == "" {
 			msg = http.StatusText(res.StatusCode)
 		}
-		return aiStreamResult{}, fmt.Errorf("the model endpoint answered %s: %s", res.Status, msg)
+		perr := fmt.Errorf("the model endpoint answered %s: %s", res.Status, msg)
+		if res.StatusCode == http.StatusTooManyRequests || res.StatusCode >= 500 {
+			return aiStreamResult{}, false, aiRetryable{perr}
+		}
+		return aiStreamResult{}, false, perr
+	}
+
+	readStream := func(r io.Reader) (aiStreamResult, bool, error) {
+		result, err := aiReadStream(r, text, thinking)
+		if err != nil && !emitted && ctx.Err() == nil {
+			return result, emitted, aiRetryable{err}
+		}
+		return result, emitted, err
 	}
 
 	if strings.Contains(strings.ToLower(res.Header.Get("Content-Type")), "event-stream") {
-		return aiReadStream(res.Body, onText)
+		return readStream(res.Body)
 	}
 
 	// Some servers (and proxies in between) answer a stream request with one
 	// JSON document. Read it whole and handle both shapes.
 	raw, err := io.ReadAll(res.Body)
 	if err != nil {
-		return aiStreamResult{}, err
+		if !emitted && ctx.Err() == nil {
+			return aiStreamResult{}, false, aiRetryable{err}
+		}
+		return aiStreamResult{}, emitted, err
 	}
 	if bytes.Contains(raw, []byte("data:")) {
-		return aiReadStream(bytes.NewReader(raw), onText)
+		return readStream(bytes.NewReader(raw))
 	}
-	return aiReadWhole(raw, onText)
+	result, err := aiReadWhole(raw, text, thinking)
+	if err != nil && ctx.Err() == nil {
+		return result, emitted, aiRetryable{err}
+	}
+	return result, emitted, err
 }
 
 // aiReadStream parses the server-sent-events stream of one completion.
-func aiReadStream(r io.Reader, onText func(string)) (aiStreamResult, error) {
+func aiReadStream(r io.Reader, onText, onThinking func(string)) (aiStreamResult, error) {
 	var acc aiChatAccumulator
 	acc.byIndex = map[int]int{}
 
@@ -139,7 +219,7 @@ func aiReadStream(r io.Reader, onText func(string)) (aiStreamResult, error) {
 				break
 			}
 			if data != "" {
-				if perr := acc.consumeChunk(data, onText); perr != nil {
+				if perr := acc.consumeChunk(data, onText, onThinking); perr != nil {
 					return acc.result(), perr
 				}
 			}
@@ -156,12 +236,14 @@ func aiReadStream(r io.Reader, onText func(string)) (aiStreamResult, error) {
 }
 
 // aiReadWhole handles a plain JSON completion (no streaming).
-func aiReadWhole(raw []byte, onText func(string)) (aiStreamResult, error) {
+func aiReadWhole(raw []byte, onText, onThinking func(string)) (aiStreamResult, error) {
 	var resp struct {
 		Choices []struct {
 			Message struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
+				Content          string          `json:"content"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				ToolCalls        []struct {
 					ID       string `json:"id"`
 					Type     string `json:"type"`
 					Function struct {
@@ -187,6 +269,10 @@ func aiReadWhole(raw []byte, onText func(string)) (aiStreamResult, error) {
 	}
 
 	out := aiStreamResult{FinishReason: resp.Choices[0].FinishReason}
+	out.Reasoning = aiReasoningText(resp.Choices[0].Message.ReasoningContent, resp.Choices[0].Message.Reasoning)
+	if out.Reasoning != "" && onThinking != nil {
+		onThinking(out.Reasoning)
+	}
 	out.Text = resp.Choices[0].Message.Content
 	if out.Text != "" && onText != nil {
 		onText(out.Text)
@@ -204,10 +290,27 @@ func aiReadWhole(raw []byte, onText func(string)) (aiStreamResult, error) {
 	return out, nil
 }
 
+// aiReasoningText reads a reasoning delta from either field the providers use:
+// DeepSeek's reasoning_content, or reasoning (which some gateways send as a
+// string; anything else there is ignored).
+func aiReasoningText(reasoningContent string, reasoning json.RawMessage) string {
+	if reasoningContent != "" {
+		return reasoningContent
+	}
+	if len(reasoning) > 0 {
+		var text string
+		if json.Unmarshal(reasoning, &text) == nil {
+			return text
+		}
+	}
+	return ""
+}
+
 // aiChatAccumulator folds the streamed deltas into the complete response: the
-// text and the tool calls, whose arguments arrive in fragments.
+// text, the reasoning and the tool calls, whose arguments arrive in fragments.
 type aiChatAccumulator struct {
 	text         strings.Builder
+	reasoning    strings.Builder
 	calls        []aiProviderToolCall
 	byIndex      map[int]int
 	finishReason string
@@ -215,12 +318,14 @@ type aiChatAccumulator struct {
 	selfIndex    int
 }
 
-func (a *aiChatAccumulator) consumeChunk(data string, onText func(string)) error {
+func (a *aiChatAccumulator) consumeChunk(data string, onText, onThinking func(string)) error {
 	var chunk struct {
 		Choices []struct {
 			Delta struct {
-				Content   string `json:"content"`
-				ToolCalls []struct {
+				Content          string          `json:"content"`
+				ReasoningContent string          `json:"reasoning_content"`
+				Reasoning        json.RawMessage `json:"reasoning"`
+				ToolCalls        []struct {
 					Index    int    `json:"index"`
 					ID       string `json:"id"`
 					Function struct {
@@ -242,6 +347,12 @@ func (a *aiChatAccumulator) consumeChunk(data string, onText func(string)) error
 		return fmt.Errorf("the model endpoint reported an error: %s", chunk.Error.Message)
 	}
 	for _, choice := range chunk.Choices {
+		if reasoning := aiReasoningText(choice.Delta.ReasoningContent, choice.Delta.Reasoning); reasoning != "" {
+			a.reasoning.WriteString(reasoning)
+			if onThinking != nil {
+				onThinking(reasoning)
+			}
+		}
 		if choice.Delta.Content != "" {
 			a.text.WriteString(choice.Delta.Content)
 			if onText != nil {
@@ -278,7 +389,7 @@ func (a *aiChatAccumulator) addToolDelta(index int, id, name, args string) {
 }
 
 func (a *aiChatAccumulator) result() aiStreamResult {
-	out := aiStreamResult{Text: a.text.String(), ToolCalls: a.calls}
+	out := aiStreamResult{Text: a.text.String(), Reasoning: a.reasoning.String(), ToolCalls: a.calls}
 	if a.hasFinish {
 		out.FinishReason = a.finishReason
 	}

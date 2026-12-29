@@ -62,6 +62,8 @@ export const copilotState = reactive({
     notice: "",
     /** a request was refused because the server has no instance configured */
     configError: "",
+    /** the URL named a conversation this browser does not have (sessions are local) */
+    urlNotice: "",
     /** what a long turn is doing between segments: "continuing — N tool calls so far" */
     progress: "",
     /** the view an undo snapshot belongs to, by callId */
@@ -156,6 +158,48 @@ const persist = () => {
 const looksLikeSession = (value: any): value is CopilotSession =>
     value && typeof value === "object" && typeof value.id === "string" && Array.isArray(value.messages);
 
+/* --- the address bar ------------------------------------------------------- */
+
+/**
+ * The open conversation is addressable: ?copilot=<session id> (plus
+ * copilot_full=1 in full screen). Sessions live in this browser's storage, so
+ * the URL opens the conversation where it was written — a link to a session
+ * another browser does not have starts an empty one and says so.
+ */
+const syncCopilotUrl = () => {
+    if (typeof window === "undefined" || typeof window.history?.replaceState !== "function") return;
+    const url = new URL(window.location.href);
+    if (copilotState.open && copilotState.currentId) {
+        url.searchParams.set("copilot", copilotState.currentId);
+        if (copilotState.full) url.searchParams.set("copilot_full", "1");
+        else url.searchParams.delete("copilot_full");
+    } else {
+        url.searchParams.delete("copilot");
+        url.searchParams.delete("copilot_full");
+    }
+    if (url.href !== window.location.href) {
+        window.history.replaceState(window.history.state, "", url.href);
+    }
+};
+
+/** Reads ?copilot=<id> (and copilot_full) from the page URL at startup. */
+const applyCopilotUrl = () => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const id = params.get("copilot");
+    if (!id) return;
+    let session = copilotState.sessions.find((item) => item.id === id);
+    if (!session) {
+        session = { ...createSession(), id };
+        copilotState.sessions.unshift(session);
+        copilotState.urlNotice =
+            "This conversation is not in this browser — the transcript lives in the browser that wrote it, so this one starts empty.";
+    }
+    copilotState.currentId = id;
+    copilotState.open = true;
+    copilotState.full = params.get("copilot_full") === "1";
+};
+
 /** Reads the persisted sessions and preferences; then asks the server for its instances. */
 export const initCopilot = () => {
     if (copilotState.loaded) return;
@@ -184,9 +228,11 @@ export const initCopilot = () => {
     }
 
     if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
+    applyCopilotUrl();
     if (!copilotState.sessions.some((session) => session.id === copilotState.currentId)) {
         copilotState.currentId = copilotState.sessions[0].id;
     }
+    syncCopilotUrl();
     notify();
     void refreshInstances();
 };
@@ -229,6 +275,7 @@ export const setOpen = (open: boolean) => {
     copilotState.open = open;
     if (!open) copilotState.full = false;
     persist();
+    syncCopilotUrl();
     notify();
 };
 
@@ -236,6 +283,7 @@ export const setFull = (full: boolean) => {
     copilotState.full = full;
     if (full) copilotState.open = true;
     persist();
+    syncCopilotUrl();
     notify();
 };
 
@@ -262,14 +310,18 @@ export const newSession = () => {
     copilotState.sessions.unshift(session);
     copilotState.currentId = session.id;
     copilotState.sessions = copilotState.sessions.slice(0, MAX_SESSIONS);
+    copilotState.urlNotice = "";
     persist();
+    syncCopilotUrl();
     notify();
 };
 
 export const selectSession = (id: string) => {
     if (!copilotState.sessions.some((session) => session.id === id)) return;
     copilotState.currentId = id;
+    copilotState.urlNotice = "";
     persist();
+    syncCopilotUrl();
     notify();
 };
 
@@ -277,7 +329,9 @@ export const deleteSession = (id: string) => {
     copilotState.sessions = copilotState.sessions.filter((session) => session.id !== id);
     if (copilotState.sessions.length === 0) copilotState.sessions.push(createSession());
     if (copilotState.currentId === id) copilotState.currentId = copilotState.sessions[0].id;
+    copilotState.urlNotice = "";
     persist();
+    syncCopilotUrl();
     notify();
 };
 
@@ -297,6 +351,7 @@ export const sendMessage = (text: string) => {
     });
     if (!session.title) session.title = content.slice(0, 48);
     session.updatedAt = Date.now();
+    copilotState.urlNotice = "";
     persist();
     notify();
     void runTurn();
@@ -358,10 +413,29 @@ const findToolPart = (callId: string): { message: CopilotMessage; part: CopilotT
     return null;
 };
 
+/** A thinking block ends as soon as anything else arrives. */
+const markThinkingDone = (assistant: CopilotMessage) => {
+    const last = assistant.parts[assistant.parts.length - 1];
+    if (last && last.t === "thinking") last.done = true;
+};
+
 const handleEvent = (assistant: CopilotMessage, event: CopilotEvent) => {
     const main = useMainStore();
 
+    if (event.t !== "thinking") {
+        markThinkingDone(assistant);
+    }
+
     switch (event.t) {
+        case "thinking": {
+            const last = assistant.parts[assistant.parts.length - 1];
+            if (last && last.t === "thinking" && !last.done) {
+                last.text += event.d ?? "";
+            } else {
+                assistant.parts.push({ t: "thinking", text: event.d ?? "" });
+            }
+            break;
+        }
         case "text": {
             const last = assistant.parts[assistant.parts.length - 1];
             if (last && last.t === "text") {
@@ -507,6 +581,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
                 (event) => {
                     if (event.t === "continue") {
                         carried = true;
+                        markThinkingDone(current);
                         copilotState.progress = `continuing — ${event.calls ?? 0} tool calls so far`;
                         notify();
                         return;

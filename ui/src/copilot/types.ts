@@ -30,6 +30,9 @@ export type CopilotToolStatus = "running" | "ok" | "error" | "denied" | "blocked
 
 export type CopilotPart =
     | { t: "text"; text: string }
+    /// The model's reasoning (reasoning_content), streamed before the answer.
+    /// Progress for the user: never part of the transcript the model sees.
+    | { t: "thinking"; text: string; done?: boolean }
     | {
           t: "tool";
           callId: string;
@@ -74,6 +77,7 @@ export type CopilotInstance = { name: string; model: string };
 /** One frame of the chat stream (POST api/ai/chat). */
 export type CopilotEvent =
     | { t: "text"; d?: string }
+    | { t: "thinking"; d?: string }
     | {
           t: "tool";
           callId: string;

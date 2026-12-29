@@ -211,6 +211,8 @@ func aiPageText(tool string, args map[string]any, body []byte, page int) (string
 	}
 	pages := len(starts) - 1
 	if pages == 0 {
+		// an empty answer is one empty page
+		starts = append(starts, 0)
 		pages = 1
 	}
 	if page > pages {

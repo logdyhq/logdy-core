@@ -61,6 +61,7 @@ const (
 // The event types of the SSE stream (each frame is `data: <json>\n\n`).
 const (
 	aiEventText     = "text"     // {t, d}                      a text delta
+	aiEventThinking = "thinking" // {t, d}                      a reasoning delta (the model's thinking)
 	aiEventTool     = "tool"     // {t, callId, name, args, status, summary, result, isError}
 	aiEventWidget   = "widget"   // {t, callId, kind, props}    a widget to render (a view of the tool's query)
 	aiEventView     = "view"     // {t, callId, kind, props}    a view change to apply
@@ -224,6 +225,13 @@ func aiSystemPrompt(ctx aiUIContext, permission string) string {
 	b.WriteString("- A tool result over 16 KiB is paginated: it carries a \"$page\" block (page, pages, next_page, the tool and its args). Fetch the next page with " + aiPageToolName + " instead of repeating the call or inventing what is missing; read as many pages as the question needs. For a records query the API's own cursor (next_after_seq, limit) narrows the same data.\n")
 	b.WriteString("- Destructive actions pause for the user's confirmation: never claim one happened until its result says so.\n")
 	b.WriteString("- Answer in the user's language.\n\n")
+
+	b.WriteString("Query language (Breser) for the q argument:\n")
+	b.WriteString("- Fields: the JSON line's fields sit at the top level and under data (level == \"error\" is data.level == \"error\"); raw is the line's text; ts is unix milliseconds. origin is the envelope: origin.file, origin.source, origin.service, origin.unit, origin.container, origin.container_id, origin.port, origin.api_source, origin.level.\n")
+	b.WriteString("- Operators: == != > < >= <=, and, or, not / !, starts, ends, includes, match (regular expression), in [...] / not in [...]; functions start with @: @contains(s, x), @startsWith, @endsWith, @lower, @upper, @trim, @length, @isNumber, @isString, @toNumber, @now.\n")
+	b.WriteString("- There is no field:value syntax — origin:trader-out.log does not parse. Write origin.file == \"/root/.pm2/logs/trader-out.log\" or raw includes \"trader-out.log\".\n")
+	b.WriteString("- \"query error: parsing errors\" means the query is malformed: fix it and call the tool again.\n\n")
+
 	b.WriteString("Today is " + time.Now().Format("2006-01-02") + ".\n")
 
 	b.WriteString("\nThe user's current view:\n")
@@ -332,6 +340,10 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 		aiTrimToolResults(msgs)
 		result, err := aiChatCompletion(ctx, c.inst, msgs, c.tools, func(delta string) {
 			c.send(aiEvent{T: aiEventText, D: delta})
+		}, func(delta string) {
+			// the model's reasoning is progress for the user, not part of the
+			// answer or the transcript the next turn replays
+			c.send(aiEvent{T: aiEventThinking, D: delta})
 		})
 		if err != nil {
 			if ctx.Err() != nil {
