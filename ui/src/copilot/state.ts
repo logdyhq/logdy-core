@@ -66,6 +66,8 @@ export const copilotState = reactive({
     urlNotice: "",
     /** what a long turn is doing between segments: "continuing — N tool calls so far" */
     progress: "",
+    /** the turn is running and no event has arrived for a moment: waiting for the model */
+    waiting: false,
     /** the view an undo snapshot belongs to, by callId */
     undoCallId: "",
 });
@@ -339,6 +341,42 @@ export const deleteSession = (id: string) => {
 
 let abort: AbortController | null = null;
 
+// Waiting for the model: a running turn that has not seen an event for a
+// moment (the provider is thinking, the next round has not streamed yet) shows
+// the indicator in the chat. Every event is activity; the check runs while a
+// turn is live and stops with it.
+const WAITING_AFTER_MS = 450;
+const WAITING_TICK_MS = 150;
+let lastActivityAt = 0;
+let waitingWatch: ReturnType<typeof setInterval> | undefined;
+
+const touchActivity = () => {
+    lastActivityAt = Date.now();
+    if (copilotState.waiting) {
+        copilotState.waiting = false;
+        notify();
+    }
+};
+
+const watchWaiting = () => {
+    if (waitingWatch !== undefined) return;
+    waitingWatch = setInterval(() => {
+        const waiting = copilotState.running && Date.now() - lastActivityAt >= WAITING_AFTER_MS;
+        if (waiting !== copilotState.waiting) {
+            copilotState.waiting = waiting;
+            notify();
+        }
+    }, WAITING_TICK_MS);
+};
+
+const stopWaitingWatch = () => {
+    if (waitingWatch !== undefined) {
+        clearInterval(waitingWatch);
+        waitingWatch = undefined;
+    }
+    copilotState.waiting = false;
+};
+
 export const sendMessage = (text: string) => {
     const content = text.trim();
     if (!content || copilotState.running) return;
@@ -549,6 +587,8 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
     }
     copilotState.running = true;
     copilotState.notice = "";
+    lastActivityAt = Date.now();
+    watchWaiting();
     notify();
 
     const controller = new AbortController();
@@ -566,6 +606,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
         let carried = true;
         while (carried && !controller.signal.aborted) {
             carried = false;
+            touchActivity();
             const body: CopilotWireRequest = {
                 instance: copilotState.instance,
                 permission: copilotState.permission,
@@ -579,6 +620,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
                 body,
                 main.getPassword(),
                 (event) => {
+                    touchActivity();
                     if (event.t === "continue") {
                         carried = true;
                         markThinkingDone(current);
@@ -601,6 +643,7 @@ const runTurn = async (approvals?: Record<string, boolean>) => {
             current.parts.push({ t: "error", message: error instanceof Error ? error.message : String(error) });
         }
     } finally {
+        stopWaitingWatch();
         copilotState.progress = "";
         if (current.parts.length === 0) {
             session.messages = session.messages.filter((message) => message !== current);

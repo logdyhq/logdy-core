@@ -19,6 +19,17 @@ const suggestions = [
             <ThreadPrimitiveMessages>
                 <CopilotMessage />
             </ThreadPrimitiveMessages>
+            <div
+                v-if="copilotState.running && copilotState.waiting"
+                class="cp-msg cp-msg-assistant cp-wait"
+                role="status"
+                aria-label="Waiting for the model"
+            >
+                <span class="cp-avatar" aria-hidden="true">✦</span>
+                <div class="cp-msg-body">
+                    <span class="cp-dots"><i></i><i></i><i></i></span>
+                </div>
+            </div>
         </div>
         <div v-else class="cp-empty">
             <div class="cp-empty-icon">✦</div>

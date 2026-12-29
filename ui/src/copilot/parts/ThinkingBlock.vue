@@ -1,19 +1,11 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { ref } from "vue";
 
 // The model's reasoning (reasoning_content), streamed before the answer. It is
-// open while it streams and folds away when the answer starts; the user can
-// open it again.
-const props = defineProps<{ text: string; done: boolean }>();
-const open = ref(!props.done);
-watch(
-    () => props.done,
-    (done) => {
-        // open while it streams; fold it away when the answer (or the next tool
-        // call) starts — the user can open it again
-        open.value = !done;
-    }
-);
+// collapsed by default — the header ("Thinking…" while it streams, "Thought"
+// after) is the cue; click to read it.
+defineProps<{ text: string; done: boolean }>();
+const open = ref(false);
 </script>
 
 <template>

@@ -288,6 +288,48 @@
     font-size: 12.5px;
     color: var(--font);
 }
+/* the turn is waiting for the model: three soft dots under the last message */
+.cp-wait .cp-msg-body {
+    display: flex;
+    align-items: center;
+    min-height: 20px;
+}
+.cp-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.cp-dots i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--text-muted);
+    animation: cp-dot 1.1s ease-in-out infinite;
+}
+.cp-dots i:nth-child(2) {
+    animation-delay: 0.15s;
+}
+.cp-dots i:nth-child(3) {
+    animation-delay: 0.3s;
+}
+@keyframes cp-dot {
+    0%,
+    80%,
+    100% {
+        opacity: 0.25;
+        transform: scale(0.85);
+    }
+    40% {
+        opacity: 1;
+        transform: scale(1);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .cp-dots i {
+        animation: none;
+        opacity: 0.6;
+    }
+}
 .cp-avatar {
     flex: 0 0 20px;
     width: 20px;

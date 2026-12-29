@@ -73,6 +73,7 @@ const freshState = () => {
     copilotState.notice = "";
     copilotState.configError = "";
     copilotState.urlNotice = "";
+    copilotState.waiting = false;
     localStorage.clear();
     // the address bar is part of the browser state the tests reset
     window.history.replaceState(null, "", "/");
@@ -343,6 +344,37 @@ describe("copilot state", () => {
             { t: "thinking", text: "First thought.", done: true },
             { t: "thinking", text: "Second thought.", done: true },
         ]);
+    });
+
+    it("marks a quiet turn as waiting for the model", async () => {
+        let push: (frame: any) => void = () => {};
+        let closeStream: () => void = () => {};
+        const stream = new ReadableStream<Uint8Array>({
+            start(controller) {
+                const enc = new TextEncoder();
+                push = (frame) => controller.enqueue(enc.encode("data: " + JSON.stringify(frame) + "\n\n"));
+                closeStream = () => controller.close();
+            },
+        });
+        (globalThis as any).fetch = vi.fn(async () => ({ ok: true, status: 200, body: stream }));
+
+        sendMessage("slow?");
+        expect(copilotState.running).toBe(true);
+        expect(copilotState.waiting).toBe(false);
+
+        // no event for a moment: the model is being asked
+        await new Promise((resolve) => setTimeout(resolve, 800));
+        expect(copilotState.waiting).toBe(true);
+
+        // a delta arrives: no longer waiting
+        push({ t: "text", d: "Here." });
+        await waitFor(() => !copilotState.waiting);
+        expect(copilotState.waiting).toBe(false);
+
+        push({ t: "done" });
+        closeStream();
+        await waitFor(() => !copilotState.running);
+        expect(copilotState.waiting).toBe(false);
     });
 
     it("undo reverts the view and marks the chip", async () => {

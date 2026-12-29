@@ -223,10 +223,16 @@ told to be fixed and retried rather than repeated.
 
 The copilot's SSE stream carries the model's reasoning as `thinking` frames,
 between the tool events and the answer. The chat renders each round's reasoning
-as its own block: open with "Thinking…" while it streams, folded to "Thought"
-once the answer starts (click to read it again). The reasoning is a UI-only
-part of the transcript — it is kept in the browser's session like the rest of
-the chat, and the wire transcript the server receives never includes it.
+as its own block, **collapsed by default**: the header reads "Thinking…" while
+it streams and "Thought" when the round is done; click it to read the
+reasoning. The reasoning is a UI-only part of the transcript — it is kept in
+the browser's session like the rest of the chat, and the wire transcript the
+server receives never includes it.
+
+While a turn runs and no event has arrived for a moment (the provider is being
+asked, the next round has not streamed its first delta yet), the chat shows a
+small three-dot indicator under the last message; it goes away as soon as the
+next text, reasoning or tool event arrives and when the turn ends.
 
 ### The conversation's URL
 
