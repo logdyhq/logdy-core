@@ -32,8 +32,8 @@ applies there too.
 WebSocket accept only the UI password. A non-loopback UI needs `--ui-pass`: the
 browser cannot send the API key.
 
-Requests whose `Host` is neither `localhost` nor an IP literal are refused
-(anti-DNS-rebinding), and `q` is capped at 4 KiB.
+Requests whose `Host` is neither `localhost`, an IP literal nor the host of a
+`--cors-origin` origin are refused (anti-DNS-rebinding), and `q` is capped at 4 KiB.
 
 ## `GET /api/v1/meta`
 

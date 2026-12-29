@@ -81,7 +81,8 @@ progress. `/api/v1/scan-status` reports the heavy-scan progress.
   renders in the UI's origin.
 - The read API's auth rules and the WebSocket's are in [read-api](read-api.md)
   and [websocket](websocket.md). The Host allow-list refuses a DNS-rebinding
-  `Host`; a reverse proxy must listen on localhost or forward an IP Host.
+  `Host`; a reverse proxy must listen on localhost, forward an IP Host or have
+  its name in `--cors-origin`.
 - `--api-key` protects the read API; it does not protect the WebSocket or
   `/api/v1/buffer` (UI password only). The sources/docker APIs are guarded by
   the UI password.
