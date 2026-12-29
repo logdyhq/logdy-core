@@ -129,10 +129,31 @@ func TestHostAllowedByCORSOrigin(t *testing.T) {
 		assert.Equal(t, want, hostAllowed(host), host)
 	}
 
-	// what is not an origin opens nothing
-	setCORSOrigins([]string{"*", "logs.lan", "logs.lan:8080", "http://"})
-	for _, host := range []string{"logs.lan:8080", "logs.lan", "*", "evil.example"} {
+	// what is not an origin opens nothing — including an origin with no host
+	// name, which would otherwise admit the empty Host
+	setCORSOrigins([]string{"*", "logs.lan", "logs.lan:8080", "http://", "http://:8080"})
+	for _, host := range []string{"logs.lan:8080", "logs.lan", "*", "evil.example", ":8080"} {
 		assert.False(t, hostAllowed(host), host)
+	}
+	assert.False(t, corsHostNamed(""), "no host name was admitted")
+}
+
+func TestNormalizeOrigin(t *testing.T) {
+	normalized, host, ok := normalizeOrigin("https://App.Example:8443/path")
+	assert.True(t, ok)
+	assert.Equal(t, "https://app.example:8443", normalized)
+	assert.Equal(t, "app.example", host)
+
+	normalized, host, ok = normalizeOrigin(" http://[::1]:8080/ ")
+	assert.True(t, ok)
+	assert.Equal(t, "http://[::1]:8080", normalized)
+	assert.Equal(t, "::1", host)
+
+	for _, bad := range []string{"", "*", "logs.lan", "logs.lan:8080", "http://", "http://:8080", "ftp://logs.lan"} {
+		normalized, host, ok := normalizeOrigin(bad)
+		assert.False(t, ok, bad)
+		assert.Empty(t, normalized)
+		assert.Empty(t, host)
 	}
 }
 
