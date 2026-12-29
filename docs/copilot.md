@@ -197,6 +197,25 @@ operation table's own flags:
 - mutating operations need Full access,
 - `destructive` operations pause for the user's confirmation (a pending call).
 
+### The layout and config_save
+
+The system prompt teaches the **layout document** (`logdy.config.json`, the
+`config_save` layout argument and the `status` tool's `configStr`): the
+document shape (`name`, `columns`, optional `parser.tsCode`, `settings` with
+`middlewares`), a column's declarative `from`/`type` spec versus the
+`handlerTsCode` escape hatch, `parser.tsCode`, `settings.middlewares`, and the
+facet flag — **`faceted: true` on the column**, the facet's name being the
+column's name. There is no `facets` flag on a column and no `settings.facets`:
+the layout loader drops unknown JSON keys silently, so a misnamed flag saves
+fine and registers nothing.
+
+`config_save`'s result is annotated with what the loader will actually take
+from the saved document: `facetedColumns` (the columns that became facet
+groups) and `warnings` for keys the loader ignores — a column's `"facets"` or
+`"facet"` key, a `settings.facets`, an unknown top-level key. The model gets
+that in its next request and can save the corrected layout (or read the facet
+index to verify, as it did before).
+
 ### Long-horizon turns
 
 A turn is not cut off after one request's worth of steps. A request runs at

@@ -301,6 +301,13 @@ func aiSystemPrompt(ctx aiUIContext, permission string, memory []string, memoryE
 	b.WriteString("- There is no field:value syntax — origin:trader-out.log does not parse. Write origin.file == \"/root/.pm2/logs/trader-out.log\" or raw includes \"trader-out.log\".\n")
 	b.WriteString("- \"query error: parsing errors\" means the query is malformed: fix it and call the tool again.\n\n")
 
+	b.WriteString("Layout (logdy.config.json — the config_save layout argument and the status tool's configStr):\n")
+	b.WriteString("- One JSON document: {\"name\", \"columns\": [...], \"parser\"?: {\"tsCode\"}, \"settings\": {\"middlewares\": [...], ...}}.\n")
+	b.WriteString("- A column: {\"name\", \"from\"?, \"type\"?, \"handlerTsCode\"?, \"faceted\"?: true, \"hidden\"?, \"width\"?}. A declarative column reads a dotted path of the record's JSON (from + type: string|number|bool|timestamp) and runs no JavaScript — prefer it; handlerTsCode is one function expression (line: Message): CellHandler => ({ text: \"…\" }) for anything else. width is a number of px or \"max\", the default 150.\n")
+	b.WriteString("- A facet column is \"faceted\": true on the column; the facet's name is the column's name (counted at ingest; facet=<name>:<value> selects it). There is no \"facets\" flag on a column and no settings.facets — the loader silently ignores both, so the facet groups never appear.\n")
+	b.WriteString("- parser.tsCode is one function (line) => ({field: value, …}) that turns a plain-text line into fields; settings.middlewares is [{\"name\", \"handlerTsCode\": \"(line: Message): Message => line\"}] — returning null drops the line, a throw keeps it.\n")
+	b.WriteString("- config_save replaces the whole document: read the current layout first (the status tool's configStr) and keep the columns the user already has. Its result lists the columns that became facets (facetedColumns) and any keys the loader ignored (warnings).\n\n")
+
 	if memoryEnabled {
 		b.WriteString(aiMemoryPromptSection(memory))
 		b.WriteString("\n")
@@ -751,6 +758,16 @@ func (c *aiCopilot) resolveCall(call aiProviderToolCall, approvals map[string]bo
 			result = compact
 		}
 	}
+	if !isError && name == "config_save" {
+		// the layout loader ignores unknown keys, so a wrong facet flag
+		// ("facets": true on a column, settings.facets) saved fine and changed
+		// nothing; the model is told what the loader will ignore and which
+		// columns became facets
+		if noted, ok := aiLayoutSaveNotes(args, body); ok {
+			result = noted
+			summary = aiSummarize(status, result)
+		}
+	}
 	// A result that would spill over the model's cap is paginated, not cut:
 	// page 1 plus a "$page" block, the rest through tool_page.
 	if !isError && len(result) > aiMaxToolResultBytes {
@@ -1130,6 +1147,81 @@ func aiSummarizeView(args map[string]any) string {
 func aiFloat(v any) float64 {
 	f, _ := v.(float64)
 	return f
+}
+
+// aiLayoutSaveNotes augments a config_save result with what the layout loader
+// will actually take from the saved document: the columns that became facet
+// groups and the keys it will silently ignore (the loader drops unknown JSON
+// fields, so a misnamed flag used to save successfully and change nothing).
+func aiLayoutSaveNotes(args map[string]any, body []byte) ([]byte, bool) {
+	raw, _ := args["layout"].(string)
+	if strings.TrimSpace(raw) == "" {
+		return nil, false
+	}
+	var doc topLevel
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return nil, false
+	}
+	// topLevel is decoded as a map to catch unknown top-level keys too
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &fields); err != nil {
+		return nil, false
+	}
+
+	var warnings []string
+	for key := range fields {
+		switch key {
+		case "name", "columns", "parser", "settings":
+		default:
+			warnings = append(warnings, fmt.Sprintf("unknown top-level key %q is ignored", key))
+		}
+	}
+
+	var facetCols []string
+	for _, col := range doc.Columns {
+		name, _ := col["name"].(string)
+		if name == "" {
+			name = "(unnamed)"
+		}
+		for _, wrong := range []string{"facets", "facet"} {
+			if _, ok := col[wrong]; ok {
+				warnings = append(warnings, fmt.Sprintf("column %q: %q is ignored — a facet column needs \"faceted\": true", name, wrong))
+			}
+		}
+		if faceted, ok := col["faceted"].(bool); ok && faceted {
+			facetCols = append(facetCols, name)
+		}
+	}
+	if _, ok := doc.Settings["facets"]; ok {
+		warnings = append(warnings, "settings.facets is ignored — facets come from columns with \"faceted\": true")
+	}
+	if len(warnings) == 0 && len(facetCols) == 0 {
+		return body, false
+	}
+
+	var out map[string]json.RawMessage
+	if json.Unmarshal(body, &out) != nil || out == nil {
+		out = map[string]json.RawMessage{}
+	}
+	if len(facetCols) > 0 {
+		encoded, _ := json.Marshal(facetCols)
+		out["facetedColumns"] = encoded
+	}
+	if len(warnings) > 0 {
+		encoded, _ := json.Marshal(warnings)
+		out["warnings"] = encoded
+	}
+	merged, err := json.Marshal(out)
+	if err != nil {
+		return nil, false
+	}
+	return merged, true
+}
+
+// topLevel are the parts of a layout document the save notes read.
+type topLevel struct {
+	Columns  []map[string]any `json:"columns"`
+	Settings map[string]any   `json:"settings"`
 }
 
 // aiConfirmTitle and aiConfirmDetail are what the confirmation card shows for

@@ -111,7 +111,7 @@ type histogramQuery struct {
 	To      int64    `query:"to" description:"Window end in unix milliseconds"`
 	Buckets int      `query:"buckets" description:"Buckets over the time axis (default 100, max 500)"`
 	Group   string   `query:"group" description:"Split every bucket by this facet, or by 'origins'"`
-	Scan    string   `query:"scan" description:"Records to examine: a positive cap, or 0/absent for the whole window"`
+	Scan    string   `query:"scan" description:"Records to examine: a positive cap, or 0/absent for the whole window ('all' is refused)"`
 }
 
 type signaturesQuery struct {
