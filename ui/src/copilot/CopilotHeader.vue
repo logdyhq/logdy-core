@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { copilotState, setFull, setInstance, refreshInstances, setOpen } from "./state";
+import { copilotState, setFull, setInstance, refreshInstances, setOpen, newSession } from "./state";
 
 const open = ref(false);
 const label = computed(() => {
@@ -16,8 +16,9 @@ const pick = (name: string) => {
 
 <template>
     <div class="cp-head">
-        <div class="cp-title"><span class="cp-spark">✦</span> Copilot</div>
+        <div class="cp-title"><span class="cp-spark">✦</span><span class="cp-title-text">Copilot</span></div>
         <div class="cp-head-right">
+            <button class="cp-new" title="Start a new session" aria-label="New session" @click="newSession()">＋ New session</button>
             <div class="cp-model-wrap">
                 <button class="cp-model" :class="{ on: open }" title="AI instance · configured on the server" @click="open = !open">
                     <span class="cp-dot"></span>{{ label }}<span class="cp-car">▾</span>

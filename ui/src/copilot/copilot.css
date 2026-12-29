@@ -61,12 +61,20 @@
 
 /* ---------- header ---------- */
 .cp-head {
+    container-type: inline-size;
     flex: 0 0 auto;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 9px 10px 9px 12px;
     border-bottom: 1px solid var(--line-soft);
+}
+/* a narrow rail (down to 320 px) drops the title's word: the spark, the new
+   session button, the model picker and the two icons stay on one line */
+@container (max-width: 360px) {
+    .cp-head .cp-title-text {
+        display: none;
+    }
 }
 .cp-title {
     display: flex;
@@ -93,6 +101,28 @@
     display: flex;
     align-items: center;
     gap: 2px;
+}
+/* new session in the rail's header: the docked rail has no session list, so
+   starting a fresh conversation lives next to the instance picker */
+.cp-new {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-right: 4px;
+    padding: 3px 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text-secondary);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 1.4;
+    white-space: nowrap;
+}
+.cp-new:hover {
+    border-color: var(--line);
+    background: var(--hl-bg);
+    color: var(--font);
 }
 .cp-model-wrap {
     position: relative;

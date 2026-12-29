@@ -126,7 +126,7 @@ const pick = (name: string) => {
         </div>
         <div class="cp-fs-body">
             <aside class="cp-fs-side">
-                <button class="cp-newchat" @click="newSession()">＋ New chat</button>
+                <button class="cp-newchat" @click="newSession()">＋ New session</button>
                 <div class="cp-slabel">Sessions</div>
                 <div
                     v-for="item in activeSessions"
