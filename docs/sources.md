@@ -113,5 +113,5 @@ API. Container refs are URL-escaped; the daemon decides what exists.
 - The sources API accepts only detection-listed item ids (a hardening fix) and
   refuses cross-origin requests.
 - A non-loopback UI needs `--ui-pass`; the process refuses to start without
-  it. A reverse proxy must listen on localhost or forward an IP Host because of
-  the Host allow-list.
+  it. A reverse proxy must listen on localhost, forward an IP Host or have its
+  name in `--cors-origin` because of the Host allow-list.

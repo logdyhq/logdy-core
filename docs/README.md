@@ -46,7 +46,8 @@ library.
   handler a request runs.
 - **Origins and CORS**: the same-origin rule guards the WebSocket and the
   mutating endpoints; `--cors-origin a,b` (scheme://host[:port]) admits those
-  origins explicitly on the API (CORS headers, preflight) and the socket.
+  origins explicitly on the API (CORS headers, preflight) and the socket, and
+  their host names pass the Host allow-list.
   Empty by default. A record's origin label is the origins facet's value;
   a column's `origins` scopes it to that selection.
 - **Tail loads**: `POST api/sources/attach` takes `tail_lines: N` — the last N

@@ -20,7 +20,7 @@ var corsOrigins atomic.Pointer[map[string]bool]
 
 // setCORSOrigins replaces the allowlist: the flag's comma-separated origins,
 // normalized to scheme://host. An entry that is not an http(s) origin is
-// dropped (a typo does not open the API).
+// dropped with a warning (a typo does not open the API).
 func setCORSOrigins(origins []string) {
 	if len(origins) == 0 {
 		corsOrigins.Store(nil)
@@ -30,6 +30,9 @@ func setCORSOrigins(origins []string) {
 	for _, origin := range origins {
 		if normalized, ok := normalizeOrigin(origin); ok {
 			allowed[normalized] = true
+		} else {
+			utils.Logger.WithField("origin", origin).
+				Warn("Ignored a --cors-origin entry that is not scheme://host[:port]")
 		}
 	}
 	corsOrigins.Store(&allowed)
@@ -60,6 +63,22 @@ func corsOriginAllowed(origin string) bool {
 	normalized, ok := normalizeOrigin(origin)
 
 	return ok && (*allowed)[normalized]
+}
+
+// corsHostNamed reports whether host is the host of an origin on the
+// allowlist, whatever its scheme and port.
+func corsHostNamed(host string) bool {
+	allowed := corsOrigins.Load()
+	if allowed == nil {
+		return false
+	}
+	for origin := range *allowed {
+		if u, err := url.Parse(origin); err == nil && strings.EqualFold(u.Hostname(), host) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // sameOriginRequest reports whether a browser request came from the page
@@ -97,13 +116,15 @@ func secretEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
-// hostAllowed reports whether a request's Host header names the local machine
-// or an IP literal. A DNS-rebinding page serves its own origin under a domain
+// hostAllowed reports whether a request's Host header names the local machine,
+// an IP literal or the host of a --cors-origin origin. A DNS-rebinding page serves its own origin under a domain
 // that resolves to 127.0.0.1: the browser then sends Host: evil.example while
 // talking to a loopback-bound Logdy, which would defeat the loopback-only rule
-// for the read API. Requiring localhost or an IP literal closes that path.
-// (A reverse proxy in front of Logdy must listen on localhost or forward an IP
-// Host — document that for the proxy deployment.)
+// for the read API. Requiring localhost or an IP literal closes that path. A
+// name in --cors-origin is one the operator trusts, so it is no way in for a
+// rebinding page. (A reverse proxy in front of Logdy must listen on localhost,
+// forward an IP Host or have its name in --cors-origin — document that for the
+// proxy deployment.)
 func hostAllowed(hostport string) bool {
 	if hostport == "" {
 		return true // HTTP/1.0 without a Host header; not a browser
@@ -116,15 +137,15 @@ func hostAllowed(hostport string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
 	}
-	return net.ParseIP(host) != nil
+	return net.ParseIP(host) != nil || corsHostNamed(host)
 }
 
-// hostCheck refuses requests whose Host is a non-local name.
+// hostCheck refuses requests whose Host hostAllowed does not admit.
 func hostCheck(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !hostAllowed(r.Host) {
 			utils.Logger.WithFields(logrus.Fields{"host": r.Host, "ip": r.RemoteAddr}).
-				Warn("Refused a request with a non-local Host header")
+				Warn("Refused a request with a non-local Host header; to use Logdy under that name, add its origin to --cors-origin")
 			http.Error(w, "host not allowed", http.StatusForbidden)
 			return
 		}

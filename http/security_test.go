@@ -109,6 +109,33 @@ func TestHostAllowed(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 }
 
+// A Logdy that is opened by name (http://logs.lan:8080) works once --cors-origin
+// names it, whatever the port; every other name stays refused.
+func TestHostAllowedByCORSOrigin(t *testing.T) {
+	t.Cleanup(func() { setCORSOrigins(nil) })
+	assert.False(t, hostAllowed("logs.lan:8080"), "a name is refused by default")
+
+	setCORSOrigins([]string{"http://Logs.lan", "https://logdy.example:8443/"})
+	for host, want := range map[string]bool{
+		"logs.lan:8080":           true,
+		"LOGS.lan":                true,
+		"logdy.example":           true,
+		"localhost:8080":          true,
+		"evil.example:8080":       false,
+		"logs.lan.evil.example":   false,
+		"sub.logs.lan":            false,
+		"logs.lan@evil.example:1": false,
+	} {
+		assert.Equal(t, want, hostAllowed(host), host)
+	}
+
+	// what is not an origin opens nothing
+	setCORSOrigins([]string{"*", "logs.lan", "logs.lan:8080", "http://"})
+	for _, host := range []string{"logs.lan:8080", "logs.lan", "*", "evil.example"} {
+		assert.False(t, hostAllowed(host), host)
+	}
+}
+
 // A huge Breser expression is refused before it reaches the parser.
 func TestReadApiRejectsAnOversizedQuery(t *testing.T) {
 	reached := false
