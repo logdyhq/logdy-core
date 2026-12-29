@@ -106,16 +106,35 @@ whole transcript; the server is stateless (the transcript is the state):
 | `error` | `message` | the turn failed (provider error, or the turn's tool-call budget is spent; the transcript keeps the work, so the next message carries on from it) |
 
 A tool result is capped at 16 KiB in the stream and in the provider
-conversation (`… (truncated at 16384 bytes — narrow the query to see more)`);
-the widget shows the rows themselves. `sources_list` is the exception: the API
-answer carries probe hits, candidates, sizes and dates — 40+ KB on a host with
-pm2 and journald, which the cap cut before the pm2 items, so the model believed
-there were none. The model gets the same list compacted to `sources` (source,
-matched, readable, attached, hint, item ids) and `attachments` (source, items,
-lines, follow), with every item id it can hand to `sources_sample` /
-`sources_attach`; the sources widget still shows the full API data. The copy
-in the transcript is what the model saw, so the expandable tool chip in the UI
-shows it as well. The model never receives the widget
+conversation; the widget shows the rows themselves. A result over that is **paginated** rather than cut:
+
+- Page 1 goes out with a `"$page"` block: `tool`, `args`, `page`, `pages`,
+  `next_page`, `total_bytes`, and — for JSON answers sliced by their largest
+  array — `total_items`, `first_item`, `last_item`; for text pages
+  `first_byte`, `last_byte`.
+- The model fetches the rest with the AI-only **`tool_page`** tool:
+  `{"tool": "records", "args": {…}, "page": 2}`. The server is stateless, so it
+  re-runs the read-only tool with the same arguments and returns that page.
+  Only tools the operations table marks read-only can be paged; a mutating
+  tool is called again with narrower arguments instead.
+- JSON answers (`records`, `signatures`, `histogram`, `sources_list`, …) are
+  sliced by their largest top-level array — every page is still the JSON
+  object, with the other fields (`next_after_seq`, `returned`, `truncated`, …)
+  visible and the array cut to that page's items. Anything else — text
+  (`log_download`), a map of arrays (`facets`), a single item larger than a
+  page — is paged by bytes: the `"$page"` block is the first line and the bytes
+  of the answer follow. The pages join back into the original text.
+- If the result cannot be paged at all (no array and text paging unavailable)
+  the old `… (truncated at 16384 bytes …)` marker still applies.
+
+`sources_list` is compacted before paging: the API answer carries probe hits,
+candidates, sizes and dates — 40+ KB on a host with pm2 and journald, which
+the cap cut before the pm2 items, so the model believed there were none. The
+model gets the same list as `sources` (source, matched, readable, attached,
+hint, item ids) and `attachments` (source, items, lines, follow), with every
+item id it can hand to `sources_sample` / `sources_attach`. The sources widget
+still shows the full API data. The copy in the transcript is what the model
+saw, so the expandable tool chip in the UI shows it as well. The model never receives the widget
 payload — it receives the tool result, and the browser fetches the widget
 through the read API.
 

@@ -321,8 +321,15 @@ func TestAIChatLoopEdgeCases(t *testing.T) {
 }
 
 // The tool result budget cuts a big page and tells the model so.
-func TestAIChatTruncatesBigResults(t *testing.T) {
-	provider := newFakeAIProvider(t, aiSSEStep("", aiProviderToolCall{ID: "c1", Function: aiProviderFunction{Name: "records", Arguments: `{"limit":100}`}}), aiSSEStep("done"))
+func TestAIChatPaginatesBigResults(t *testing.T) {
+	// One record so large that a page cannot hold its row: the JSON paging
+	// gives up and the answer is paged by bytes, with the "$page" block on the
+	// first line. tool_page fetches the next slice.
+	provider := newFakeAIProvider(t,
+		aiSSEStep("", aiProviderToolCall{ID: "c1", Function: aiProviderFunction{Name: "records", Arguments: `{"limit":100}`}}),
+		aiSSEStep("", aiProviderToolCall{ID: "c2", Function: aiProviderFunction{Name: "tool_page", Arguments: `{"tool":"records","args":{"limit":100},"page":2}`}}),
+		aiSSEStep("done"),
+	)
 	f := newHandlersFixture(t)
 	big := map[string]any{"level": "error", "msg": strings.Repeat("x", 500)}
 	line, _ := json.Marshal(big)
@@ -332,14 +339,225 @@ func TestAIChatTruncatesBigResults(t *testing.T) {
 		Instance: "OpenAI",
 		Messages: []aiClientMessage{{Role: "user", Text: "big"}},
 	})
-	var toolEvent aiEvent
+
+	var first, second aiEvent
 	for _, ev := range events {
-		if ev.T == aiEventTool && ev.Status == "ok" {
-			toolEvent = ev
+		if ev.T != aiEventTool {
+			continue
+		}
+		switch ev.Name {
+		case "records":
+			first = ev
+		case "tool_page":
+			second = ev
 		}
 	}
-	require.NotEmpty(t, toolEvent.Result)
-	assert.Contains(t, toolEvent.Result, "truncated at")
+	require.NotEmpty(t, first.Result)
+	require.NotEmpty(t, second.Result)
+	assert.LessOrEqual(t, len(first.Result), aiMaxToolResultBytes)
+	assert.LessOrEqual(t, len(second.Result), aiMaxToolResultBytes)
+	// a text page: the "$page" block on its own line, then the bytes
+	header := func(content string) aiPageInfo {
+		nl := strings.IndexByte(content, '\n')
+		require.Greater(t, nl, 0)
+		var head struct {
+			Page aiPageInfo `json:"$page"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(content[:nl]), &head))
+		return head.Page
+	}
+	h1, h2 := header(first.Result), header(second.Result)
+	assert.Equal(t, 1, h1.Page)
+	assert.Equal(t, 2, h2.Page)
+	assert.Equal(t, h1.Pages, h2.Pages)
+	assert.Greater(t, h1.Pages, 1)
+	assert.Equal(t, h1.LastByte, h2.FirstByte, "page 2 starts where page 1 stopped")
+	assert.Equal(t, h1.NextPage, 2)
+	assert.Greater(t, len(first.Result)-strings.IndexByte(first.Result, '\n')-1, 1000)
+	assert.Contains(t, first.Summary, "page 1/")
+	assert.Contains(t, second.Summary, "page 2/")
+}
+
+func TestAIPageJSON(t *testing.T) {
+	items := make([]map[string]any, 0, 300)
+	for i := 0; i < 300; i++ {
+		items = append(items, map[string]any{"seq": i + 1, "content": strings.Repeat("x", 200), "n": i})
+	}
+	body, _ := json.Marshal(map[string]any{"items": items, "next_after_seq": 300, "returned": 300, "truncated": false})
+	require.Greater(t, len(body), aiMaxToolResultBytes)
+
+	var all []any
+	page := 1
+	var info aiPageInfo
+	for {
+		content, got, err := aiPageResult("records", map[string]any{"limit": 300}, body, page)
+		require.NoError(t, err)
+		info = got
+		assert.LessOrEqual(t, len(content), aiMaxToolResultBytes)
+		var doc struct {
+			Items     []map[string]any `json:"items"`
+			NextAfter int              `json:"next_after_seq"`
+			Returned  int              `json:"returned"`
+			Page      aiPageInfo       `json:"$page"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(content), &doc), "every page is valid JSON")
+		assert.Equal(t, 300, doc.NextAfter, "the other fields stay in every page")
+		assert.Equal(t, 300, doc.Returned)
+		assert.Equal(t, page, doc.Page.Page)
+		assert.Equal(t, got.Pages, doc.Page.Pages)
+		assert.Equal(t, len(doc.Items), doc.Page.LastItem-doc.Page.FirstItem+1)
+		assert.Equal(t, "records", doc.Page.Tool)
+		for _, it := range doc.Items {
+			all = append(all, it)
+		}
+		if page == got.Pages {
+			break
+		}
+		page++
+	}
+	assert.Len(t, all, 300, "the pages carry every item once")
+	assert.Greater(t, info.Pages, 1)
+	assert.Equal(t, 300, info.TotalItems)
+
+	first, _, err := aiPageResult("records", map[string]any{"limit": 300}, body, 1)
+	require.NoError(t, err)
+	assert.Contains(t, first, `"args":{"limit":300}`)
+	assert.Contains(t, first, `"next_page":2`)
+
+	// the page number is checked
+	_, _, err = aiPageResult("records", nil, body, 0)
+	require.Error(t, err)
+	_, _, err = aiPageResult("records", nil, body, info.Pages+1)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "out of range")
+}
+
+func TestAIPageText(t *testing.T) {
+	body := []byte(strings.Repeat("line ż and more\n", 1000))
+	_, first, err := aiPageResult("log_download", map[string]any{"limit": 10}, body, 1)
+	require.NoError(t, err)
+	assert.Greater(t, first.Pages, 1)
+	assert.Equal(t, 0, first.FirstByte)
+
+	joined := ""
+	prev := 0
+	for page := 1; page <= first.Pages; page++ {
+		content, info, err := aiPageResult("log_download", nil, body, page)
+		require.NoError(t, err)
+		assert.LessOrEqual(t, len(content), aiMaxToolResultBytes)
+		assert.Equal(t, prev, info.FirstByte)
+		assert.Equal(t, page, info.Page)
+		assert.Equal(t, first.Pages, info.Pages)
+		prev = info.LastByte
+		nl := strings.IndexByte(content, '\n')
+		require.Greater(t, nl, 0)
+		var head struct {
+			Page aiPageInfo `json:"$page"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(content[:nl]), &head))
+		assert.Equal(t, page, head.Page.Page)
+		joined += content[nl+1:]
+	}
+	assert.Equal(t, string(body), joined, "the pages join back into the original text")
+	assert.Equal(t, len(body), prev)
+
+	// a map of arrays cannot be sliced by an array item list and is text-paged
+	_, info, err := aiPageResult("facets", nil, []byte(`{"facets":{"level":[`+strings.Repeat(`{"value":"x","count":1},`, 1800)+`{"value":"y","count":1}]}}`), 1)
+	require.NoError(t, err)
+	assert.Greater(t, info.Pages, 1)
+}
+
+func TestAIChatPagesBigResults(t *testing.T) {
+	provider := newFakeAIProvider(t,
+		aiSSEStep("", aiProviderToolCall{ID: "c1", Function: aiProviderFunction{Name: "records", Arguments: `{"limit":300}`}}),
+		aiSSEStep("", aiProviderToolCall{ID: "c2", Function: aiProviderFunction{Name: "tool_page", Arguments: `{"tool":"records","args":{"limit":300},"page":2}`}}),
+		aiSSEStep("done"),
+	)
+	f := newHandlersFixture(t)
+	for i := 0; i < 300; i++ {
+		line, _ := json.Marshal(map[string]any{"level": "error", "msg": strings.Repeat("x", 200), "n": i})
+		f.ingest(string(line))
+	}
+
+	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "the errors"}},
+	})
+
+	var first, second aiEvent
+	for _, ev := range events {
+		if ev.T != aiEventTool {
+			continue
+		}
+		switch ev.Name {
+		case "records":
+			first = ev
+		case "tool_page":
+			second = ev
+		}
+	}
+	require.NotEmpty(t, first.Result)
+	require.NotEmpty(t, second.Result)
+	assert.LessOrEqual(t, len(first.Result), aiMaxToolResultBytes)
+	assert.LessOrEqual(t, len(second.Result), aiMaxToolResultBytes)
+
+	var p1, p2 struct {
+		Page  aiPageInfo        `json:"$page"`
+		Items []json.RawMessage `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(first.Result), &p1))
+	require.NoError(t, json.Unmarshal([]byte(second.Result), &p2))
+	assert.Equal(t, 1, p1.Page.Page)
+	assert.Equal(t, 2, p2.Page.Page)
+	assert.Equal(t, p1.Page.NextPage, 2)
+	assert.Equal(t, p1.Page.Pages, p2.Page.Pages)
+	assert.Greater(t, p1.Page.Pages, 1)
+	assert.Greater(t, len(p1.Items), 0)
+	assert.Less(t, len(p1.Items), 300, "page 1 is a slice of the rows")
+	assert.Equal(t, p1.Page.LastItem+1, p2.Page.FirstItem, "page 2 continues the items")
+	assert.Contains(t, first.Summary, "page 1/")
+	assert.Contains(t, second.Summary, "records")
+	assert.Contains(t, second.Summary, "page 2/")
+
+	// the model's last request carries both pages as tool results
+	requests := provider.recorded()
+	require.GreaterOrEqual(t, len(requests), 3)
+	var contents string
+	for _, msg := range requests[len(requests)-1].Messages {
+		if msg.Role == "tool" {
+			contents += msg.Content
+		}
+	}
+	assert.Contains(t, contents, `"first_item":1`)
+	assert.Contains(t, contents, `"page":2`)
+}
+
+func TestAIChatPageRefusals(t *testing.T) {
+	provider := newFakeAIProvider(t,
+		aiSSEStep("", aiProviderToolCall{ID: "c1", Function: aiProviderFunction{Name: "tool_page", Arguments: `{"tool":"buffer_reset","args":{},"page":1}`}}),
+		aiSSEStep("", aiProviderToolCall{ID: "c2", Function: aiProviderFunction{Name: "tool_page", Arguments: `{"tool":"records","args":{"limit":1},"page":99}`}}),
+		aiSSEStep("", aiProviderToolCall{ID: "c3", Function: aiProviderFunction{Name: "tool_page", Arguments: `{"tool":"nope","args":{},"page":1}`}}),
+		aiSSEStep("", aiProviderToolCall{ID: "c4", Function: aiProviderFunction{Name: "tool_page", Arguments: `{"tool":"records","args":{"limit":1},"page":0}`}}),
+		aiSSEStep("done"),
+	)
+	f := newHandlersFixture(t)
+	f.ingest(linesWithLevel()...)
+
+	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "pages"}},
+	})
+	var errs []string
+	for _, ev := range events {
+		if ev.T == aiEventTool && ev.Name == "tool_page" && ev.Status == "error" {
+			errs = append(errs, ev.Result)
+		}
+	}
+	require.Len(t, errs, 4)
+	assert.Contains(t, errs[0], "only read-only tools can be paged")
+	assert.Contains(t, errs[1], "out of range")
+	assert.Contains(t, errs[2], "unknown tool")
+	assert.Contains(t, errs[3], "positive integer")
 }
 
 func TestAIChatProviderTransportErrors(t *testing.T) {
