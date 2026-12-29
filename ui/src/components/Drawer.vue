@@ -24,13 +24,17 @@ const emit = defineEmits<{
     (e: 'add-column', path: string, kind?: string): void
 }>()
 
-/** Hands this record to the copilot: attached to the next message and the rail opened. */
+/** Hands this record to the copilot: attached to the next message and the rail
+ *  opened. The drawer closes so the rail shows its composer (an open drawer
+ *  collapses the rail to a strip) with the record chip on it. */
 const askCopilot = () => {
     if (!props.row) {
         return
     }
-    attachCopilotRecord(props.row.msg)
-    setCopilotOpen(true)
+    if (attachCopilotRecord(props.row.msg)) {
+        setCopilotOpen(true)
+        emit('close')
+    }
 }
 
 const copyToClipboard = (value: string | undefined) => {
