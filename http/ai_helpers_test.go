@@ -443,3 +443,32 @@ func TestAIChatProviderBadURL(t *testing.T) {
 	_, err := aiChatCompletion(t.Context(), AIInstance{Name: "x", BaseURL: "http://[::1", Model: "m"}, []aiProviderMessage{{Role: "user", Content: "hi"}}, nil, nil)
 	require.Error(t, err)
 }
+
+func TestAITruncateLog(t *testing.T) {
+	assert.Equal(t, "short", aiTruncateLog("short", 10))
+	assert.Equal(t, "0123456789…", aiTruncateLog("0123456789abcdef", 10))
+	// a rune is not split
+	assert.Equal(t, "żżż…", aiTruncateLog("żżżżż", 3))
+	assert.Equal(t, "żżżżż", aiTruncateLog("żżżżż", 20))
+}
+
+func TestAIStepCapMessage(t *testing.T) {
+	provider := newFakeAIProvider(t)
+	streams := make([]string, aiMaxSteps+1)
+	for i := range streams {
+		streams[i] = aiSSEStep("", aiProviderToolCall{ID: fmt.Sprintf("c%d", i), Function: aiProviderFunction{Name: "records", Arguments: `{"limit":1}`}})
+	}
+	provider = newFakeAIProvider(t, streams...)
+	f := newHandlersFixture(t)
+	f.ingest(linesWithLevel()...)
+
+	events := chatEvents(t, aiChatConfig(provider.instance("OpenAI")), f.clients, aiChatTurnRequest{
+		Instance: "OpenAI",
+		Messages: []aiClientMessage{{Role: "user", Text: "loop"}},
+	})
+	last := events[len(events)-1]
+	assert.Equal(t, aiEventError, last.T)
+	assert.Contains(t, last.Message, fmt.Sprintf("(%d)", aiMaxSteps))
+	assert.Contains(t, last.Message, "send another message")
+	assert.GreaterOrEqual(t, aiMaxSteps, 16, "a real investigation needs more than 8 round-trips")
+}

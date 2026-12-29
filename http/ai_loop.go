@@ -30,8 +30,12 @@ const (
 	// the view changes (ui_view — what the user sees, not what the buffer holds).
 	aiPermissionRead = "read"
 
-	// aiMaxSteps bounds one turn's model round-trips.
-	aiMaxSteps = 8
+	// aiMaxSteps bounds one turn's model round-trips. An investigation takes
+	// several (meta, signatures, records, facets, sources, …): 8 was too few
+	// for a real question about a busy buffer. Hitting the cap ends the turn
+	// with an error; the transcript keeps the work, so the next message can
+	// carry on.
+	aiMaxSteps = 16
 	// aiMaxToolResultBytes caps a tool result in the provider conversation
 	// and in the SSE stream: a full records page is more than the model needs
 	// to read, and the widget shows the rows itself.
@@ -359,7 +363,7 @@ func (c *aiCopilot) run(ctx context.Context, req *aiChatTurnRequest) {
 		}
 	}
 
-	c.send(aiEvent{T: aiEventError, Message: "the copilot stopped: too many tool steps in one turn"})
+	c.send(aiEvent{T: aiEventError, Message: fmt.Sprintf("the copilot stopped: too many tool steps in one turn (%d) — send another message and it can carry on from what it found so far", aiMaxSteps)})
 }
 
 // resolveCall applies the permission policy to one call and, when allowed,

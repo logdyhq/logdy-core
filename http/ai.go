@@ -6,6 +6,10 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/logdyhq/logdy-core/utils"
+	"github.com/sirupsen/logrus"
 )
 
 // handleAIChat is the copilot's turn endpoint:
@@ -90,11 +94,82 @@ func handleAIChat(config *Config, clients *ClientsStruct) http.HandlerFunc {
 			return true
 		}
 
+		// The browser holds the transcript; the server log is where a turn can
+		// be followed after the fact: what was asked of which model, every tool
+		// call with its outcome, the confirmations, and why a turn stopped.
+		// The API key is never part of it.
+		started := time.Now()
+		utils.Logger.WithFields(logrus.Fields{
+			"instance":   inst.Name,
+			"model":      inst.Model,
+			"permission": permission,
+			"messages":   len(req.Messages),
+			"rows":       req.Context.Rows,
+			"q":          req.Context.Q,
+		}).Info("copilot turn")
+
+		sendLogged := func(ev aiEvent) bool {
+			switch ev.T {
+			case aiEventTool:
+				if ev.Status != "running" {
+					fields := logrus.Fields{
+						"instance": inst.Name,
+						"tool":     ev.Name,
+						"status":   ev.Status,
+						"summary":  ev.Summary,
+					}
+					if len(ev.Args) > 0 {
+						fields["args"] = aiTruncateLog(string(ev.Args), 200)
+					}
+					if ev.IsError {
+						utils.Logger.WithFields(fields).Warn("copilot tool")
+					} else {
+						utils.Logger.WithFields(fields).Info("copilot tool")
+					}
+				}
+			case aiEventConfirm:
+				utils.Logger.WithFields(logrus.Fields{
+					"instance": inst.Name,
+					"tool":     ev.Name,
+					"title":    ev.Title,
+				}).Info("copilot waits for confirmation")
+			case aiEventError:
+				utils.Logger.WithFields(logrus.Fields{
+					"instance": inst.Name,
+					"error":    ev.Message,
+				}).Warn("copilot turn stopped")
+			case aiEventDone:
+				utils.Logger.WithFields(logrus.Fields{
+					"instance": inst.Name,
+					"steps":    ev.Steps,
+					"took":     time.Since(started).Round(time.Millisecond).String(),
+				}).Info("copilot turn done")
+			}
+			return send(ev)
+		}
+
 		creds := MCPCredentials{
 			Bearer:   bearerToken(r),
 			Password: r.URL.Query().Get("password"),
 		}
 
-		newAICopilot(config, clients, creds, inst, permission, send).run(r.Context(), &req)
+		newAICopilot(config, clients, creds, inst, permission, sendLogged).run(r.Context(), &req)
+		utils.Logger.WithFields(logrus.Fields{
+			"instance": inst.Name,
+			"took":     time.Since(started).Round(time.Millisecond).String(),
+		}).Info("copilot turn finished")
 	}
+}
+
+// aiTruncateLog keeps a log field short: the journal should show what a tool
+// was asked, not a whole result or a long argument.
+func aiTruncateLog(text string, max int) string {
+	if len(text) <= max {
+		return text
+	}
+	runes := []rune(text)
+	if len(runes) <= max {
+		return text
+	}
+	return string(runes[:max]) + "…"
 }
