@@ -119,6 +119,8 @@ type tailer struct {
 //
 // Lines are emitted only when a newline is seen; trailing "\r\n" or "\n" is
 // stripped. On rotation or truncation an unterminated partial line is dropped.
+// With opts.NoFollow, a last line without a newline is emitted as well: nothing
+// is read after it that could complete it.
 //
 // emit is always called from TailFiles' single internal goroutine, one line at
 // a time, never concurrently - it does not need to be safe for concurrent use.
@@ -182,6 +184,10 @@ func (t *tailer) drainAll() {
 		}
 		for st.readAvail(t.emit) {
 			// keep draining this file until it has nothing left
+		}
+		if t.opts.NoFollow && len(st.partial) > 0 {
+			st.emitLine(st.partial, st.partialStart, t.emit)
+			st.partial = nil
 		}
 	}
 }
@@ -603,9 +609,15 @@ func (st *tailFile) flushLines(emit func(line, path string, ref models.ContentRe
 		line := st.partial[:i]
 		st.partial = st.partial[i+1:]
 		st.partialStart += int64(i + 1)
-		line = bytes.TrimSuffix(line, []byte("\r"))
-		emit(string(line), st.path, st.sourceRef(lineStart, len(line)))
+		st.emitLine(line, lineStart, emit)
 	}
+}
+
+// emitLine emits one line that starts at the file offset start, without its
+// newline and with a trailing "\r" stripped.
+func (st *tailFile) emitLine(line []byte, start int64, emit func(line, path string, ref models.ContentRef)) {
+	line = bytes.TrimSuffix(line, []byte("\r"))
+	emit(string(line), st.path, st.sourceRef(start, len(line)))
 }
 
 // sourceRef is the file region of one emitted line, or the zero ref when the

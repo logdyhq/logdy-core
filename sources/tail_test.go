@@ -492,6 +492,39 @@ func TestTailFilesStartsAtTheLastLines(t *testing.T) {
 	})
 }
 
+// A snapshot load reads each file once, so a last line without a newline is
+// complete.
+func TestTailFilesNoFollowEmitsAnUnterminatedLastLine(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.log"), filepath.Join(dir, "b.log")
+	require.NoError(t, os.WriteFile(a, []byte("a1\na2"), 0o644))
+	require.NoError(t, os.WriteFile(b, []byte("b1\r\nb2\r"), 0o644))
+	pins := contentstore.NewSources()
+	defer pins.Close()
+
+	load := func(opts TailOptions) *tailRecorder {
+		rec := &tailRecorder{}
+		opts.NoFollow, opts.Pins = true, pins
+		require.NoError(t, TailFiles(context.Background(), []string{a, b}, opts, rec.emit))
+		return rec
+	}
+
+	got := load(TailOptions{FullRead: true}).records()
+	var lines []string
+	for _, rec := range got {
+		lines = append(lines, rec.line)
+		body, err := pins.Get(uint32(-rec.ref.Seg), rec.ref.Off, rec.ref.Len)
+		require.NoError(t, err)
+		assert.Equal(t, rec.line, string(body), "the ref reads the line back")
+	}
+	assert.Equal(t, []string{"a1", "a2", "b1", "b2"}, lines)
+
+	got = load(TailOptions{TailLines: 1}).records()
+	require.Len(t, got, 2)
+	assert.Equal(t, "a2", got[0].line)
+	assert.Equal(t, "b2", got[1].line)
+}
+
 // tailLinesOffset: the trailing newline ends the last line (it is not a
 // separator before it), a file of N lines or fewer starts at 0, and a file
 // with no trailing newline still counts its last line.
