@@ -1,12 +1,12 @@
 package sources
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/logdyhq/logdy-core/contentstore"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -348,8 +348,9 @@ func (m *Manager) Attach(source string) (*AttachmentInfo, error) {
 type AttachOptions struct {
 	// Follow keeps reading new lines after the load (false: a snapshot).
 	Follow bool
-	// TailLines loads only the last N lines of each existing file (0 = the
-	// whole file, the descriptor's and the pick's default).
+	// TailLines loads only the last N lines of each existing file, or the last
+	// N entries of the journal (0 = all of it, the descriptor's and the pick's
+	// default).
 	TailLines int64
 }
 
@@ -742,14 +743,24 @@ func (r *run) tailLoop(ctx context.Context, m *Manager) {
 // the native /run/systemd/journal/socket reader can replace it later without
 // touching this manager.
 func (r *run) journalLoop(ctx context.Context, m *Manager) {
-	args := []string{"-o", "json", "--no-pager", "-n"}
+	r.commandLoop(ctx, m, "journalctl", r.journalArgs(), journalLine)
+}
+
+// journalArgs are the journalctl arguments of this run.
+func (r *run) journalArgs() []string {
+	entries := "0"
+	switch {
+	case r.fullRead:
+		entries = "all"
+	case r.tailLines > 0:
+		entries = strconv.FormatInt(r.tailLines, 10)
+	}
+
+	// -n reads its value from the argument right after it. Without --all,
+	// journalctl replaces a value longer than 4096 bytes with null.
+	args := []string{"-o", "json", "--no-pager", "--all", "-n", entries}
 	if r.follow {
 		args = append(args, "-f")
-	}
-	if r.fullRead {
-		args = append(args, "all")
-	} else {
-		args = append(args, "0")
 	}
 	if u := r.desc.Read.Unit; u != "" {
 		args = append(args, "-u", u)
@@ -757,7 +768,7 @@ func (r *run) journalLoop(ctx context.Context, m *Manager) {
 	for _, u := range r.units {
 		args = append(args, "-u", u)
 	}
-	r.commandLoop(ctx, m, "journalctl", args, journalLine)
+	return args
 }
 
 // execLoop forks the descriptor's command and reads its stdout.
@@ -823,16 +834,14 @@ func (r *run) commandStream(ctx context.Context, m *Manager, cmd *exec.Cmd, adap
 		return
 	}
 
-	scanner := bufio.NewScanner(stdout)
-	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-	for scanner.Scan() {
-		line := strings.TrimRight(scanner.Text(), "\r")
+	err = modes.ReadLines(stdout, func(line string) {
+		line = strings.TrimRight(line, "\r")
 		if line == "" {
-			continue
+			return
 		}
 		r.handleLine(m, adapt(line))
-	}
-	if err := scanner.Err(); err != nil {
+	})
+	if err != nil {
 		utils.Logger.WithFields(logrus.Fields{"source": r.desc.Source, "error": err.Error()}).
 			Warn("Reader command output error")
 	}
@@ -886,6 +895,8 @@ func journalLine(raw string) lineEvent {
 	}
 	if msg, ok := entry["MESSAGE"].(string); ok {
 		ev.raw = msg
+	} else if msg, ok := journalBytes(entry["MESSAGE"]); ok {
+		ev.raw = msg
 	} else if m, exists := entry["MESSAGE"]; exists && m != nil {
 		b, _ := json.Marshal(m)
 		ev.raw = string(b)
@@ -897,6 +908,26 @@ func journalLine(raw string) lineEvent {
 	// fields reach the labeler, stash them on the event and merge below.
 	ev.fields = fields
 	return ev
+}
+
+// journalBytes returns the text of a value that journalctl wrote as an array of
+// byte values, which it does for text that isn't printable UTF-8, such as a
+// message with color codes.
+func journalBytes(v any) (string, bool) {
+	values, ok := v.([]any)
+	if !ok {
+		return "", false
+	}
+
+	text := make([]byte, len(values))
+	for i, value := range values {
+		n, ok := value.(float64)
+		if !ok || n < 0 || n > 255 || n != math.Trunc(n) {
+			return "", false
+		}
+		text[i] = byte(n)
+	}
+	return string(text), true
 }
 
 // syslogSeverities maps PRIORITY values to severity names (RFC 5424).

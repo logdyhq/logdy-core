@@ -52,6 +52,37 @@ func TestJournalLine(t *testing.T) {
 	assert.Nil(t, ev.fields)
 }
 
+// journalctl writes a message that isn't printable UTF-8 as an array of bytes.
+func TestJournalLineBytes(t *testing.T) {
+	ev := journalLine(`{"MESSAGE":[27,91,51,50,109,73,78,70,79,27,91,48,109,32,111,107]}`)
+	assert.Equal(t, "\x1b[32mINFO\x1b[0m ok", ev.raw)
+
+	for _, value := range []string{`[256]`, `[-1]`, `[1.5]`, `["a","b"]`} {
+		ev = journalLine(`{"MESSAGE":` + value + `}`)
+		assert.Equal(t, value, ev.raw, "not a list of bytes")
+	}
+}
+
+func TestJournalArgs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  *run
+		want string
+	}{
+		{"follow", &run{follow: true}, "-n 0 -f"},
+		{"load and follow", &run{follow: true, fullRead: true}, "-n all -f"},
+		{"last entries and follow", &run{follow: true, tailLines: 5}, "-n 5 -f"},
+		{"load", &run{fullRead: true}, "-n all"},
+		{"last entries", &run{tailLines: 5}, "-n 5"},
+		{"units", &run{follow: true, units: []string{"a.service", "b.service"}}, "-n 0 -f -u a.service -u b.service"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.run.desc = &Descriptor{}
+			assert.Equal(t, "-o json --no-pager --all "+tc.want, strings.Join(tc.run.journalArgs(), " "))
+		})
+	}
+}
+
 // The full attach path: tail a file, parse it, label it, produce it.
 func TestManagerAttachTailProducesLabeledMessages(t *testing.T) {
 	dir := t.TempDir()
@@ -479,6 +510,19 @@ func TestCommandStreamErrorPaths(t *testing.T) {
 		assert.Equal(t, "ok", (<-mgr.ch).Content)
 	})
 
+	t.Run("a very long line", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("needs sh")
+		}
+		mgr, r := newRun()
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", "head -c 5000000 /dev/zero | tr '\\0' x; printf '\\nnext\\n'")
+		var got []int
+		r.commandStream(context.Background(), mgr, cmd, func(line string) lineEvent {
+			got = append(got, len(line))
+			return lineEvent{raw: line}
+		})
+		assert.Equal(t, []int{5000000, len("next")}, got)
+	})
 }
 
 // A push source attached through the manager binds its listener, adopts the
