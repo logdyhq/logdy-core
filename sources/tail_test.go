@@ -214,6 +214,48 @@ func TestTailFilesRenameCreateRotation(t *testing.T) {
 	})
 }
 
+// The pattern also matches the rotated files, which a rotation renames in turn.
+func TestTailFilesRotationWithinGlob(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(path, []byte("before\n"), 0o644))
+
+	rec := &tailRecorder{}
+	startTailer(t, []string{path + "*"}, TailOptions{Poll: tailTestPoll}, rec.emit)
+	tailQuiet(t, rec, 4*tailTestPoll)
+
+	expectLines := func(want ...string) {
+		t.Helper()
+		lines := func() (got []string) {
+			for _, r := range rec.records() {
+				got = append(got, r.line)
+			}
+			return got
+		}
+		require.Eventually(t, func() bool { return len(lines()) >= len(want) }, 5*time.Second, tailTestPoll)
+		time.Sleep(10 * tailTestPoll)
+		require.Equal(t, want, lines())
+	}
+
+	// Two rotated files are kept: the third rotation removes one.
+	var want []string
+	for i := 1; i <= 3; i++ {
+		tailAppend(t, path, fmt.Sprintf("written %d\n", i))
+		_ = os.Remove(path + ".2")
+		_ = os.Rename(path+".1", path+".2")
+		require.NoError(t, os.Rename(path, path+".1"))
+		require.NoError(t, os.WriteFile(path, []byte(fmt.Sprintf("created %d\n", i)), 0o644))
+
+		want = append(want, fmt.Sprintf("written %d", i), fmt.Sprintf("created %d", i))
+		expectLines(want...)
+	}
+
+	// A writer that still has the renamed file open.
+	tailAppend(t, path+".1", "late\n")
+	expectLines(append(want, "late")...)
+	records := rec.records()
+	require.Equal(t, path+".1", records[len(records)-1].path)
+}
+
 func TestTailFilesCopyTruncate(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.log")
