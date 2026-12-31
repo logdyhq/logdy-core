@@ -108,7 +108,9 @@ type tailer struct {
 //
 //   - rename + create (logrotate): the open descriptor still points at the
 //     renamed file, so it is drained to EOF first, then closed, then the path's
-//     new inode is opened and read from offset 0.
+//     new inode is opened and read from offset 0. If the new name is followed
+//     too (app.log.1 with app.log*), the file is not closed but followed on
+//     under that name.
 //   - copytruncate / in-place truncation (pm2 truncates its logs on flush): the
 //     size shrinks below the current offset while the inode stays the same.
 //     This is expected behaviour, not an error; the file is seeked back to 0
@@ -223,6 +225,10 @@ func (t *tailer) run(ctx context.Context) {
 // processAll expands the path list once more and processes every tracked file
 // for this tick.
 func (t *tailer) processAll() {
+	for _, st := range t.files {
+		t.checkPath(st)
+	}
+	t.followRenames()
 	t.expand(false)
 
 	for _, st := range t.files {
@@ -233,11 +239,60 @@ func (t *tailer) processAll() {
 	}
 }
 
+// followRenames moves the state of a file that was renamed to another followed
+// path (app.log to app.log.1 with app.log*) to that path. Without it the file
+// would count as a new one there and be read a second time from offset 0. One
+// rotation can rename several files, each to the path of the next one, so all
+// moves are collected before the first is made.
+func (t *tailer) followRenames() {
+	var stale []*tailFile
+	for _, st := range t.files {
+		if st.stale {
+			stale = append(stale, st)
+		}
+	}
+	if len(stale) == 0 {
+		return
+	}
+
+	moves := map[string]*tailFile{}
+	for _, path := range t.matches() {
+		if st, ok := t.files[path]; ok && !st.stale {
+			continue
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			continue
+		}
+		for _, st := range stale {
+			if os.SameFile(st.info, info) {
+				moves[path] = st
+				break
+			}
+		}
+	}
+
+	for _, st := range moves {
+		// what was written before the move belongs to the old path
+		st.readAvail(t.emit)
+		delete(t.files, st.path)
+	}
+	for path, st := range moves {
+		if old, ok := t.files[path]; ok {
+			// the rotation removed the file that had this path
+			old.readAvail(t.emit)
+			old.close()
+		}
+		st.path = path
+		st.stale = false
+		st.quiet = 0
+		t.files[path] = st
+	}
+}
+
 // processFile handles one poll tick for one tracked file. It returns false when
 // the file's state must be dropped.
 func (t *tailer) processFile(st *tailFile) bool {
-	t.checkPath(st)
-
 	readAny := st.readAvail(t.emit)
 
 	if !st.stale {
@@ -413,6 +468,15 @@ func tailLinesOffset(f *os.File, size int64, n int64) int64 {
 // - everything discovered later is read from the start because its content is
 // new.
 func (t *tailer) expand(initial bool) {
+	for _, path := range t.matches() {
+		t.track(path, initial)
+	}
+}
+
+// matches returns the paths to follow right now: the literal paths and what the
+// glob patterns match.
+func (t *tailer) matches() []string {
+	var paths []string
 	for _, p := range t.paths {
 		if strings.ContainsAny(p, "*?[") {
 			matches, err := filepath.Glob(p)
@@ -424,18 +488,18 @@ func (t *tailer) expand(initial bool) {
 				continue
 			}
 			for _, match := range matches {
-				t.track(match, initial)
+				paths = append(paths, filepath.Clean(match))
 			}
 			continue
 		}
-		t.track(p, initial)
+		paths = append(paths, filepath.Clean(p))
 	}
+	return paths
 }
 
 // track starts following path unless it is already tracked. Files that cannot
 // be opened (yet) are simply re-tried on the next poll tick.
-func (t *tailer) track(path string, initial bool) {
-	clean := filepath.Clean(path)
+func (t *tailer) track(clean string, initial bool) {
 	if _, ok := t.files[clean]; ok {
 		return
 	}
