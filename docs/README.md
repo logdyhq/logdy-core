@@ -50,7 +50,8 @@ library.
   Empty by default. A record's origin label is the origins facet's value;
   a column's `origins` scopes it to that selection.
 - **Tail loads**: `POST api/sources/attach` takes `tail_lines: N` — the last N
-  lines of each existing file instead of the whole file (0 = whole).
+  lines of each existing file, or entries of the journal, instead of all of it
+  (0 = all).
 - **The reaper**: 10 minutes without a data read clears the buffer; attached
   sources keep following and backfill holds it off; the metadata poll does not
   reset it.
