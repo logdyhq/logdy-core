@@ -480,7 +480,7 @@ func (t *tailer) expand(initial bool) {
 }
 
 // matches returns the paths to follow right now: the literal paths and what the
-// glob patterns match.
+// glob patterns match, without compressed files.
 func (t *tailer) matches() []string {
 	var paths []string
 	for _, p := range t.paths {
@@ -494,7 +494,10 @@ func (t *tailer) matches() []string {
 				continue
 			}
 			for _, match := range matches {
-				paths = append(paths, filepath.Clean(match))
+				// app.log* also matches app.log.1.gz, which holds no text lines
+				if !compressedFile(match) {
+					paths = append(paths, filepath.Clean(match))
+				}
 			}
 			continue
 		}

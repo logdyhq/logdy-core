@@ -214,6 +214,31 @@ func TestTailFilesRenameCreateRotation(t *testing.T) {
 	})
 }
 
+// logrotate compresses a rotated file to a name that the pattern matches too.
+func TestTailFilesGlobSkipsCompressedFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.log")
+	require.NoError(t, os.WriteFile(path, []byte("one\n"), 0o644))
+	require.NoError(t, os.WriteFile(path+".2.gz", []byte("compressed before\n"), 0o644))
+
+	rec := &tailRecorder{}
+	startTailer(t, []string{path + "*"}, TailOptions{Poll: tailTestPoll, FullRead: true}, rec.emit)
+	require.Eventually(t, func() bool { return len(rec.records()) > 0 }, 5*time.Second, tailTestPoll)
+
+	require.NoError(t, os.WriteFile(path+".1.gz", []byte("compressed later\n"), 0o644))
+	time.Sleep(10 * tailTestPoll)
+	tailAppend(t, path, "two\n")
+	require.Eventually(t, func() bool {
+		records := rec.records()
+		return records[len(records)-1].line == "two"
+	}, 5*time.Second, tailTestPoll)
+
+	var lines []string
+	for _, r := range rec.records() {
+		lines = append(lines, r.line)
+	}
+	require.Equal(t, []string{"one", "two"}, lines)
+}
+
 // The pattern also matches the rotated files, which a rotation renames in turn.
 func TestTailFilesRotationWithinGlob(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "app.log")
